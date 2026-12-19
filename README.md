@@ -174,8 +174,8 @@ Working today:
   returns the stored lines; deployment status still polls while a deploy
   runs.
 
-Not yet built: SSH tunnel helper, separate per-env secret files and
-backups of the agent's own DB and env files.
+Not yet built: separate per-env secret files and backups of the
+agent's own DB and env files.
 
 ## Requirements
 
@@ -233,6 +233,28 @@ open http://127.0.0.1:7777/
 The landing page is at
 `https://rifaldhiaw.github.io/bunstation/` and the installer script is
 served from the same Pages site.
+
+### Local CLI
+
+`bin/bunstation` is a small Bun CLI for your own machine. It talks JSON
+to the agent over SSH (nothing new is exposed publicly) and can hold the
+dashboard tunnel open:
+
+```sh
+./bin/bunstation dashboard --host root@<vps>   # ssh tunnel + open browser
+./bin/bunstation tunnel --host root@<vps>      # tunnel, print URL
+./bin/bunstation status --host root@<vps>      # GET /api/v1/health over SSH
+./bin/bunstation apps --host root@<vps>        # apps, ports, live releases
+./bin/bunstation deploy api --sha <40-hex> --wait --host root@<vps>
+./bin/bunstation logs <deployment-id> --host root@<vps>
+```
+
+`BUNSTATION_HOST` can replace `--host`; `--ssh-port` passes `ssh -p`,
+`--local-port` moves the dashboard tunnel, and `--ref` overrides the
+staging branch ref. `deploy` builds staging (same as the dashboard's
+Deploy button, with the staging branch as the default ref) and `--wait`
+polls until the deployment is live or failed. Commands exit `0` on
+success, `1` when the agent or SSH fails, and `2` on bad arguments.
 
 ## Run the agent and dashboard
 
@@ -551,7 +573,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 109 tests across 22 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, Bun runtime installs/rebuilds and removal checks with fake downloads, failed deploy notifications with a fake webhook, the systemd builder wrapper, and systemd unit generation with a fake runner
+bun test    # 115 tests across 23 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, Bun runtime installs/rebuilds and removal checks with fake downloads, failed deploy notifications with a fake webhook, the systemd builder wrapper, the local CLI over a fake SSH, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
@@ -606,6 +628,9 @@ apps/ui/src/          React 19 dashboard, custom CSS, self-hosted fonts,
                       env vars editor, custom domains section,
                       snapshots section with restore
 apps/ui/DESIGN.md     dashboard design direction and tokens
+bin/bunstation        local CLI: SSH dashboard tunnel, status, apps,
+                      deploy and logs over SSH
+scripts/bunstation-cli.ts  CLI implementation and argument helpers
 scripts/install.sh    VPS installer: Bun 1.5.0, cloudflared, agent AOT,
                       systemd agent unit, env file
 site/                 GitHub Pages landing page (self-hosted fonts)

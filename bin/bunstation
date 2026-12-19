@@ -1,0 +1,4 @@
+#!/usr/bin/env bun
+import { createIo, main } from "../scripts/bunstation-cli.ts";
+
+process.exit(await main(process.argv.slice(2), createIo()));

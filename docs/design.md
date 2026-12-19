@@ -484,9 +484,13 @@ apps (add from repo, auto-create webhook via GitHub API), environments
 env vars, releases (rollback, promote staging → prod), deploy tokens
 (for your own GitHub Actions), SQLite backups, Cloudflare Tunnel.
 
-Optional local CLI: a small `deploy` command on the dev's PC that opens
-the SSH tunnel or talks JSON to the agent through it; the dashboard stays
-a web UI because the agent already serves it.
+Local CLI (built, `bin/bunstation` + `scripts/bunstation-cli.ts`): a
+small Bun command on the dev's PC that opens the SSH tunnel
+(`dashboard`/`tunnel`, waits for `/api/v1/health` and opens a browser),
+and talks JSON to the agent over SSH (`status`, `apps`, `deploy <app>
+--sha --wait` on staging with the app's staging branch as default ref,
+and `logs <id>`). Remote commands are shell-quoted; SSH is the only
+authentication; the dashboard stays a web UI through the tunnel.
 
 ## Domains and Cloudflare Tunnel
 
@@ -642,7 +646,7 @@ routing come later, once the tunnel path is solid.
    `BUNSTATION_SNAPSHOT_CRON` / `BUNSTATION_CLEANUP_CRON`).
 5. **M4 polish.** Agent DB backups remain; notifications, runtime
    upgrade rollout, scheduled snapshots/cleanup, builder user
-   separation and blue-green prod deploys are built. Release pruning is built (last 5 per app,
+   separation, the local CLI and blue-green prod deploys are built. Release pruning is built (last 5 per app,
    `BUNSTATION_RELEASE_RETENTION`; live and in-flight releases kept).
 
 Leave out of v1: container runtimes, managed database addons, direct

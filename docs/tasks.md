@@ -74,6 +74,12 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       (`BUNSTATION_CLEANUP_CRON`, default `30 3 * * *`); either can be
       set to `off`, failures are logged, and the snapshots table CHECK
       migrates existing DBs (`schedules.ts`, `snapshots.ts` `cleanup`).
+- [x] Local CLI and SSH tunnel helper: `bin/bunstation` opens the
+      dashboard tunnel (`dashboard` / `tunnel`, waits for health, opens
+      a browser unless `--no-open`) and talks JSON to the agent over SSH
+      (`status`, `apps`, `deploy <app> --sha [--ref] [--wait]`, `logs
+    <id>`), shell-quoting the remote command; exit codes 0/1/2
+      (`scripts/bunstation-cli.ts`).
 - [x] Builder user separation: on a systemd VPS, `bun install` and
       `bun compile` run as a separate `builder` user in a transient
       systemd scope with `MemoryMax`/`CPUQuota` (`systemd-run --scope` + `setpriv`), with its own HOME/TMPDIR/Bun cache; the agent
@@ -153,7 +159,8 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       form and logs, activity, Cloudflare view, env editor, deploy
       tokens, data snapshots with restore (manual and scheduled),
       custom domains, Runtime view with Bun installs and rebuilds,
-      Activity notifications webhook, add/delete app
+      Activity notifications webhook, add/delete app; `bin/bunstation`
+      local CLI for the SSH tunnel and deploy
       (`apps/ui/src/`).
 - [x] Dashboard dev loop uses Bun's fullstack dev server: the HTML import
       route is shared with production, `BUNSTATION_UI_DEV=1` (set by
@@ -174,8 +181,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Roadmap leftovers
 
-- [ ] SSH tunnel helper / local CLI that opens the tunnel or talks JSON
-      to the agent (design "Dashboard and first-run DX").
 - [ ] Backups of the agent's own DB and
       `/var/lib/bunstation/apps/<app>/env/*.env` (design "SQLite, data
       and backups").
