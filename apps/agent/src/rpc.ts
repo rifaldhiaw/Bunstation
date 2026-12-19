@@ -1,14 +1,29 @@
-import { contract } from "@bunstation/api";
+import { contract, deployContract } from "@bunstation/api";
 import { getOpenAPIMeta } from "@orpc/openapi";
-import { OpenAPIHandler } from "@orpc/openapi/fetch";
+import {
+  OpenAPIHandler,
+  type OpenAPIHandlerOptions,
+} from "@orpc/openapi/fetch";
 import {
   COMMON_ERROR_STATUSES,
   implement,
   ORPCError,
   walkProcedureContractsSync,
 } from "@orpc/server";
-import { HttpError } from "./errors.ts";
+import type {
+  StandardHandlerInterceptor,
+  StandardHandlerRoutingInterceptor,
+} from "@orpc/server/standard";
+import type { AgentConfig } from "./config.ts";
+import { HttpError, notFound } from "./errors.ts";
+import { requireBearer } from "./http.ts";
 import type { AgentCore } from "./server.ts";
+import {
+  asRecord,
+  getString,
+  parseEnvironment,
+  parseRefAndSha,
+} from "./validation.ts";
 import { AGENT_NAME, AGENT_VERSION } from "./version.ts";
 
 export const API_PREFIX = "/api/v1";
@@ -16,17 +31,67 @@ export const API_PREFIX = "/api/v1";
 const API_ERROR_STATUSES: Record<string, number> = {
   ...COMMON_ERROR_STATUSES,
   APP_EXISTS: 409,
+  APP_NAME_RESERVED: 400,
   APP_NOT_FOUND: 404,
+  CLOUDFLARE_ACCOUNT_NOT_FOUND: 400,
+  CLOUDFLARE_API_ERROR: 502,
+  CLOUDFLARE_BAD_RESPONSE: 502,
+  CLOUDFLARE_NOT_CONNECTED: 409,
+  CLOUDFLARE_TOKEN_INVALID: 400,
+  CLOUDFLARE_TUNNEL_FAILED: 502,
+  CLOUDFLARE_TUNNEL_TOKEN_MISSING: 502,
+  CLOUDFLARE_UNREACHABLE: 502,
+  CLOUDFLARE_ZONE_NOT_FOUND: 400,
+  DEPLOYMENT_NOT_FOUND: 404,
+  DUPLICATE_ENV_KEY: 400,
+  EMPTY_BODY: 400,
+  ENVIRONMENT_NOT_FOUND: 404,
+  ENV_APPLY_FAILED: 502,
+  ENV_VALUE_TOO_LONG: 400,
+  INTERNAL_ERROR: 500,
+  INVALID_API_TOKEN: 400,
   INVALID_APP_NAME: 400,
+  INVALID_BODY: 400,
+  INVALID_ENTRY: 400,
+  INVALID_ENV_KEY: 400,
+  INVALID_ENV_VALUE: 400,
+  INVALID_ENV_VAR: 400,
+  INVALID_ENV_VARS: 400,
+  INVALID_ENVIRONMENT: 400,
+  INVALID_HEALTH_PATH: 400,
+  INVALID_INPUT: 400,
+  INVALID_JSON: 400,
+  INVALID_LABEL: 400,
+  INVALID_PATH: 400,
+  INVALID_REF: 400,
+  INVALID_REF_PREFIX: 400,
   INVALID_REPO_URL: 400,
   INVALID_ROOT_DIRECTORY: 400,
-  INVALID_ENTRY: 400,
-  INVALID_HEALTH_PATH: 400,
+  INVALID_SHA: 400,
+  INVALID_SIGNATURE: 401,
   INVALID_STAGING_BRANCH: 400,
   INVALID_TAG_PATTERN: 400,
-  EMPTY_BODY: 400,
-  INVALID_JSON: 400,
-  INVALID_INPUT: 400,
+  INVALID_TOKEN: 401,
+  INVALID_WEBHOOK_PAYLOAD: 400,
+  INVALID_ZONE_NAME: 400,
+  METHOD_NOT_ALLOWED: 405,
+  NO_PORTS_AVAILABLE: 503,
+  NOTHING_TO_PROMOTE: 409,
+  RELEASE_ALREADY_LIVE: 409,
+  RELEASE_NOT_FOUND: 404,
+  RELEASE_NOT_VERIFIED: 409,
+  RESERVED_ENV_KEY: 400,
+  RESTORE_UNAVAILABLE: 503,
+  SNAPSHOT_FAILED: 500,
+  SNAPSHOT_NOT_FOUND: 404,
+  SNAPSHOT_RESTORE_FAILED: 500,
+  TOKEN_NOT_FOUND: 404,
+  TOKEN_REF_FORBIDDEN: 403,
+  TOKEN_SCOPE_MISMATCH: 403,
+  TOKEN_STAGING_ONLY: 400,
+  TOO_MANY_ENV_VARS: 400,
+  UNAUTHORIZED: 401,
+  WEBHOOK_NOT_CONFIGURED: 503,
 };
 
 interface ApiRoute {
@@ -34,15 +99,29 @@ interface ApiRoute {
   pattern: RegExp;
 }
 
-const API_ROUTES = buildApiRoutes();
+interface DeployContext {
+  headers: Headers;
+}
 
-export function buildOpenApiHandler(core: AgentCore): OpenAPIHandler<object> {
+export function buildManagementApiHandler(
+  config: AgentConfig,
+  core: AgentCore,
+): OpenAPIHandler<object> {
   const implementer = implement(contract);
   const router = implementer.router({
     health: implementer.health.handler(() => ({
       ok: true,
       name: AGENT_NAME,
       version: AGENT_VERSION,
+    })),
+    meta: implementer.meta.handler(() => ({
+      name: AGENT_NAME,
+      version: AGENT_VERSION,
+      bunVersion: process.versions.bun,
+      execPath: process.execPath,
+      dataDir: config.dataDir,
+      managementPort: config.managementPort,
+      deployPort: config.publicPort,
     })),
     apps: {
       list: implementer.apps.list.handler(() => ({ apps: core.apps.list() })),
@@ -54,62 +133,365 @@ export function buildOpenApiHandler(core: AgentCore): OpenAPIHandler<object> {
         await core.cloudflare.trySync();
         return { app };
       }),
+      get: implementer.apps.get.handler(({ input }) => ({
+        app: core.apps.get(input.appId),
+      })),
+      delete: implementer.apps.delete.handler(async ({ input }) => {
+        const app = core.apps.get(input.appId);
+        if (core.cleanupApp) {
+          try {
+            await core.cleanupApp(app);
+          } catch (error) {
+            console.error(`[agent] failed to clean up app ${app.name}`, error);
+          }
+        }
+        core.apps.delete(app.id);
+        await core.cloudflare.afterAppDeleted(app);
+      }),
+      versions: implementer.apps.versions.handler(({ input }) => {
+        const app = core.apps.get(input.appId);
+        return { versions: core.releases.listWithLiveState(app.id) };
+      }),
+      promote: implementer.apps.promote.handler(({ input }) => {
+        const app = core.apps.get(input.appId);
+        const staging = core.apps.findEnvironment(app.id, "staging");
+        if (!staging) {
+          throw notFound(
+            "Staging environment not found",
+            "ENVIRONMENT_NOT_FOUND",
+          );
+        }
+
+        const requested = getString(asRecord(input), "releaseId");
+        const releaseId =
+          requested === null ? staging.releaseId : requested.trim();
+        if (releaseId === null || releaseId === "") {
+          throw new HttpError(
+            409,
+            "NOTHING_TO_PROMOTE",
+            "Staging has no live release to promote. Deploy to staging first.",
+          );
+        }
+
+        const release = core.releases.get(releaseId);
+        if (!release || release.appId !== app.id) {
+          throw notFound("Release not found", "RELEASE_NOT_FOUND");
+        }
+        const version = core.releases
+          .listWithLiveState(app.id)
+          .find((item) => item.id === release.id);
+        if (!version) {
+          throw notFound("Release not found", "RELEASE_NOT_FOUND");
+        }
+        if (version.productionCurrent) {
+          throw new HttpError(
+            409,
+            "RELEASE_ALREADY_LIVE",
+            "This release is already live in production.",
+          );
+        }
+
+        let trigger: "promote" | "rollback";
+        if (version.stagingCurrent) {
+          trigger = "promote";
+        } else if (version.productionLive) {
+          trigger = "rollback";
+        } else if (version.stagingLive) {
+          trigger = "promote";
+        } else {
+          throw new HttpError(
+            409,
+            "RELEASE_NOT_VERIFIED",
+            "This release has not been live on staging yet.",
+          );
+        }
+
+        const deployment = core.queue.enqueue({
+          appId: app.id,
+          environment: "production",
+          ref: release.gitRef,
+          sha: release.gitSha,
+          trigger,
+          releaseId: release.id,
+        });
+        return { deployment };
+      }),
+      env: {
+        get: implementer.apps.env.get.handler(({ input }) => ({
+          env: core.envs.getAll(input.appId),
+        })),
+        replace: implementer.apps.env.replace.handler(async ({ input }) => {
+          const environment = parseEnvironment(input.env);
+          const app = core.apps.get(input.appId);
+          const previous = core.envs.listFor(app.id, environment);
+          const vars = core.envs.replace(app.id, environment, input);
+          let applied: boolean;
+          try {
+            applied = await core.applyEnvChange(app.id, environment);
+          } catch (error) {
+            const message = errorMessage(error);
+            core.envs.replace(app.id, environment, { vars: previous });
+            try {
+              await core.applyEnvChange(app.id, environment);
+            } catch (rollbackError) {
+              console.error(
+                `[agent] env rollback failed for ${app.name}/${environment}`,
+                rollbackError,
+              );
+            }
+            throw new HttpError(
+              502,
+              "ENV_APPLY_FAILED",
+              `The restart failed with the new env: ${message}. Previous env vars were restored.`,
+            );
+          }
+          return { vars, applied };
+        }),
+      },
+      deployments: {
+        list: implementer.apps.deployments.list.handler(({ input }) => {
+          core.apps.get(input.appId);
+          const environment =
+            input.environment === undefined
+              ? undefined
+              : parseEnvironment(input.environment);
+          return {
+            deployments: core.queue.listDeployments({
+              appId: input.appId,
+              environment,
+            }),
+          };
+        }),
+        create: implementer.apps.deployments.create.handler(({ input }) => {
+          const environment = parseEnvironment(input.env);
+          const app = core.apps.get(input.appId);
+          const { ref, sha } = parseRefAndSha(asRecord(input));
+          const deployment = core.queue.enqueue({
+            appId: app.id,
+            environment,
+            ref,
+            sha,
+            trigger: "dashboard",
+          });
+          return { deployment };
+        }),
+      },
+      deployTokens: {
+        list: implementer.apps.deployTokens.list.handler(({ input }) => ({
+          deployTokens: core.tokens.list(input.appId),
+        })),
+        create: implementer.apps.deployTokens.create.handler(({ input }) => {
+          return core.tokens.create(input.appId, input);
+        }),
+      },
+      snapshots: {
+        list: implementer.apps.snapshots.list.handler(({ input }) => {
+          const app = core.apps.get(input.appId);
+          return { snapshots: core.snapshots.list(app.id) };
+        }),
+        create: implementer.apps.snapshots.create.handler(({ input }) => {
+          const app = core.apps.get(input.appId);
+          try {
+            const snapshot = core.snapshots.create(app.id, {
+              reason: "manual",
+            });
+            return { snapshot };
+          } catch (error) {
+            throw new HttpError(500, "SNAPSHOT_FAILED", errorMessage(error));
+          }
+        }),
+        restore: implementer.apps.snapshots.restore.handler(
+          async ({ input }) => {
+            const app = core.apps.get(input.appId);
+            try {
+              return await core.restoreSnapshot(app.id, input.snapshotId);
+            } catch (error) {
+              if (error instanceof HttpError) throw error;
+              throw new HttpError(
+                500,
+                "SNAPSHOT_RESTORE_FAILED",
+                errorMessage(error),
+              );
+            }
+          },
+        ),
+      },
+    },
+    deployTokens: {
+      revoke: implementer.deployTokens.revoke.handler(({ input }) => ({
+        deployToken: core.tokens.revoke(input.tokenId),
+      })),
+    },
+    deployments: {
+      list: implementer.deployments.list.handler(() => ({
+        deployments: core.queue.listDeployments(),
+      })),
+      get: implementer.deployments.get.handler(({ input }) => {
+        const deployment = core.queue.getDeployment(input.deploymentId);
+        if (!deployment) {
+          throw notFound("Deployment not found", "DEPLOYMENT_NOT_FOUND");
+        }
+        return { deployment };
+      }),
+      logs: implementer.deployments.logs.handler(({ input }) => {
+        const deployment = core.queue.getDeployment(input.deploymentId);
+        if (!deployment) {
+          throw notFound("Deployment not found", "DEPLOYMENT_NOT_FOUND");
+        }
+        return { lines: core.logs.list(deployment.id) };
+      }),
+    },
+    cloudflare: {
+      status: implementer.cloudflare.status.handler(() => ({
+        cloudflare: core.cloudflare.status(),
+      })),
+      connect: implementer.cloudflare.connect.handler(async ({ input }) => {
+        if (input === undefined) {
+          throw new HttpError(400, "EMPTY_BODY", "Request body is required");
+        }
+        return { cloudflare: await core.cloudflare.connect(input) };
+      }),
+      sync: implementer.cloudflare.sync.handler(async () => {
+        await core.cloudflare.trySync();
+        return { cloudflare: core.cloudflare.status() };
+      }),
+      disconnect: implementer.cloudflare.disconnect.handler(async () => ({
+        cloudflare: await core.cloudflare.disconnect(),
+      })),
     },
   });
 
-  return new OpenAPIHandler(router, {
-    errorStatuses: API_ERROR_STATUSES,
-    errorResponseBodyEncoder: (error) => ({
-      error: { code: error.code, message: error.message },
-    }),
-    interceptors: [
-      async ({ next }) => {
-        try {
-          return await next();
-        } catch (error) {
-          throw mapApiError(error);
-        }
-      },
-    ],
-    routingInterceptors: [
-      async ({ next, request }) => {
-        const result = await next();
-        if (result.matched) return result;
-        const pathname = request.url.split(/[?#]/)[0] ?? "/";
-        if (pathname !== API_PREFIX && !pathname.startsWith(`${API_PREFIX}/`)) {
-          return result;
-        }
-        const relative = pathname.slice(API_PREFIX.length) || "/";
-        const matches = API_ROUTES.filter((route) =>
-          route.pattern.test(relative),
-        );
-        if (
-          matches.length === 0 ||
-          matches.some((route) => route.method === request.method)
-        ) {
-          return result;
-        }
-        return {
-          matched: true,
-          response: {
-            status: 405,
-            headers: { "content-type": "application/json; charset=utf-8" },
-            body: {
-              error: {
-                code: "METHOD_NOT_ALLOWED",
-                message: `${request.method} is not allowed for ${pathname}`,
-              },
-            },
-          },
-        };
-      },
-    ],
-  });
+  return new OpenAPIHandler(
+    router,
+    apiHandlerOptions<object>(buildApiRoutes(contract)),
+  );
 }
 
-function buildApiRoutes(): ApiRoute[] {
+export function buildDeployApiHandler(
+  core: AgentCore,
+): OpenAPIHandler<DeployContext> {
+  const implementer = implement(deployContract).$context<DeployContext>();
+  const router = implementer.router({
+    deploy: implementer.deploy.handler(async ({ input, context }) => {
+      const token = core.tokens.verify(requireBearer(context.headers));
+      if (input === undefined) {
+        throw new HttpError(400, "EMPTY_BODY", "Request body is required");
+      }
+      const record = asRecord(input);
+      const appName = getString(record, "app", { required: true })!.trim();
+      const environmentField = record.environment;
+      if (
+        environmentField !== undefined &&
+        environmentField !== null &&
+        environmentField !== "staging"
+      ) {
+        throw new HttpError(
+          400,
+          "TOKEN_STAGING_ONLY",
+          "Deploy tokens deploy to staging only. Promote staging releases to production in the dashboard.",
+        );
+      }
+      const { ref, sha } = parseRefAndSha(record);
+
+      const app = core.apps.findByName(appName);
+      if (!app) throw notFound("App not found", "APP_NOT_FOUND");
+
+      core.tokens.authorize(token, app.id, ref);
+      if (!core.apps.findEnvironment(app.id, "staging")) {
+        throw notFound("Environment not found", "ENVIRONMENT_NOT_FOUND");
+      }
+
+      const deployment = core.queue.enqueue({
+        appId: app.id,
+        environment: "staging",
+        ref,
+        sha,
+        trigger: "api",
+      });
+      return { deployment };
+    }),
+    getDeployment: implementer.getDeployment.handler(({ input, context }) => {
+      const token = core.tokens.verify(requireBearer(context.headers));
+      const deployment = core.queue.getDeployment(input.deploymentId);
+      if (
+        !deployment ||
+        deployment.appId !== token.appId ||
+        deployment.environment !== "staging"
+      ) {
+        throw notFound("Deployment not found", "DEPLOYMENT_NOT_FOUND");
+      }
+      return { deployment };
+    }),
+  });
+
+  return new OpenAPIHandler(
+    router,
+    apiHandlerOptions<DeployContext>(buildApiRoutes(deployContract)),
+  );
+}
+
+function apiHandlerOptions<T extends object>(
+  routes: ApiRoute[],
+): OpenAPIHandlerOptions<T> {
+  return {
+    errorStatuses: API_ERROR_STATUSES,
+    errorResponseBodyEncoder: (error: { code: string; message: string }) => ({
+      error: { code: error.code, message: error.message },
+    }),
+    interceptors: [mapApiErrors<T>()],
+    routingInterceptors: [methodNotAllowed<T>(routes)],
+  };
+}
+
+function mapApiErrors<T extends object>(): StandardHandlerInterceptor<T> {
+  return async ({ next }) => {
+    try {
+      return await next();
+    } catch (error) {
+      throw mapApiError(error);
+    }
+  };
+}
+
+function methodNotAllowed<T extends object>(
+  routes: ApiRoute[],
+): StandardHandlerRoutingInterceptor<T> {
+  return async ({ next, request }) => {
+    const result = await next();
+    if (result.matched) return result;
+    const pathname = request.url.split(/[?#]/)[0] ?? "/";
+    if (pathname !== API_PREFIX && !pathname.startsWith(`${API_PREFIX}/`)) {
+      return result;
+    }
+    const relative = pathname.slice(API_PREFIX.length) || "/";
+    const matches = routes.filter((route) => route.pattern.test(relative));
+    if (
+      matches.length === 0 ||
+      matches.some((route) => route.method === request.method)
+    ) {
+      return result;
+    }
+    return {
+      matched: true,
+      response: {
+        status: 405,
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: {
+          error: {
+            code: "METHOD_NOT_ALLOWED",
+            message: `${request.method} is not allowed for ${pathname}`,
+          },
+        },
+      },
+    };
+  };
+}
+
+function buildApiRoutes(
+  router: Parameters<typeof walkProcedureContractsSync>[0],
+): ApiRoute[] {
   const routes: ApiRoute[] = [];
-  walkProcedureContractsSync(contract, (procedure) => {
+  walkProcedureContractsSync(router, (procedure) => {
     const meta = getOpenAPIMeta(procedure);
     routes.push({
       method: meta?.method ?? "POST",
@@ -135,20 +517,24 @@ function mapApiError(error: unknown): unknown {
   if (error instanceof HttpError) {
     return new ORPCError(error.code, { message: error.message });
   }
-  if (error instanceof ORPCError && error.code === "BAD_REQUEST") {
-    const cause = error.cause;
-    if (cause instanceof SyntaxError) {
-      return new ORPCError("INVALID_JSON", {
-        message: "Request body must be valid JSON",
-      });
+  if (error instanceof ORPCError) {
+    if (error.code === "BAD_REQUEST") {
+      const cause = error.cause;
+      if (cause instanceof SyntaxError) {
+        return new ORPCError("INVALID_JSON", {
+          message: "Request body must be valid JSON",
+        });
+      }
+      if (isValidationError(cause) && cause.invalidData === undefined) {
+        return new ORPCError("EMPTY_BODY", {
+          message: "Request body is required",
+        });
+      }
     }
-    if (isValidationError(cause) && cause.invalidData === undefined) {
-      return new ORPCError("EMPTY_BODY", {
-        message: "Request body is required",
-      });
-    }
+    return error;
   }
-  return error;
+  console.error("[agent] unhandled request error", error);
+  return new ORPCError("INTERNAL_ERROR", { message: "Internal server error" });
 }
 
 function isValidationError(value: unknown): value is { invalidData: unknown } {
@@ -158,4 +544,8 @@ function isValidationError(value: unknown): value is { invalidData: unknown } {
     (value as { name?: unknown }).name === "ValidationError" &&
     "invalidData" in value
   );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

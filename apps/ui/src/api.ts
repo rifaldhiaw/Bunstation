@@ -1,20 +1,15 @@
-import type { ApiContractClient, CreateAppInput } from "@bunstation/api";
-import { contract, parseApiErrorBody } from "@bunstation/api";
 import type {
-  AppEnv,
-  AppWithEnvironments,
-  CloudflareStatus,
-  Deployment,
-  DeployTokenMeta,
-  EnvironmentName,
-  EnvVar,
-  SnapshotInfo,
-  SnapshotRestoreResult,
-  VersionInfo,
-} from "@bunstation/shared";
+  ApiContractClient,
+  CreateAppInput,
+  CreateDeployTokenInput,
+} from "@bunstation/api";
+import { contract, parseApiErrorBody } from "@bunstation/api";
+import type { EnvironmentName, EnvVar } from "@bunstation/shared";
 import { createORPCClient, ORPCError } from "@orpc/client";
 import type { JsonifiedClient } from "@orpc/openapi";
 import { OpenAPILink } from "@orpc/openapi/fetch";
+
+export type { CreateAppInput, CreateDeployTokenInput };
 
 export interface Meta {
   name: string;
@@ -24,64 +19,6 @@ export interface Meta {
   dataDir: string;
   managementPort: number;
   deployPort: number;
-}
-
-export interface AppsResponse {
-  apps: AppWithEnvironments[];
-}
-
-export interface AppResponse {
-  app: AppWithEnvironments;
-}
-
-export interface DeploymentsResponse {
-  deployments: Deployment[];
-}
-
-export interface DeploymentResponse {
-  deployment: Deployment;
-}
-
-export interface LogsResponse {
-  lines: string[];
-}
-
-export interface VersionsResponse {
-  versions: VersionInfo[];
-}
-
-export interface CloudflareResponse {
-  cloudflare: CloudflareStatus;
-}
-
-export interface EnvResponse {
-  env: AppEnv;
-}
-
-export interface EnvSavedResponse {
-  vars: EnvVar[];
-  applied: boolean;
-}
-
-export interface SnapshotsResponse {
-  snapshots: SnapshotInfo[];
-}
-
-export interface SnapshotResponse {
-  snapshot: SnapshotInfo;
-}
-
-export interface TokenCreatedResponse {
-  token: string;
-  deployToken: DeployTokenMeta;
-}
-
-export interface TokensResponse {
-  deployTokens: DeployTokenMeta[];
-}
-
-interface ErrorShape {
-  error?: { code?: string; message?: string };
 }
 
 export class ApiError extends Error {
@@ -98,6 +35,17 @@ export class ApiError extends Error {
 const client: JsonifiedClient<ApiContractClient> = createORPCClient(
   new OpenAPILink(contract, {
     url: "/api/v1",
+    fetch: async (url, init) => {
+      try {
+        return await fetch(url, init);
+      } catch {
+        throw new ApiError(
+          "Can't reach the Bunstation agent. Check that it is running and that this page is open through the management port.",
+          0,
+          "NETWORK_ERROR",
+        );
+      }
+    },
     errorResponseBodyDecoder: (body, _response, defaultError) => {
       const parsed = parseApiErrorBody(body);
       if (parsed !== null) {
@@ -119,74 +67,24 @@ async function call<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body !== undefined && !headers.has("content-type")) {
-    headers.set("content-type", "application/json");
-  }
-
-  let response: Response;
-  try {
-    response = await fetch(path, { ...init, headers });
-  } catch {
-    throw new ApiError(
-      "Can't reach the Bunstation agent. Check that it is running and that this page is open through the management port.",
-      0,
-      "NETWORK_ERROR",
-    );
-  }
-
-  if (response.status === 204) return undefined as T;
-
-  const text = await response.text();
-  let parsed: unknown = null;
-  if (text.trim() !== "") {
-    try {
-      parsed = JSON.parse(text) as unknown;
-    } catch {
-      throw new ApiError(
-        "The agent returned a response that isn't JSON.",
-        response.status,
-        "INVALID_RESPONSE",
-      );
-    }
-  }
-
-  if (!response.ok) {
-    const shape = parsed as ErrorShape | null;
-    throw new ApiError(
-      shape?.error?.message ?? `Request failed with status ${response.status}.`,
-      response.status,
-      shape?.error?.code ?? "REQUEST_FAILED",
-    );
-  }
-
-  return parsed as T;
-}
-
 export const api = {
-  meta: () => request<Meta>("/api/v1/meta"),
+  meta: () => call(() => client.meta()),
 
   apps: () => call(() => client.apps.list()),
 
   createApp: (input: CreateAppInput) => call(() => client.apps.create(input)),
 
-  deleteApp: (appId: string) =>
-    request<void>(`/api/v1/apps/${encodeURIComponent(appId)}`, {
-      method: "DELETE",
-    }),
+  deleteApp: (appId: string) => call(() => client.apps.delete({ appId })),
 
   deployments: (appId: string, environment?: EnvironmentName) =>
-    request<DeploymentsResponse>(
-      `/api/v1/apps/${encodeURIComponent(appId)}/deployments${
-        environment ? `?environment=${environment}` : ""
-      }`,
+    call(() =>
+      environment === undefined
+        ? client.apps.deployments.list({ appId })
+        : client.apps.deployments.list({ appId, environment }),
     ),
 
   deployment: (deploymentId: string) =>
-    request<DeploymentResponse>(
-      `/api/v1/deployments/${encodeURIComponent(deploymentId)}`,
-    ),
+    call(() => client.deployments.get({ deploymentId })),
 
   deploy: (
     appId: string,
@@ -194,99 +92,54 @@ export const api = {
     ref: string,
     sha: string,
   ) =>
-    request<DeploymentResponse>(
-      `/api/v1/apps/${encodeURIComponent(appId)}/environments/${environment}/deployments`,
-      {
-        method: "POST",
-        body: JSON.stringify({ ref, sha }),
-      },
+    call(() =>
+      client.apps.deployments.create({
+        appId,
+        env: environment,
+        ref,
+        sha,
+      }),
     ),
 
   logs: (deploymentId: string) =>
-    request<LogsResponse>(
-      `/api/v1/deployments/${encodeURIComponent(deploymentId)}/logs`,
-    ),
+    call(() => client.deployments.logs({ deploymentId })),
 
-  versions: (appId: string) =>
-    request<VersionsResponse>(
-      `/api/v1/apps/${encodeURIComponent(appId)}/versions`,
-    ),
+  versions: (appId: string) => call(() => client.apps.versions({ appId })),
 
   promote: (appId: string, releaseId: string) =>
-    request<DeploymentResponse>(
-      `/api/v1/apps/${encodeURIComponent(appId)}/promote`,
-      {
-        method: "POST",
-        body: JSON.stringify({ releaseId }),
-      },
-    ),
+    call(() => client.apps.promote({ appId, releaseId })),
 
-  activity: () => request<DeploymentsResponse>("/api/v1/deployments"),
+  activity: () => call(() => client.deployments.list()),
 
-  cloudflare: () => request<CloudflareResponse>("/api/v1/cloudflare"),
+  cloudflare: () => call(() => client.cloudflare.status()),
 
-  env: (appId: string) =>
-    request<EnvResponse>(`/api/v1/apps/${encodeURIComponent(appId)}/env`),
+  env: (appId: string) => call(() => client.apps.env.get({ appId })),
 
   saveEnv: (appId: string, environment: EnvironmentName, vars: EnvVar[]) =>
-    request<EnvSavedResponse>(
-      `/api/v1/apps/${encodeURIComponent(appId)}/environments/${environment}/env`,
-      {
-        method: "PUT",
-        body: JSON.stringify({ vars }),
-      },
-    ),
+    call(() => client.apps.env.replace({ appId, env: environment, vars })),
 
   snapshots: (appId: string) =>
-    request<SnapshotsResponse>(
-      `/api/v1/apps/${encodeURIComponent(appId)}/snapshots`,
-    ),
+    call(() => client.apps.snapshots.list({ appId })),
 
   createSnapshot: (appId: string) =>
-    request<SnapshotResponse>(
-      `/api/v1/apps/${encodeURIComponent(appId)}/snapshots`,
-      { method: "POST" },
-    ),
+    call(() => client.apps.snapshots.create({ appId })),
 
   restoreSnapshot: (appId: string, snapshotId: string) =>
-    request<SnapshotRestoreResult>(
-      `/api/v1/apps/${encodeURIComponent(appId)}/snapshots/${encodeURIComponent(snapshotId)}/restore`,
-      { method: "POST" },
-    ),
+    call(() => client.apps.snapshots.restore({ appId, snapshotId })),
 
   connectCloudflare: (apiToken: string, zoneName: string) =>
-    request<CloudflareResponse>("/api/v1/cloudflare/connect", {
-      method: "POST",
-      body: JSON.stringify({ apiToken, zoneName }),
-    }),
+    call(() => client.cloudflare.connect({ apiToken, zoneName })),
 
-  syncCloudflare: () =>
-    request<CloudflareResponse>("/api/v1/cloudflare/sync", {
-      method: "POST",
-    }),
+  syncCloudflare: () => call(() => client.cloudflare.sync()),
 
-  disconnectCloudflare: () =>
-    request<CloudflareResponse>("/api/v1/cloudflare", {
-      method: "DELETE",
-    }),
+  disconnectCloudflare: () => call(() => client.cloudflare.disconnect()),
 
   tokens: (appId: string) =>
-    request<TokensResponse>(
-      `/api/v1/apps/${encodeURIComponent(appId)}/deploy-tokens`,
-    ),
+    call(() => client.apps.deployTokens.list({ appId })),
 
-  createToken: (appId: string, input: Record<string, unknown>) =>
-    request<TokenCreatedResponse>(
-      `/api/v1/apps/${encodeURIComponent(appId)}/deploy-tokens`,
-      {
-        method: "POST",
-        body: JSON.stringify(input),
-      },
-    ),
+  createToken: (appId: string, input: CreateDeployTokenInput) =>
+    call(() => client.apps.deployTokens.create({ appId, ...input })),
 
   revokeToken: (tokenId: string) =>
-    request<{ deployToken: DeployTokenMeta }>(
-      `/api/v1/deploy-tokens/${encodeURIComponent(tokenId)}`,
-      { method: "DELETE" },
-    ),
+    call(() => client.deployTokens.revoke({ tokenId })),
 };

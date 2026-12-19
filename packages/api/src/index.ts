@@ -1,25 +1,326 @@
-import { oc, type, type RouterContractClient } from "@orpc/contract";
+import {
+  oc,
+  type as orpcType,
+  type RouterContractClient,
+} from "@orpc/contract";
 import { openapi } from "@orpc/openapi";
-import type { AppWithEnvironments, CreateAppInput } from "@bunstation/shared";
+import type {
+  AppEnv,
+  AppWithEnvironments,
+  CloudflareStatus,
+  CreateAppInput,
+  CreateDeployTokenInput,
+  Deployment,
+  DeployTokenMeta,
+  EnvironmentName,
+  EnvVar,
+  SnapshotInfo,
+  SnapshotRestoreResult,
+  VersionInfo,
+} from "@bunstation/shared";
 
-export type { CreateAppInput } from "@bunstation/shared";
+export type {
+  CreateAppInput,
+  CreateDeployTokenInput,
+} from "@bunstation/shared";
+
+interface HealthOutput {
+  ok: boolean;
+  name: string;
+  version: string;
+}
+
+interface MetaOutput {
+  name: string;
+  version: string;
+  bunVersion: string;
+  execPath: string;
+  dataDir: string;
+  managementPort: number;
+  deployPort: number;
+}
+
+interface AppInput {
+  appId: string;
+}
+
+interface AppOutput {
+  app: AppWithEnvironments;
+}
+
+interface AppsOutput {
+  apps: AppWithEnvironments[];
+}
+
+interface VersionsOutput {
+  versions: VersionInfo[];
+}
+
+interface PromoteInput {
+  appId: string;
+  releaseId?: string | null;
+}
+
+interface ReplaceEnvInput {
+  appId: string;
+  env: EnvironmentName;
+  vars: EnvVar[];
+}
+
+interface EnvOutput {
+  env: AppEnv;
+}
+
+interface EnvSavedOutput {
+  vars: EnvVar[];
+  applied: boolean;
+}
+
+interface ListAppDeploymentsInput {
+  appId: string;
+  environment?: EnvironmentName;
+}
+
+interface CreateDeploymentInput {
+  appId: string;
+  env: EnvironmentName;
+  ref: string;
+  sha: string;
+}
+
+interface DeploymentOutput {
+  deployment: Deployment;
+}
+
+interface DeploymentsOutput {
+  deployments: Deployment[];
+}
+
+interface LogsOutput {
+  lines: string[];
+}
+
+interface DeploymentInput {
+  deploymentId: string;
+}
+
+interface CreateDeployTokenRequest extends CreateDeployTokenInput {
+  appId: string;
+}
+
+interface TokenCreatedOutput {
+  token: string;
+  deployToken: DeployTokenMeta;
+}
+
+interface TokensOutput {
+  deployTokens: DeployTokenMeta[];
+}
+
+interface TokenInput {
+  tokenId: string;
+}
+
+interface TokenOutput {
+  deployToken: DeployTokenMeta;
+}
+
+interface SnapshotInput {
+  appId: string;
+  snapshotId: string;
+}
+
+interface SnapshotsOutput {
+  snapshots: SnapshotInfo[];
+}
+
+interface SnapshotOutput {
+  snapshot: SnapshotInfo;
+}
+
+interface CloudflareOutput {
+  cloudflare: CloudflareStatus;
+}
+
+interface ConnectCloudflareInput {
+  apiToken: string;
+  zoneName: string;
+}
+
+interface DeployApiInput {
+  app: string;
+  ref: string;
+  sha: string;
+  environment?: unknown;
+}
 
 export const contract = {
   health: oc
     .meta(openapi({ method: "GET", path: "/health" }))
-    .output(type<{ ok: boolean; name: string; version: string }>()),
+    .output(orpcType<HealthOutput>()),
+  meta: oc
+    .meta(openapi({ method: "GET", path: "/meta" }))
+    .output(orpcType<MetaOutput>()),
   apps: {
     list: oc
       .meta(openapi({ method: "GET", path: "/apps" }))
-      .output(type<{ apps: AppWithEnvironments[] }>()),
+      .output(orpcType<AppsOutput>()),
     create: oc
       .meta(openapi({ method: "POST", path: "/apps", successStatus: 201 }))
-      .input(type<CreateAppInput>())
-      .output(type<{ app: AppWithEnvironments }>()),
+      .input(orpcType<CreateAppInput>())
+      .output(orpcType<AppOutput>()),
+    get: oc
+      .meta(openapi({ method: "GET", path: "/apps/{appId}" }))
+      .input(orpcType<AppInput>())
+      .output(orpcType<AppOutput>()),
+    delete: oc
+      .meta(
+        openapi({
+          method: "DELETE",
+          path: "/apps/{appId}",
+          successStatus: 204,
+        }),
+      )
+      .input(orpcType<AppInput>())
+      .output(orpcType<void>()),
+    versions: oc
+      .meta(openapi({ method: "GET", path: "/apps/{appId}/versions" }))
+      .input(orpcType<AppInput>())
+      .output(orpcType<VersionsOutput>()),
+    promote: oc
+      .meta(
+        openapi({
+          method: "POST",
+          path: "/apps/{appId}/promote",
+          successStatus: 202,
+        }),
+      )
+      .input(orpcType<PromoteInput>())
+      .output(orpcType<DeploymentOutput>()),
+    env: {
+      get: oc
+        .meta(openapi({ method: "GET", path: "/apps/{appId}/env" }))
+        .input(orpcType<AppInput>())
+        .output(orpcType<EnvOutput>()),
+      replace: oc
+        .meta(
+          openapi({
+            method: "PUT",
+            path: "/apps/{appId}/environments/{env}/env",
+          }),
+        )
+        .input(orpcType<ReplaceEnvInput>())
+        .output(orpcType<EnvSavedOutput>()),
+    },
+    deployments: {
+      list: oc
+        .meta(openapi({ method: "GET", path: "/apps/{appId}/deployments" }))
+        .input(orpcType<ListAppDeploymentsInput>())
+        .output(orpcType<DeploymentsOutput>()),
+      create: oc
+        .meta(
+          openapi({
+            method: "POST",
+            path: "/apps/{appId}/environments/{env}/deployments",
+            successStatus: 202,
+          }),
+        )
+        .input(orpcType<CreateDeploymentInput>())
+        .output(orpcType<DeploymentOutput>()),
+    },
+    deployTokens: {
+      list: oc
+        .meta(openapi({ method: "GET", path: "/apps/{appId}/deploy-tokens" }))
+        .input(orpcType<AppInput>())
+        .output(orpcType<TokensOutput>()),
+      create: oc
+        .meta(
+          openapi({
+            method: "POST",
+            path: "/apps/{appId}/deploy-tokens",
+            successStatus: 201,
+          }),
+        )
+        .input(orpcType<CreateDeployTokenRequest>())
+        .output(orpcType<TokenCreatedOutput>()),
+    },
+    snapshots: {
+      list: oc
+        .meta(openapi({ method: "GET", path: "/apps/{appId}/snapshots" }))
+        .input(orpcType<AppInput>())
+        .output(orpcType<SnapshotsOutput>()),
+      create: oc
+        .meta(
+          openapi({
+            method: "POST",
+            path: "/apps/{appId}/snapshots",
+            successStatus: 201,
+          }),
+        )
+        .input(orpcType<AppInput>())
+        .output(orpcType<SnapshotOutput>()),
+      restore: oc
+        .meta(
+          openapi({
+            method: "POST",
+            path: "/apps/{appId}/snapshots/{snapshotId}/restore",
+          }),
+        )
+        .input(orpcType<SnapshotInput>())
+        .output(orpcType<SnapshotRestoreResult>()),
+    },
+  },
+  deployTokens: {
+    revoke: oc
+      .meta(openapi({ method: "DELETE", path: "/deploy-tokens/{tokenId}" }))
+      .input(orpcType<TokenInput>())
+      .output(orpcType<TokenOutput>()),
+  },
+  deployments: {
+    list: oc
+      .meta(openapi({ method: "GET", path: "/deployments" }))
+      .output(orpcType<DeploymentsOutput>()),
+    get: oc
+      .meta(openapi({ method: "GET", path: "/deployments/{deploymentId}" }))
+      .input(orpcType<DeploymentInput>())
+      .output(orpcType<DeploymentOutput>()),
+    logs: oc
+      .meta(
+        openapi({ method: "GET", path: "/deployments/{deploymentId}/logs" }),
+      )
+      .input(orpcType<DeploymentInput>())
+      .output(orpcType<LogsOutput>()),
+  },
+  cloudflare: {
+    status: oc
+      .meta(openapi({ method: "GET", path: "/cloudflare" }))
+      .output(orpcType<CloudflareOutput>()),
+    connect: oc
+      .meta(openapi({ method: "POST", path: "/cloudflare/connect" }))
+      .input(orpcType<ConnectCloudflareInput>())
+      .output(orpcType<CloudflareOutput>()),
+    sync: oc
+      .meta(openapi({ method: "POST", path: "/cloudflare/sync" }))
+      .output(orpcType<CloudflareOutput>()),
+    disconnect: oc
+      .meta(openapi({ method: "DELETE", path: "/cloudflare" }))
+      .output(orpcType<CloudflareOutput>()),
   },
 };
 
+export const deployContract = {
+  deploy: oc
+    .meta(openapi({ method: "POST", path: "/deploy", successStatus: 202 }))
+    .input(orpcType<DeployApiInput>())
+    .output(orpcType<DeploymentOutput>()),
+  getDeployment: oc
+    .meta(openapi({ method: "GET", path: "/deployments/{deploymentId}" }))
+    .input(orpcType<DeploymentInput>())
+    .output(orpcType<DeploymentOutput>()),
+};
+
 export type ApiContractClient = RouterContractClient<typeof contract>;
+export type DeployContractClient = RouterContractClient<typeof deployContract>;
 
 export function parseApiErrorBody(
   body: unknown,

@@ -1,4 +1,4 @@
-import { badRequest, HttpError } from "./errors.ts";
+import { HttpError } from "./errors.ts";
 
 export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -7,35 +7,8 @@ export function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-export function noContent(): Response {
-  return new Response(null, { status: 204 });
-}
-
-export async function readJson(
-  request: Request,
-  options: { optional?: boolean } = {},
-): Promise<unknown> {
-  let text: string;
-  try {
-    text = await request.text();
-  } catch {
-    throw badRequest("Could not read request body", "INVALID_BODY");
-  }
-
-  if (text.trim() === "") {
-    if (options.optional) return {};
-    throw badRequest("Request body is required", "EMPTY_BODY");
-  }
-
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    throw badRequest("Request body must be valid JSON", "INVALID_JSON");
-  }
-}
-
-export function requireBearer(request: Request): string {
-  const header = request.headers.get("authorization");
+export function requireBearer(headers: Headers): string {
+  const header = headers.get("authorization");
   if (header === null) {
     throw new HttpError(401, "UNAUTHORIZED", "Missing Authorization header");
   }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { AppWithEnvironments, DeployTokenMeta } from "@bunstation/shared";
-import { api } from "./api.ts";
+import { api, type CreateDeployTokenInput } from "./api.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { errorMessage, formatTime } from "./format.ts";
 
@@ -53,7 +53,7 @@ export function TokensSection({
     setBusy(true);
     setFormError(null);
 
-    const input: Record<string, unknown> = {};
+    const input: CreateDeployTokenInput = {};
     if (label.trim() !== "") input.label = label.trim();
     if (refPrefix.trim() !== "") input.refPrefix = refPrefix.trim();
 

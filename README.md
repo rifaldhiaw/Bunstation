@@ -24,13 +24,13 @@ Working today:
   import route and embedded in the agent's program file;
   `BUNSTATION_UI_DEV=1` (set by `bun run agent`) turns on Bun's fullstack
   dev server with HMR and per-request bundling for dashboard work.
-- **Typed API contract (in progress):** `packages/api` defines the
-  management API as an oRPC v2 contract (currently health and apps
-  list/create). The agent serves those procedures through
-  `OpenAPIHandler` inside the existing `/api/v1` routes, keeping the same
-  REST paths, status codes, JSON error envelope and 405s; the dashboard
-  calls them through a typed `OpenAPILink` client. The remaining
-  endpoints still use the hand-written router.
+- **Typed API contract:** `packages/api` defines the management API and
+  the deploy API as an oRPC v2 contract for every `/api/v1` route. The
+  agent serves both through `OpenAPIHandler`, keeping the same REST
+  paths, status codes, JSON error envelope and 405s documented below;
+  the dashboard calls the management API through a typed `OpenAPILink`
+  client. Only `POST /github` (raw-body HMAC verification) stays on the
+  hand-written router.
 - **Push-to-deploy to staging:** `POST /github` accepts GitHub push
   events for a branch (`main` by default), verifies
   `X-Hub-Signature-256` with `BUNSTATION_WEBHOOK_SECRET`, and queues a
@@ -195,9 +195,9 @@ in production mode.
 Open `http://127.0.0.1:7777/` on your machine, or through
 `ssh -N -L 7777:127.0.0.1:7777 root@<vps>` on a VPS. The agent prints
 where the dashboard comes from, where the DB lives, and whether the
-GitHub webhook is configured. `bun run build` measured 5.9 MB and about
-500 ms for the compile step with React, the dashboard, its fonts and the
-oRPC contract and handler included.
+GitHub webhook is configured. `bun run build` measured 6.0 MB and about
+320 ms for the compile step with React, the dashboard, its fonts and the
+oRPC contract and handlers included.
 
 | Variable                        | Default            | Meaning                                                                                                                         |
 | ------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -380,7 +380,10 @@ Trust dashboard), custom domains and wildcard hostnames come later.
 
 Management API (`127.0.0.1:7777`, no auth; SSH tunnel is the auth). It
 also serves the dashboard through the HTML import route for non-`/api/`
-requests (SPA fallback to `index.html`).
+requests (SPA fallback to `index.html`). Both API tables below are the
+oRPC contract in `packages/api` served through `OpenAPIHandler`; REST
+paths, statuses and `{ "error": { "code", "message" } }` bodies are
+unchanged from the hand-written router.
 
 | Method   | Path                                                | Purpose                                                                                                                     |
 | -------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -450,7 +453,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 74 tests across 16 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC client calls, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
+bun test    # 76 tests across 16 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
@@ -483,9 +486,10 @@ apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       env vars service, SQLite data snapshots, real
                       pipeline, local and systemd supervisors,
                       GitHub/directory source, GitHub webhook, static
-                      dashboard serving, oRPC OpenAPI handler (health and
-                      apps so far), Cloudflare tunnel service, local and
-                      systemd cloudflared, secrets encryption
+                      dashboard serving, oRPC OpenAPI handlers for the
+                      management and deploy APIs, Cloudflare tunnel
+                      service, local and systemd cloudflared, secrets
+                      encryption
 apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       source fetchers, webhook, static UI, versions,
                       promote/rollback and release pruning, real
@@ -500,7 +504,7 @@ scripts/install.sh    VPS installer: Bun 1.5.0, cloudflared, agent AOT,
                       systemd agent unit, env file
 site/                 GitHub Pages landing page (self-hosted fonts)
 examples/hello/       tiny Bun.serve app for the local pipeline demo
-packages/api/         oRPC v2 contract for the management API (in progress)
+packages/api/         oRPC v2 contract for the management and deploy APIs
 packages/shared/      shared API types
 spikes/aot/           M0 AOT fixtures and runner
 docs/design.md        architecture and roadmap
