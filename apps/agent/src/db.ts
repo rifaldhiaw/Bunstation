@@ -114,6 +114,16 @@ const SCHEMA: string[] = [
     last_sync_at TEXT,
     last_sync_error TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS custom_domains (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    environment TEXT NOT NULL CHECK (environment IN ('staging', 'production')),
+    hostname TEXT NOT NULL UNIQUE,
+    zone_id TEXT NOT NULL,
+    zone_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS github_webhooks (
     app_id TEXT PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE,
     repo TEXT NOT NULL,

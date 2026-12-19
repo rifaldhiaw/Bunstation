@@ -287,6 +287,21 @@ describe("oRPC API", () => {
     expect(missingDeployment.code).toBe("DEPLOYMENT_NOT_FOUND");
 
     expect((await client.cloudflare.status()).cloudflare.connected).toBe(false);
+    expect((await client.apps.domains.list({ appId: app.id })).domains).toEqual(
+      [],
+    );
+    const domainWithoutCloudflare = await expectError(() =>
+      client.apps.domains.add({
+        appId: app.id,
+        environment: "staging",
+        hostname: "api.other.org",
+      }),
+    );
+    expect(domainWithoutCloudflare.code).toBe("CLOUDFLARE_NOT_CONNECTED");
+    const missingDomain = await expectError(() =>
+      client.domains.remove({ domainId: "missing" }),
+    );
+    expect(missingDomain.code).toBe("CUSTOM_DOMAIN_NOT_FOUND");
 
     expect(await client.apps.delete({ appId: app.id })).toBeUndefined();
     const deleted = await expectError(() => client.apps.get({ appId: app.id }));

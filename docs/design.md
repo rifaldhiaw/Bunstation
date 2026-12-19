@@ -483,8 +483,11 @@ only mode built so far:
 No reverse proxy is needed: `cloudflared` dials each app's loopback port
 directly. The tunnel is the only public ingress in the MVP; the VPS
 firewall only opens port 22, and the management dashboard stays on the
-SSH tunnel. Custom domains outside Cloudflare, direct HTTPS and wildcard
-hostname routing come later, once the tunnel path is solid.
+SSH tunnel. Custom domains point a hostname in any zone of the same
+Cloudflare account at an app environment: the agent finds the zone by
+longest suffix, creates the proxied CNAME there and adds the hostname to
+the tunnel ingress (API mode only). Direct HTTPS and wildcard hostname
+routing come later, once the tunnel path is solid.
 
 ## Zero-downtime
 
@@ -575,8 +578,11 @@ hostname routing come later, once the tunnel path is solid.
    vars editor is built (encrypted at rest, injected, restart with
    rollback on failed health), and SQLite data snapshots are built
    (`VACUUM INTO` before a production release switch, manual snapshots
-   and restore from Settings, last 5 kept per app); token mode, custom
-   domains and scheduled snapshots remain.
+   and restore from Settings, last 5 kept per app); token mode and
+   custom domains are built (custom domains need API mode: a hostname in
+   any zone of the same Cloudflare account gets a CNAME in its own zone
+   and an ingress rule, removed with the domain or the app); scheduled
+   snapshots remain.
 5. **M4 polish.** Runtime upgrade rollout, scheduled snapshots and agent
    DB backups, notifications, then blue-green prod deploys as the first
    post-MVP feature. Release pruning is built (last 5 per app,

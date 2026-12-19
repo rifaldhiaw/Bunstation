@@ -60,6 +60,10 @@ Working today:
   local child process on dev machines or `bunstation-cloudflared.service`
   with systemd on a VPS. Tokens are encrypted at rest, app add/delete
   resyncs in API mode, and the dashboard can sync or disconnect.
+  With an API token, **custom domains** in any zone of the same
+  Cloudflare account can be pointed at an app's staging or production
+  environment; the tunnel routes the hostname and the CNAME is created
+  in that zone.
 - **systemd supervisor on a VPS:** `bunstation.service` runs the agent;
   each app environment is a generated
   `bunstation-app-<name>-<env>.service` running as `app-<name>` with
@@ -125,10 +129,10 @@ Working today:
   returns the stored lines; deployment status still polls while a deploy
   runs.
 
-Not yet built: SSH tunnel helper, custom domains, runtime upgrades,
-separate per-env secret files, blue-green deploys, builder user
-separation (builds run as root in the prototype), scheduled snapshots
-(Bun.cron) and backups of the agent's own DB and env files.
+Not yet built: SSH tunnel helper, runtime upgrades, separate per-env
+secret files, blue-green deploys, builder user separation (builds run as
+root in the prototype), scheduled snapshots (Bun.cron) and backups of the
+agent's own DB and env files.
 
 ## Requirements
 
@@ -323,7 +327,8 @@ open **Cloudflare** in the top bar and connect the zone:
    points them at `http://127.0.0.1:<port>` with a catch-all
    `http_status:404`. The one-level shape stays under Cloudflare's
    Universal SSL certificate (`*.<zone>`), so no custom certificate is
-   needed.
+   needed. Custom domains can be deeper or in another zone of the same
+   Cloudflare account; they may need a certificate that covers them.
 4. The same tunnel routes `hooks.<zone>` to the deploy API port
    (`7778`): the GitHub webhook URL is
    `https://hooks.<zone>/github` and the deploy API is
@@ -339,6 +344,15 @@ open **Cloudflare** in the top bar and connect the zone:
    forgets the stored tokens. The tunnel and DNS records stay in
    Cloudflare; delete them there if you no longer want them.
 
+**Custom domains** (API mode only): in an app's Settings, add a
+hostname and the environment it routes to. Bunstation finds the matching
+zone in the same Cloudflare account (the longest suffix wins, so
+`api.other.org` can use a separate `other.org` zone), creates a proxied
+CNAME to the tunnel there, and adds the hostname to the tunnel ingress.
+Removing a custom domain deletes its CNAME and ingress rule; deleting
+the app removes its custom domains too. Token mode has no API access, so
+custom domains need an API token connection.
+
 Existing records for a hostname that do not match the expected proxied
 CNAME fail the sync with a message naming the hostname; rename the app or
 remove that record first. Hostnames are not reachable until `cloudflared`
@@ -353,7 +367,7 @@ when it restarts. In **token mode** (paste a tunnel token from Zero Trust
 `tunnelToken`), Bunstation only stores the token encrypted, runs
 cloudflared, and reports `mode: "token"` with no managed hostnames; add
 public hostname rules in Cloudflare pointing at each app environment's
-`127.0.0.1:<port>`. Custom domains and wildcard hostnames come later.
+`127.0.0.1:<port>`. Wildcard hostnames come later.
 
 ## App build contract
 
@@ -433,6 +447,9 @@ unchanged from the hand-written router.
 | `GET`    | `/api/v1/cloudflare`                                | Cloudflare connection status, hostnames, connector state, last sync                                                         |
 | `POST`   | `/api/v1/cloudflare/connect`                        | connect with `apiToken` + `zoneName`, or `mode: "token"` + `tunnelToken`: store encrypted, start cloudflared, sync          |
 | `POST`   | `/api/v1/cloudflare/sync`                           | re-apply tunnel ingress and DNS records                                                                                     |
+| `GET`    | `/api/v1/apps/:appId/domains`                       | custom domains for the app                                                                                                  |
+| `POST`   | `/api/v1/apps/:appId/domains`                       | add a custom domain (`environment`, `hostname`) in its Cloudflare zone; API mode only                                       |
+| `DELETE` | `/api/v1/domains/:domainId`                         | remove a custom domain and its DNS record                                                                                   |
 | `DELETE` | `/api/v1/cloudflare`                                | stop cloudflared and forget the connection (leaves the tunnel and DNS in Cloudflare)                                        |
 | `GET`    | `/api/v1/github`                                    | GitHub connection status and managed app webhooks                                                                           |
 | `POST`   | `/api/v1/github/connect`                            | connect a GitHub token (`token`): verify, store encrypted, sync app webhooks                                                |
@@ -479,7 +496,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 86 tests across 17 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, and systemd unit generation with a fake runner
+bun test    # 88 tests across 17 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
@@ -524,7 +541,8 @@ apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       GitHub webhook sync (fake GitHub API), systemd
 apps/ui/src/          React 19 dashboard, custom CSS, self-hosted fonts,
                       Cloudflare connection view, GitHub connection view,
-                      env vars editor, snapshots section with restore
+                      env vars editor, custom domains section,
+                      snapshots section with restore
 apps/ui/DESIGN.md     dashboard design direction and tokens
 scripts/install.sh    VPS installer: Bun 1.5.0, cloudflared, agent AOT,
                       systemd agent unit, env file

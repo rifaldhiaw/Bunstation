@@ -9,6 +9,7 @@ import type {
 } from "@bunstation/shared";
 import { api } from "./api.ts";
 import { ErrorBanner } from "./Banner.tsx";
+import { CustomDomainsSection } from "./CustomDomainsSection.tsx";
 import { DeployForm } from "./DeployForm.tsx";
 import { DeploymentsTable } from "./DeploymentsTable.tsx";
 import { Dialog } from "./Dialog.tsx";
@@ -356,6 +357,8 @@ export function AppView({
           </section>
 
           <EnvSection app={app} />
+
+          <CustomDomainsSection app={app} cloudflare={cloudflare} />
 
           <SnapshotsSection app={app} />
 

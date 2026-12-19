@@ -10,6 +10,7 @@ import type {
   AppWithEnvironments,
   CloudflareStatus,
   CreateAppInput,
+  CustomDomainInfo,
   CreateDeployTokenInput,
   Deployment,
   DeployTokenMeta,
@@ -44,6 +45,24 @@ interface MetaOutput {
 
 interface AppInput {
   appId: string;
+}
+
+interface AddCustomDomainInput {
+  appId: string;
+  environment: EnvironmentName;
+  hostname: string;
+}
+
+interface CustomDomainOutput {
+  domain: CustomDomainInfo;
+}
+
+interface CustomDomainsOutput {
+  domains: CustomDomainInfo[];
+}
+
+interface CustomDomainIdInput {
+  domainId: string;
 }
 
 interface AppOutput {
@@ -260,6 +279,22 @@ export const contract = {
         .input(orpcType<CreateDeployTokenRequest>())
         .output(orpcType<TokenCreatedOutput>()),
     },
+    domains: {
+      list: oc
+        .meta(openapi({ method: "GET", path: "/apps/{appId}/domains" }))
+        .input(orpcType<AppInput>())
+        .output(orpcType<CustomDomainsOutput>()),
+      add: oc
+        .meta(
+          openapi({
+            method: "POST",
+            path: "/apps/{appId}/domains",
+            successStatus: 201,
+          }),
+        )
+        .input(orpcType<AddCustomDomainInput>())
+        .output(orpcType<CustomDomainOutput>()),
+    },
     snapshots: {
       list: oc
         .meta(openapi({ method: "GET", path: "/apps/{appId}/snapshots" }))
@@ -285,6 +320,18 @@ export const contract = {
         .input(orpcType<SnapshotInput>())
         .output(orpcType<SnapshotRestoreResult>()),
     },
+  },
+  domains: {
+    remove: oc
+      .meta(
+        openapi({
+          method: "DELETE",
+          path: "/domains/{domainId}",
+          successStatus: 204,
+        }),
+      )
+      .input(orpcType<CustomDomainIdInput>())
+      .output(orpcType<void>()),
   },
   deployTokens: {
     revoke: oc

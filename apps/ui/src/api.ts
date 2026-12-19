@@ -154,6 +154,18 @@ export const api = {
 
   disconnectCloudflare: () => call(() => client.cloudflare.disconnect()),
 
+  customDomains: (appId: string) =>
+    call(() => client.apps.domains.list({ appId })),
+
+  addCustomDomain: (
+    appId: string,
+    environment: EnvironmentName,
+    hostname: string,
+  ) => call(() => client.apps.domains.add({ appId, environment, hostname })),
+
+  removeCustomDomain: (domainId: string) =>
+    call(() => client.domains.remove({ domainId })),
+
   tokens: (appId: string) =>
     call(() => client.apps.deployTokens.list({ appId })),
 

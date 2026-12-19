@@ -10,6 +10,7 @@ import { SecretBox } from "../src/secrets.ts";
 
 interface FakeDnsRecord {
   id: string;
+  zoneId: string;
   type: string;
   name: string;
   content: string;
@@ -29,6 +30,11 @@ class FakeCloudflare {
       name: "example.com",
       account: { id: "acct-1" },
     },
+    {
+      id: "zone-2",
+      name: "other.org",
+      account: { id: "acct-1" },
+    },
   ];
   readonly tunnels: FakeTunnel[] = [];
   readonly records: FakeDnsRecord[] = [];
@@ -40,8 +46,14 @@ class FakeCloudflare {
   private nextRecord = 1;
   private nextTunnel = 1;
 
-  seedRecord(record: Omit<FakeDnsRecord, "id">): void {
-    this.records.push({ ...record, id: `seed-${this.nextRecord++}` });
+  seedRecord(
+    record: Omit<FakeDnsRecord, "id" | "zoneId"> & { zoneId?: string },
+  ): void {
+    this.records.push({
+      ...record,
+      zoneId: record.zoneId ?? "zone-1",
+      id: `seed-${this.nextRecord++}`,
+    });
   }
 
   recordsFor(name: string): FakeDnsRecord[] {
@@ -129,19 +141,25 @@ class FakeCloudflare {
       }
     }
 
-    if (path === "/zones/zone-1/dns_records") {
+    const recordsMatch = /^\/zones\/([^/]+)\/dns_records$/.exec(path);
+    if (recordsMatch) {
+      const zoneId = recordsMatch[1]!;
+      const zone = this.zones.find((item) => item.id === zoneId);
+      if (!zone) return this.error(404, "Zone not found");
       if (method === "GET") {
         const name = url.searchParams.get("name");
         return this.respond(
           this.records.filter(
             (record) =>
-              !name || record.name.toLowerCase() === name.toLowerCase(),
+              record.zoneId === zoneId &&
+              (!name || record.name.toLowerCase() === name.toLowerCase()),
           ),
         );
       }
       if (method === "POST") {
         const record: FakeDnsRecord = {
           id: `record-${this.nextRecord++}`,
+          zoneId,
           type: String(body.type ?? "CNAME"),
           name: String(body.name ?? ""),
           content: String(body.content ?? ""),
@@ -152,10 +170,13 @@ class FakeCloudflare {
       }
     }
 
-    const recordMatch = /^\/zones\/zone-1\/dns_records\/([^/]+)$/.exec(path);
+    const recordMatch = /^\/zones\/([^/]+)\/dns_records\/([^/]+)$/.exec(path);
     if (recordMatch) {
-      const id = recordMatch[1]!;
-      const record = this.records.find((item) => item.id === id);
+      const zoneId = recordMatch[1]!;
+      const id = recordMatch[2]!;
+      const record = this.records.find(
+        (item) => item.id === id && item.zoneId === zoneId,
+      );
       if (!record) return this.error(404, "Record not found");
       if (method === "PATCH") {
         if (typeof body.proxied === "boolean") {
@@ -394,6 +415,185 @@ describe("CloudflareService", () => {
         zoneName: "example.com",
       }),
     ).rejects.toThrow("Invalid API Token");
+  });
+
+  test("adds and removes custom domains in any zone on the account", async () => {
+    const { apps, fake, service } = createHarness();
+    const api = apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await service.connect({ apiToken: "good-token", zoneName: "example.com" });
+
+    const production = api.environments.find(
+      (environment) => environment.name === "production",
+    )!;
+    const domain = await service.addCustomDomain(api.id, {
+      appId: api.id,
+      environment: "production",
+      hostname: "API.Other.org.",
+    });
+    expect(domain).toMatchObject({
+      appId: api.id,
+      appName: "api",
+      environment: "production",
+      hostname: "api.other.org",
+      url: "https://api.other.org",
+      zoneName: "other.org",
+    });
+    expect(service.listCustomDomains(api.id)).toEqual([domain]);
+    expect(fake.recordsFor("api.other.org")).toHaveLength(1);
+    expect(fake.recordsFor("api.other.org")[0]).toMatchObject({
+      zoneId: "zone-2",
+      type: "CNAME",
+      name: "api.other.org",
+      content: "tunnel-1.cfargotunnel.com",
+      proxied: true,
+    });
+    expect(
+      fake.ingress.find((rule) => rule.hostname === "api.other.org"),
+    ).toEqual({
+      hostname: "api.other.org",
+      service: `http://127.0.0.1:${production.port}`,
+      originRequest: {},
+    });
+    expect(service.status().hostnames.map((item) => item.hostname)).toContain(
+      "api.other.org",
+    );
+    expect(service.status().lastSyncError).toBeNull();
+
+    await expect(
+      service.addCustomDomain(api.id, {
+        appId: api.id,
+        environment: "staging",
+        hostname: "api.other.org",
+      }),
+    ).rejects.toMatchObject({ code: "CUSTOM_DOMAIN_EXISTS", status: 409 });
+    await expect(
+      service.addCustomDomain(api.id, {
+        appId: api.id,
+        environment: "staging",
+        hostname: "api.example.com",
+      }),
+    ).rejects.toMatchObject({ code: "CUSTOM_DOMAIN_EXISTS", status: 409 });
+    await expect(
+      service.addCustomDomain(api.id, {
+        appId: api.id,
+        environment: "staging",
+        hostname: "hooks.example.com",
+      }),
+    ).rejects.toMatchObject({ code: "CUSTOM_DOMAIN_EXISTS", status: 409 });
+    await expect(
+      service.addCustomDomain(api.id, {
+        appId: api.id,
+        environment: "staging",
+        hostname: "not a hostname",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_CUSTOM_DOMAIN", status: 400 });
+    await expect(
+      service.addCustomDomain(api.id, {
+        appId: api.id,
+        environment: "staging",
+        hostname: "app.missing.dev",
+      }),
+    ).rejects.toMatchObject({
+      code: "CUSTOM_DOMAIN_ZONE_NOT_FOUND",
+      status: 400,
+    });
+
+    fake.seedRecord({
+      zoneId: "zone-2",
+      type: "A",
+      name: "conflict.other.org",
+      content: "203.0.113.10",
+      proxied: true,
+    });
+    await expect(
+      service.addCustomDomain(api.id, {
+        appId: api.id,
+        environment: "staging",
+        hostname: "conflict.other.org",
+      }),
+    ).rejects.toThrow("DNS record for conflict.other.org already exists");
+    expect(service.listCustomDomains(api.id)).toEqual([domain]);
+    expect(
+      service.status().hostnames.map((item) => item.hostname),
+    ).not.toContain("conflict.other.org");
+    expect(
+      fake.ingress.map((rule) => rule.hostname).filter(Boolean),
+    ).not.toContain("conflict.other.org");
+
+    await service.removeCustomDomain(domain.id);
+    expect(service.listCustomDomains(api.id)).toEqual([]);
+    expect(fake.recordsFor("api.other.org")).toHaveLength(0);
+    expect(
+      service.status().hostnames.map((item) => item.hostname),
+    ).not.toContain("api.other.org");
+    expect(
+      fake.ingress.map((rule) => rule.hostname).filter(Boolean),
+    ).not.toContain("api.other.org");
+    await expect(service.removeCustomDomain(domain.id)).rejects.toMatchObject({
+      code: "CUSTOM_DOMAIN_NOT_FOUND",
+      status: 404,
+    });
+
+    const second = await service.addCustomDomain(api.id, {
+      appId: api.id,
+      environment: "staging",
+      hostname: "staging.other.org",
+    });
+    expect(second.environment).toBe("staging");
+    await service.beforeAppDeleted(api);
+    apps.delete(api.id);
+    await service.afterAppDeleted(api);
+    expect(fake.recordsFor("staging.other.org")).toHaveLength(0);
+    expect(
+      service.status().hostnames.map((item) => item.hostname),
+    ).not.toContain("staging.other.org");
+  });
+
+  test("custom domains need an API connection and unknown apps fail", async () => {
+    const token = createHarness();
+    const tokenApp = token.apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await token.service.connect({
+      mode: "token",
+      tunnelToken: "my-tunnel-token",
+    });
+    await expect(
+      token.service.addCustomDomain(tokenApp.id, {
+        appId: tokenApp.id,
+        environment: "staging",
+        hostname: "api.other.org",
+      }),
+    ).rejects.toMatchObject({
+      code: "CLOUDFLARE_API_MODE_REQUIRED",
+      status: 409,
+    });
+
+    const fresh = createHarness();
+    const app = fresh.apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await expect(
+      fresh.service.addCustomDomain(app.id, {
+        appId: app.id,
+        environment: "staging",
+        hostname: "api.other.org",
+      }),
+    ).rejects.toMatchObject({
+      code: "CLOUDFLARE_NOT_CONNECTED",
+      status: 409,
+    });
+    await expect(
+      fresh.service.removeCustomDomain("missing"),
+    ).rejects.toMatchObject({
+      code: "CUSTOM_DOMAIN_NOT_FOUND",
+      status: 404,
+    });
   });
 
   test("connects in tunnel token mode without calling the Cloudflare API", async () => {

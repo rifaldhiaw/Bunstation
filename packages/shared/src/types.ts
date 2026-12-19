@@ -150,6 +150,16 @@ export interface CloudflareStatus {
   lastSyncError: string | null;
 }
 
+export interface CustomDomainInfo {
+  id: string;
+  appId: string;
+  appName: string;
+  environment: EnvironmentName;
+  hostname: string;
+  url: string;
+  zoneName: string;
+}
+
 export interface GitHubWebhookInfo {
   appId: string;
   appName: string;

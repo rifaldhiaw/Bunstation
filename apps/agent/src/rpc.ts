@@ -36,6 +36,10 @@ const API_ERROR_STATUSES: Record<string, number> = {
   APP_EXISTS: 409,
   APP_NAME_RESERVED: 400,
   APP_NOT_FOUND: 404,
+  CLOUDFLARE_API_MODE_REQUIRED: 409,
+  CUSTOM_DOMAIN_EXISTS: 409,
+  CUSTOM_DOMAIN_NOT_FOUND: 404,
+  CUSTOM_DOMAIN_ZONE_NOT_FOUND: 400,
   CLOUDFLARE_ACCOUNT_NOT_FOUND: 400,
   CLOUDFLARE_API_ERROR: 502,
   CLOUDFLARE_BAD_RESPONSE: 502,
@@ -62,6 +66,7 @@ const API_ERROR_STATUSES: Record<string, number> = {
   INVALID_APP_NAME: 400,
   INVALID_BODY: 400,
   INVALID_CLOUDFLARE_MODE: 400,
+  INVALID_CUSTOM_DOMAIN: 400,
   INVALID_TUNNEL_TOKEN: 400,
   INVALID_ENTRY: 400,
   INVALID_ENV_KEY: 400,
@@ -159,6 +164,7 @@ export function buildManagementApiHandler(
           }
         }
         await core.github.afterAppDeleted(app);
+        await core.cloudflare.beforeAppDeleted(app);
         core.apps.delete(app.id);
         await core.cloudflare.afterAppDeleted(app);
       }),
@@ -298,6 +304,14 @@ export function buildManagementApiHandler(
           return core.tokens.create(input.appId, input);
         }),
       },
+      domains: {
+        list: implementer.apps.domains.list.handler(({ input }) => ({
+          domains: core.cloudflare.listCustomDomains(input.appId),
+        })),
+        add: implementer.apps.domains.add.handler(async ({ input }) => ({
+          domain: await core.cloudflare.addCustomDomain(input.appId, input),
+        })),
+      },
       snapshots: {
         list: implementer.apps.snapshots.list.handler(({ input }) => {
           const app = core.apps.get(input.appId);
@@ -330,6 +344,11 @@ export function buildManagementApiHandler(
           },
         ),
       },
+    },
+    domains: {
+      remove: implementer.domains.remove.handler(async ({ input }) => {
+        await core.cloudflare.removeCustomDomain(input.domainId);
+      }),
     },
     deployTokens: {
       revoke: implementer.deployTokens.revoke.handler(({ input }) => ({

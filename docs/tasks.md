@@ -69,6 +69,14 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       create/reuse the tunnel, run `cloudflared`, push ingress and DNS
       for `<app>.<zone>`, `<app>-staging.<zone>` and `hooks.<zone>`,
       sync and disconnect (`cloudflare.ts`, `cloudflared.ts`).
+- [x] Custom domains outside one Cloudflare zone: add a hostname for an
+      app's staging or production environment in any zone of the same
+      Cloudflare account; the agent finds the zone by longest suffix,
+      creates the proxied CNAME there, adds it to the tunnel ingress
+      and removes the CNAME and row on remove or app delete. API mode
+      only (token mode has no API access); duplicates, generated and
+      `hooks` hostnames are rejected (`cloudflare.ts` `addCustomDomain`,
+      `removeCustomDomain`, `beforeAppDeleted`, settings UI section).
 - [x] Cloudflare Tunnel token mode: connect with a tunnel token from the
       Zero Trust dashboard (`mode: "token"`, `tunnelToken`); BunStation
       stores it encrypted, runs cloudflared with it and leaves public
@@ -103,7 +111,8 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 - [x] React dashboard embedded in the agent AOT: app switcher, staging
       and production cards, versions with promote and rollback, deploy
       form and logs, activity, Cloudflare view, env editor, deploy
-      tokens, data snapshots with restore, add/delete app
+      tokens, data snapshots with restore, custom domains, add/delete
+      app
       (`apps/ui/src/`).
 - [x] Dashboard dev loop uses Bun's fullstack dev server: the HTML import
       route is shared with production, `BUNSTATION_UI_DEV=1` (set by
@@ -127,7 +136,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 - [ ] Blue-green production deploys: two units and ports per
       environment, an in-agent front door that flips between them, the
       first post-MVP feature (design "Zero-downtime").
-- [ ] Custom domains outside one Cloudflare zone (design M3 remaining).
 
 ### Roadmap leftovers
 

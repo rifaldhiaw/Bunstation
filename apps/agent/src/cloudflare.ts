@@ -4,15 +4,16 @@ import {
   type App,
   type CloudflareHostname,
   type CloudflareStatus,
+  type CustomDomainInfo,
   type EnvironmentName,
 } from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
 import type { Cloudflared } from "./cloudflared.ts";
 import { LocalCloudflared } from "./cloudflared.ts";
 import { badRequest, HttpError } from "./errors.ts";
-import { nowIso } from "./ids.ts";
+import { newId, nowIso } from "./ids.ts";
 import type { SecretBox } from "./secrets.ts";
-import { asRecord, getString } from "./validation.ts";
+import { asRecord, getString, parseEnvironment } from "./validation.ts";
 
 export type CloudflareFetch = (
   input: string | URL | Request,
@@ -72,7 +73,22 @@ interface CfDnsRecord {
 
 interface DesiredHostname extends CloudflareHostname {
   port: number;
+  zoneId?: string;
 }
+
+interface CustomDomainRow {
+  id: string;
+  app_id: string;
+  environment: EnvironmentName;
+  hostname: string;
+  zone_id: string;
+  zone_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+const CUSTOM_DOMAIN_COLUMNS = `id, app_id, environment, hostname, zone_id,
+  zone_name, created_at, updated_at`;
 
 const SELECT_COLUMNS = `id, mode, account_id, zone_id, zone_name, tunnel_id,
   tunnel_name, tunnel_token_encrypted, api_token_encrypted, created_at,
@@ -397,6 +413,29 @@ export class CloudflareService {
     }
   }
 
+  async beforeAppDeleted(app: App): Promise<void> {
+    const row = this.getRow();
+    if (!row || row.mode === "token") return;
+    try {
+      const apiToken = this.secrets.decrypt(row.api_token_encrypted);
+      const tunnelHost = `${row.tunnel_id}.cfargotunnel.com`;
+      const customRows = this.db
+        .query("SELECT hostname, zone_id FROM custom_domains WHERE app_id = ?")
+        .all(app.id) as Array<{ hostname: string; zone_id: string }>;
+      for (const custom of customRows) {
+        await this.deleteCnameRecord(
+          apiToken,
+          custom.zone_id,
+          custom.hostname,
+          tunnelHost,
+        );
+      }
+      this.db.query("DELETE FROM custom_domains WHERE app_id = ?").run(app.id);
+    } catch (error) {
+      this.setSyncError(errorMessage(error));
+    }
+  }
+
   async afterAppDeleted(app: App): Promise<void> {
     const row = this.getRow();
     if (!row) return;
@@ -409,33 +448,166 @@ export class CloudflareService {
       const apiToken = this.secrets.decrypt(row.api_token_encrypted);
       const tunnelHost = `${row.tunnel_id}.cfargotunnel.com`;
       for (const environment of ENVIRONMENT_NAMES) {
-        const hostname = hostnameFor(app.name, environment, row.zone_name);
-        const records = await this.cfFetch<CfDnsRecord[]>(
+        await this.deleteCnameRecord(
           apiToken,
-          `/zones/${row.zone_id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=50`,
+          row.zone_id,
+          hostnameFor(app.name, environment, row.zone_name),
+          tunnelHost,
         );
-        for (const record of records) {
-          if ((record.name ?? "").toLowerCase() !== hostname.toLowerCase()) {
-            continue;
-          }
-          if (record.type !== "CNAME") continue;
-          if (
-            (record.content ?? "").toLowerCase() !== tunnelHost.toLowerCase()
-          ) {
-            continue;
-          }
-          await this.cfFetch(
-            apiToken,
-            `/zones/${row.zone_id}/dns_records/${record.id}`,
-            { method: "DELETE" },
-          );
-        }
       }
+      const customRows = this.db
+        .query("SELECT hostname, zone_id FROM custom_domains WHERE app_id = ?")
+        .all(app.id) as Array<{ hostname: string; zone_id: string }>;
+      for (const custom of customRows) {
+        await this.deleteCnameRecord(
+          apiToken,
+          custom.zone_id,
+          custom.hostname,
+          tunnelHost,
+        );
+      }
+      this.db.query("DELETE FROM custom_domains WHERE app_id = ?").run(app.id);
     } catch (error) {
       this.setSyncError(errorMessage(error));
     }
 
     await this.trySync();
+  }
+
+  listCustomDomains(appId: string): CustomDomainInfo[] {
+    const app = this.apps.get(appId);
+    const rows = this.db
+      .query(
+        `SELECT ${CUSTOM_DOMAIN_COLUMNS} FROM custom_domains
+         WHERE app_id = ? ORDER BY hostname ASC`,
+      )
+      .all(appId) as CustomDomainRow[];
+    return rows.map((row) => this.toCustomDomainInfo(row, app.name));
+  }
+
+  async addCustomDomain(
+    appId: string,
+    input: unknown,
+  ): Promise<CustomDomainInfo> {
+    const app = this.apps.get(appId);
+    const record = asRecord(input);
+    const environment = parseEnvironment(
+      getString(record, "environment", { required: true })!,
+    );
+    const hostnameRaw = getString(record, "hostname", { required: true })!;
+    const hostname = normalizeDomain(hostnameRaw);
+    if (hostname.length > 253 || !CUSTOM_DOMAIN_RE.test(hostname)) {
+      throw badRequest(
+        "hostname must be a domain like app.example.org",
+        "INVALID_CUSTOM_DOMAIN",
+      );
+    }
+
+    const row = this.getRow();
+    if (!row) {
+      throw new HttpError(
+        409,
+        "CLOUDFLARE_NOT_CONNECTED",
+        "Connect Cloudflare first.",
+      );
+    }
+    if (row.mode === "token") {
+      throw new HttpError(
+        409,
+        "CLOUDFLARE_API_MODE_REQUIRED",
+        "Custom domains need the Cloudflare API connection; reconnect Cloudflare with a zone and API token.",
+      );
+    }
+
+    if (
+      hostname === hooksHostnameFor(row.zone_name) ||
+      this.generatedHostnames(row.zone_name).includes(hostname)
+    ) {
+      throw new HttpError(
+        409,
+        "CUSTOM_DOMAIN_EXISTS",
+        `'${hostname}' is already used by an app environment or the hooks hostname.`,
+      );
+    }
+    const existing = this.db
+      .query("SELECT id FROM custom_domains WHERE hostname = ?")
+      .get(hostname) as { id: string } | null;
+    if (existing) {
+      throw new HttpError(
+        409,
+        "CUSTOM_DOMAIN_EXISTS",
+        `'${hostname}' is already added as a custom domain.`,
+      );
+    }
+
+    const apiToken = this.secrets.decrypt(row.api_token_encrypted);
+    const zone = await this.findZoneForHostname(apiToken, hostname);
+    if (!zone) {
+      throw new HttpError(
+        400,
+        "CUSTOM_DOMAIN_ZONE_NOT_FOUND",
+        `No Cloudflare zone on this account covers '${hostname}'. Add the domain to the same Cloudflare account and allow the API token Zone Read and DNS Edit on it.`,
+      );
+    }
+
+    const id = newId();
+    const now = nowIso();
+    this.db
+      .query(
+        `INSERT INTO custom_domains
+          (id, app_id, environment, hostname, zone_id, zone_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, app.id, environment, hostname, zone.id, zone.name, now, now);
+    const created: CustomDomainRow = {
+      id,
+      app_id: app.id,
+      environment,
+      hostname,
+      zone_id: zone.id,
+      zone_name: zone.name,
+      created_at: now,
+      updated_at: now,
+    };
+    try {
+      await this.syncRow(row);
+    } catch (error) {
+      this.db.query("DELETE FROM custom_domains WHERE id = ?").run(id);
+      await this.trySync();
+      throw error;
+    }
+    return this.toCustomDomainInfo(created, app.name);
+  }
+
+  async removeCustomDomain(domainId: string): Promise<void> {
+    const row = this.getCustomDomainRow(domainId);
+    if (!row) {
+      throw new HttpError(
+        404,
+        "CUSTOM_DOMAIN_NOT_FOUND",
+        "Custom domain not found.",
+      );
+    }
+    const cloudflare = this.getRow();
+    let deleteError: string | null = null;
+    if (cloudflare !== null && cloudflare.mode !== "token") {
+      try {
+        const apiToken = this.secrets.decrypt(cloudflare.api_token_encrypted);
+        await this.deleteCnameRecord(
+          apiToken,
+          row.zone_id,
+          row.hostname,
+          `${cloudflare.tunnel_id}.cfargotunnel.com`,
+        );
+      } catch (error) {
+        deleteError = errorMessage(error);
+      }
+    }
+    this.db.query("DELETE FROM custom_domains WHERE id = ?").run(domainId);
+    if (cloudflare !== null) {
+      await this.trySync();
+      if (deleteError !== null) this.setSyncError(deleteError);
+    }
   }
 
   private async syncRow(row: CloudflareRow): Promise<void> {
@@ -498,32 +670,37 @@ export class CloudflareService {
   ): Promise<void> {
     const tunnelHost = `${row.tunnel_id}.cfargotunnel.com`;
     for (const entry of this.desiredHostnames(row.zone_name)) {
-      await this.ensureDnsRecord(row, apiToken, entry.hostname, tunnelHost);
+      await this.ensureDnsRecord(
+        apiToken,
+        entry.zoneId ?? row.zone_id,
+        entry.hostname,
+        tunnelHost,
+      );
     }
     await this.ensureDnsRecord(
-      row,
       apiToken,
+      row.zone_id,
       hooksHostnameFor(row.zone_name),
       tunnelHost,
     );
   }
 
   private async ensureDnsRecord(
-    row: CloudflareRow,
     apiToken: string,
+    zoneId: string,
     hostname: string,
     tunnelHost: string,
   ): Promise<void> {
     const records = await this.cfFetch<CfDnsRecord[]>(
       apiToken,
-      `/zones/${row.zone_id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=50`,
+      `/zones/${zoneId}/dns_records?name=${encodeURIComponent(hostname)}&per_page=50`,
     );
     const existing = records.find(
       (record) => (record.name ?? "").toLowerCase() === hostname.toLowerCase(),
     );
 
     if (!existing) {
-      await this.cfFetch(apiToken, `/zones/${row.zone_id}/dns_records`, {
+      await this.cfFetch(apiToken, `/zones/${zoneId}/dns_records`, {
         method: "POST",
         body: JSON.stringify({
           type: "CNAME",
@@ -547,10 +724,80 @@ export class CloudflareService {
     if (existing.proxied !== true) {
       await this.cfFetch(
         apiToken,
-        `/zones/${row.zone_id}/dns_records/${existing.id}`,
+        `/zones/${zoneId}/dns_records/${existing.id}`,
         { method: "PATCH", body: JSON.stringify({ proxied: true }) },
       );
     }
+  }
+
+  private async deleteCnameRecord(
+    apiToken: string,
+    zoneId: string,
+    hostname: string,
+    tunnelHost: string,
+  ): Promise<void> {
+    const records = await this.cfFetch<CfDnsRecord[]>(
+      apiToken,
+      `/zones/${zoneId}/dns_records?name=${encodeURIComponent(hostname)}&per_page=50`,
+    );
+    for (const record of records) {
+      if ((record.name ?? "").toLowerCase() !== hostname.toLowerCase()) {
+        continue;
+      }
+      if (record.type !== "CNAME") continue;
+      if ((record.content ?? "").toLowerCase() !== tunnelHost.toLowerCase()) {
+        continue;
+      }
+      await this.cfFetch(
+        apiToken,
+        `/zones/${zoneId}/dns_records/${record.id}`,
+        { method: "DELETE" },
+      );
+    }
+  }
+
+  private async findZoneForHostname(
+    apiToken: string,
+    hostname: string,
+  ): Promise<CfZone | null> {
+    const zones = await this.cfFetch<CfZone[]>(apiToken, "/zones?per_page=50");
+    const matches = zones
+      .filter(
+        (zone) => hostname === zone.name || hostname.endsWith(`.${zone.name}`),
+      )
+      .sort((left, right) => right.name.length - left.name.length);
+    return matches[0] ?? null;
+  }
+
+  private generatedHostnames(zoneName: string): string[] {
+    const hostnames: string[] = [];
+    for (const app of this.apps.list()) {
+      for (const environment of ENVIRONMENT_NAMES) {
+        hostnames.push(hostnameFor(app.name, environment, zoneName));
+      }
+    }
+    return hostnames;
+  }
+
+  private getCustomDomainRow(domainId: string): CustomDomainRow | null {
+    return this.db
+      .query(`SELECT ${CUSTOM_DOMAIN_COLUMNS} FROM custom_domains WHERE id = ?`)
+      .get(domainId) as CustomDomainRow | null;
+  }
+
+  private toCustomDomainInfo(
+    row: CustomDomainRow,
+    appName: string,
+  ): CustomDomainInfo {
+    return {
+      id: row.id,
+      appId: row.app_id,
+      appName,
+      environment: row.environment,
+      hostname: row.hostname,
+      url: `https://${row.hostname}`,
+      zoneName: row.zone_name,
+    };
   }
 
   private desiredHostnames(zoneName: string): DesiredHostname[] {
@@ -570,6 +817,35 @@ export class CloudflareService {
           port: entry.port,
         });
       }
+    }
+    const customRows = this.db
+      .query(
+        `SELECT d.app_id, d.environment, d.hostname, d.zone_id,
+                a.name AS app_name, e.port AS port
+         FROM custom_domains d
+         JOIN apps a ON a.id = d.app_id
+         JOIN environments e ON e.app_id = d.app_id AND e.name = d.environment
+         ORDER BY d.hostname ASC`,
+      )
+      .all() as Array<{
+      app_id: string;
+      environment: EnvironmentName;
+      hostname: string;
+      zone_id: string;
+      app_name: string;
+      port: number;
+    }>;
+    for (const entry of customRows) {
+      hostnames.push({
+        appId: entry.app_id,
+        appName: entry.app_name,
+        environment: entry.environment,
+        hostname: entry.hostname,
+        url: `https://${entry.hostname}`,
+        target: `127.0.0.1:${entry.port}`,
+        port: entry.port,
+        zoneId: entry.zone_id,
+      });
     }
     return hostnames;
   }
@@ -648,6 +924,13 @@ export function hostnameFor(
 
 export function hooksHostnameFor(zoneName: string): string {
   return `hooks.${zoneName}`;
+}
+
+const CUSTOM_DOMAIN_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+function normalizeDomain(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\.+$/, "");
 }
 
 function toPublicHostname(entry: DesiredHostname): CloudflareHostname {
