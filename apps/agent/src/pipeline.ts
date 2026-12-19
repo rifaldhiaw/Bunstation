@@ -245,7 +245,12 @@ export class DeployPipeline implements DeployRunner {
         `release ${release.id} built: ${formatBytes(artifactBytes)} in ${buildMs} ms`,
       );
 
-      await this.activate(app, environment, release, paths, context);
+      try {
+        await this.activate(app, environment, release, paths, context);
+      } catch (error) {
+        this.removeRelease(release, paths, log);
+        throw error;
+      }
       this.pruneReleases(app.id, paths, log);
       log(
         `deploy ${deployment.id} is live on 127.0.0.1:${environment.port}${app.healthPath}`,
@@ -274,64 +279,7 @@ export class DeployPipeline implements DeployRunner {
     };
     const signal = new AbortController().signal;
     if (environment === "production") {
-      const previousColor = env.activeColor;
-      const targetColor: ColorSlot =
-        previousColor === "blue" ? "green" : "blue";
-      const targetPort = colorPort(env.port, targetColor);
-      log(
-        `blue-green: restarting release ${release.id} with updated env on ${targetColor} (127.0.0.1:${targetPort}) while ${previousColor} keeps serving`,
-      );
-      try {
-        await this.options.supervisor.start(
-          this.runSpec(app, env, release, paths, {
-            port: targetPort,
-            slot: targetColor,
-          }),
-          { log, signal },
-        );
-        await waitForHealth({
-          port: targetPort,
-          path: app.healthPath,
-          timeoutMs: this.healthTimeoutMs,
-          pollMs: this.healthPollMs,
-          signal,
-        });
-      } catch (error) {
-        log(`env restart failed: ${errorMessage(error)}`);
-        await this.options.supervisor
-          .stop(app.id, env.name, targetColor)
-          .catch(() => {});
-        const previousPort = colorPort(env.port, previousColor);
-        this.frontDoor.route({
-          appId: app.id,
-          appName: app.name,
-          environment: "production",
-          port: env.port,
-          targetPort: previousPort,
-        });
-        throw error;
-      }
-      this.frontDoor.route({
-        appId: app.id,
-        appName: app.name,
-        environment: "production",
-        port: env.port,
-        targetPort,
-      });
-      this.deps.apps.recordProductionColor(app.id, {
-        activeColor: targetColor,
-        releaseId: release.id,
-        blueReleaseId: targetColor === "blue" ? release.id : null,
-        greenReleaseId: targetColor === "green" ? release.id : null,
-      });
-      await this.options.supervisor
-        .stop(app.id, env.name, previousColor)
-        .catch((stopError: unknown) => {
-          log(`failed to stop ${previousColor}: ${errorMessage(stopError)}`);
-        });
-      log(
-        `restarted release ${release.id} with updated env on ${targetColor}; production is on 127.0.0.1:${env.port}${app.healthPath}`,
-      );
+      await this.flipProduction(app, env, release, paths, { log, signal });
       return true;
     }
     await this.options.supervisor.start(
@@ -464,12 +412,12 @@ export class DeployPipeline implements DeployRunner {
     return { snapshot, preRestoreSnapshot, restarted };
   }
 
-  private async activateProduction(
+  private async flipProduction(
     app: App,
     environment: Environment,
     release: Release,
     paths: AppPaths,
-    context: DeployContext,
+    context: { log: (line: string) => void; signal: AbortSignal },
   ): Promise<void> {
     context.log("snapshotting SQLite data before switching production");
     let snapshot: SnapshotInfo;
@@ -568,6 +516,23 @@ export class DeployPipeline implements DeployRunner {
       context.log(
         `blue-green: flipped production to ${targetColor} (127.0.0.1:${environment.port} -> 127.0.0.1:${targetPort})`,
       );
+    }
+  }
+
+  private removeRelease(
+    release: Release,
+    paths: AppPaths,
+    log: (line: string) => void,
+  ): void {
+    try {
+      this.deps.releases.delete(release.id);
+      rmSync(join(paths.releasesDir, release.id), {
+        recursive: true,
+        force: true,
+      });
+      log(`removed release ${release.id} after failed activation`);
+    } catch (error) {
+      log(`failed to remove release ${release.id}: ${errorMessage(error)}`);
     }
   }
 
@@ -705,7 +670,7 @@ export class DeployPipeline implements DeployRunner {
     context: DeployContext,
   ): Promise<void> {
     if (environment.name === "production") {
-      await this.activateProduction(app, environment, release, paths, context);
+      await this.flipProduction(app, environment, release, paths, context);
       return;
     }
     const previous =

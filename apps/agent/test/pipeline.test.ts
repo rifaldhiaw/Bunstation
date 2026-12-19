@@ -365,6 +365,7 @@ describe("DeployPipeline", () => {
       expect(
         harness.apps.findEnvironment(harness.app.id, "staging")?.releaseId,
       ).toBe(firstReleaseId);
+      expect(harness.releases.listByApp(harness.app.id)).toHaveLength(1);
 
       const payload = await fetchApp(environment.port);
       expect(payload.releaseId).toBe(firstReleaseId);
@@ -909,6 +910,9 @@ describe("DeployPipeline", () => {
       expect(row?.activeColor).toBe("blue");
       expect(row?.blueReleaseId).toBe(releaseId);
       expect(row?.greenReleaseId).toBeNull();
+      expect(
+        harness.snapshots.list(harness.app.id).map((item) => item.reason),
+      ).toEqual(["pre-production", "pre-production"]);
     } finally {
       await disposeHarness(harness);
     }
