@@ -79,11 +79,10 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 - [x] README, `docs/design.md`, `docs/m0.md`, `apps/ui/DESIGN.md`,
       this tracker.
-- [ ] GitHub Pages is live: the workflow exists in
-      `.github/workflows/pages.yml`, but
-      `https://rifaldhiaw.github.io/Bunstation/` currently returns 404.
-      Needs **Settings → Pages → Source: GitHub Actions** on the repo,
-      then a push to `main`.
+- [x] GitHub Pages is live at `https://rifaldhiaw.github.io/bunstation/`
+      (source: GitHub Actions); `.github/workflows/pages.yml` deploys the
+      landing page and installer from `site/` and `scripts/install.sh` on
+      push to `main`.
 
 ## Not built yet
 

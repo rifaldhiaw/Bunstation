@@ -120,8 +120,10 @@ files, and live log streaming (polling for now).
 
 ## Install on a VPS
 
-Enable GitHub Pages first (repository **Settings → Pages → Source: GitHub
-Actions**), then push a release tag so the binary exists:
+GitHub Pages is enabled for this repository (**Settings → Pages → Source:
+GitHub Actions**) and serves the landing page and installer at
+`https://rifaldhiaw.github.io/bunstation/`. Push a release tag so the
+binary exists:
 
 ```sh
 git tag v0.1.0
@@ -138,7 +140,7 @@ API call, so the installer uses Release assets, not Actions artifacts.)
 On a Linux VPS with systemd and root SSH:
 
 ```sh
-curl -fsSL https://rifaldhiaw.github.io/Bunstation/install.sh | ssh root@<vps> bash
+curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@<vps> bash
 ```
 
 The installer installs pinned Bun 1.5.0 at
@@ -161,7 +163,7 @@ open http://127.0.0.1:7777/
 ```
 
 The landing page is at
-`https://rifaldhiaw.github.io/Bunstation/` and the installer script is
+`https://rifaldhiaw.github.io/bunstation/` and the installer script is
 served from the same Pages site.
 
 ## Run the agent and dashboard
@@ -453,10 +455,10 @@ GitHub Actions runs the same checks in `.github/workflows/ci.yml`.
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds the
 agent on Linux x64 and arm64 and attaches `bunstation-linux-*.aot` and
 `SHA256SUMS` to the GitHub Release. Pushing to `main` deploys the landing
-page and installer script from `site/` and `scripts/install.sh` with
-`.github/workflows/pages.yml` (enable Pages with **Settings → Pages →
-Source: GitHub Actions** first). Use Release assets for the quick
-install, not Actions artifacts: Release assets on a public repository are
+page and installer script from `site/` and `scripts/install.sh` to
+`https://rifaldhiaw.github.io/bunstation/` with
+`.github/workflows/pages.yml`. Use Release assets for the quick install,
+not Actions artifacts: Release assets on a public repository are
 public and permanent, while Actions artifacts expire and need an
 authenticated API download.
 

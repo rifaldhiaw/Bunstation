@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Bunstation installer for a Debian/Ubuntu (or other systemd) Linux VPS.
 # Usage:
-#   curl -fsSL https://rifaldhiaw.github.io/Bunstation/install.sh | ssh root@<vps> bash
+#   curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@<vps> bash
 # Optional environment:
 #   BUNSTATION_RELEASE=v0.1.0   install a specific GitHub release (default: latest)
 #   BUNSTATION_WEBHOOK_SECRET   written to /etc/bunstation/agent.env on first install

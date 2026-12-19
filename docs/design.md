@@ -407,7 +407,7 @@ The dev's flow:
 ```sh
 # 1. on the fresh VPS, one line (installs pinned Bun 1.5.0, cloudflared,
 #    the release agent, and systemd units)
-curl -fsSL https://rifaldhiaw.github.io/Bunstation/install.sh | ssh root@<ip> bash
+curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@<ip> bash
 
 # 2. from the dev's PC, open the dashboard through an SSH tunnel
 ssh -N -L 7777:127.0.0.1:7777 root@<ip>
@@ -415,7 +415,8 @@ open http://127.0.0.1:7777
 ```
 
 The installer is built as `scripts/install.sh` and deployed with the
-landing page on GitHub Pages; the GitHub Release workflow publishes the
+landing page at `https://rifaldhiaw.github.io/bunstation/` on GitHub
+Pages; the GitHub Release workflow publishes the
 agent AOT files for Linux x64 and arm64 with `SHA256SUMS`. It is
 idempotent, keeps an existing `/etc/bunstation/agent.env`, and accepts
 `BUNSTATION_RELEASE`, `BUNSTATION_WEBHOOK_SECRET` and
