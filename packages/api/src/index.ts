@@ -21,7 +21,9 @@ import type {
   NotificationStatus,
   RuntimeInfo,
   SnapshotInfo,
+  SnapshotDrillResult,
   SnapshotRestoreResult,
+  SnapshotUploadResult,
   VersionInfo,
 } from "@bunstation/shared";
 
@@ -82,6 +84,14 @@ interface AgentBackupsOutput {
 
 interface AgentBackupInput {
   backupId: string;
+}
+
+interface SnapshotDrillOutput {
+  drill: SnapshotDrillResult;
+}
+
+interface SnapshotUploadOutput {
+  upload: SnapshotUploadResult;
 }
 
 interface NotificationOutput {
@@ -366,6 +376,25 @@ export const contract = {
         )
         .input(orpcType<SnapshotInput>())
         .output(orpcType<SnapshotRestoreResult>()),
+      drill: oc
+        .meta(
+          openapi({
+            method: "POST",
+            path: "/apps/{appId}/snapshots/{snapshotId}/drill",
+          }),
+        )
+        .input(orpcType<SnapshotInput>())
+        .output(orpcType<SnapshotDrillOutput>()),
+      upload: oc
+        .meta(
+          openapi({
+            method: "POST",
+            path: "/apps/{appId}/snapshots/{snapshotId}/upload",
+            successStatus: 202,
+          }),
+        )
+        .input(orpcType<SnapshotInput>())
+        .output(orpcType<SnapshotUploadOutput>()),
     },
   },
   domains: {

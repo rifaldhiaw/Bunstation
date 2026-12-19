@@ -109,9 +109,12 @@ const API_ERROR_STATUSES: Record<string, number> = {
   RELEASE_NOT_VERIFIED: 409,
   RESERVED_ENV_KEY: 400,
   RESTORE_UNAVAILABLE: 503,
+  SNAPSHOT_DRILL_FAILED: 422,
   SNAPSHOT_FAILED: 500,
   SNAPSHOT_NOT_FOUND: 404,
   SNAPSHOT_RESTORE_FAILED: 500,
+  SNAPSHOT_UPLOAD_FAILED: 502,
+  STORAGE_NOT_CONFIGURED: 409,
   TOKEN_NOT_FOUND: 404,
   TOKEN_REF_FORBIDDEN: 403,
   TOKEN_SCOPE_MISMATCH: 403,
@@ -339,6 +342,16 @@ export function buildManagementApiHandler(
           } catch (error) {
             throw new HttpError(500, "SNAPSHOT_FAILED", errorMessage(error));
           }
+        }),
+        drill: implementer.apps.snapshots.drill.handler(({ input }) => {
+          const app = core.apps.get(input.appId);
+          return { drill: core.snapshots.drill(app.id, input.snapshotId) };
+        }),
+        upload: implementer.apps.snapshots.upload.handler(async ({ input }) => {
+          const app = core.apps.get(input.appId);
+          return {
+            upload: await core.snapshots.upload(app.id, input.snapshotId),
+          };
         }),
         restore: implementer.apps.snapshots.restore.handler(
           async ({ input }) => {

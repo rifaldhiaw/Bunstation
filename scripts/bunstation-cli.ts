@@ -74,6 +74,8 @@ Commands:
   logs <id>         Print stored deploy log lines
   backup            Back up the agent DB and app env files on the VPS
   backups           List the agent's own backups
+  drill <app> <snapshot>   Check a snapshot with SQLite integrity_check
+  upload <app> <snapshot>  Upload a snapshot to S3-compatible storage
 
 Options:
   -H, --host <ssh>     SSH destination, e.g. root@203.0.113.10 (or BUNSTATION_HOST)
@@ -245,6 +247,10 @@ export async function main(
         return await runBackupCommand(args, host, io);
       case "backups":
         return await runBackupsCommand(args, host, io);
+      case "drill":
+        return await runSnapshotCommand(args, host, io, "drill");
+      case "upload":
+        return await runSnapshotCommand(args, host, io, "upload");
       default:
         throw new CliError(`Unknown command: ${args.command}\n\n${USAGE}`);
     }
@@ -351,11 +357,7 @@ async function runDeployCommand(
   if (sha === null || !/^[0-9a-f]{40}$/.test(sha)) {
     throw new CliError("deploy needs --sha <40-hex commit SHA>");
   }
-  const appsBody = await apiJson<AppsPayload>(io, args, host, "GET", "/apps");
-  const app = (appsBody.apps ?? []).find((item) => item.name === appName);
-  if (!app) {
-    throw new CliError(`App '${appName}' was not found on ${host}`, 1);
-  }
+  const app = await findApp(io, args, host, appName);
   const ref = args.ref ?? `refs/heads/${app.stagingBranch}`;
   const { deployment } = await apiJson<{ deployment: CliDeployment }>(
     io,
@@ -394,6 +396,56 @@ async function runDeployCommand(
     await io.sleep(1000);
   }
   throw new CliError(`Deployment ${deployment.id} did not finish in time`, 1);
+}
+
+async function findApp(
+  io: CliIo,
+  args: ParsedArgs,
+  host: string,
+  appName: string,
+): Promise<CliApp> {
+  const appsBody = await apiJson<AppsPayload>(io, args, host, "GET", "/apps");
+  const app = (appsBody.apps ?? []).find((item) => item.name === appName);
+  if (!app) {
+    throw new CliError(`App '${appName}' was not found on ${host}`, 1);
+  }
+  return app;
+}
+
+async function runSnapshotCommand(
+  args: ParsedArgs,
+  host: string,
+  io: CliIo,
+  action: "drill" | "upload",
+): Promise<number> {
+  const [appName, snapshotId] = args.positionals;
+  if (appName === undefined || snapshotId === undefined) {
+    throw new CliError(
+      `${action} needs an app and snapshot id: bunstation ${action} <app> <snapshot-id>`,
+    );
+  }
+  const app = await findApp(io, args, host, appName);
+  const path = `/apps/${encodeURIComponent(app.id)}/snapshots/${encodeURIComponent(snapshotId)}/${action}`;
+  if (action === "drill") {
+    const { drill } = await apiJson<{
+      drill: { files: Array<{ path: string; tables: number }> };
+    }>(io, args, host, "POST", path);
+    io.log(
+      `Drill passed for snapshot ${snapshotId.slice(0, 8)}: ${
+        drill.files.length
+      } SQLite file${drill.files.length === 1 ? "" : "s"} passed integrity_check.`,
+    );
+    return 0;
+  }
+  const { upload } = await apiJson<{
+    upload: { bucket: string; keys: string[] };
+  }>(io, args, host, "POST", path);
+  io.log(
+    `Uploaded snapshot ${snapshotId.slice(0, 8)} to ${upload.bucket} (${upload.keys.length} object${
+      upload.keys.length === 1 ? "" : "s"
+    }).`,
+  );
+  return 0;
 }
 
 async function runLogsCommand(

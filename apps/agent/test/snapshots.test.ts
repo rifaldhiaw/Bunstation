@@ -13,6 +13,7 @@ import { AppService } from "../src/apps.ts";
 import { openDatabase } from "../src/db.ts";
 import { appPaths } from "../src/paths.ts";
 import { SnapshotsService } from "../src/snapshots.ts";
+import { StorageService, type StorageClient } from "../src/storage.ts";
 import { expectHttpError } from "./helpers.ts";
 
 function createDatabase(path: string, rows: string[]): Database {
@@ -187,6 +188,114 @@ describe("SnapshotsService", () => {
     expect(readNotes(join(paths.dataDir, "app.db"))).toEqual(["kept"]);
     const upload = Bun.file(join(paths.dataDir, "upload.txt"));
     expect(upload.size).toBe("new upload".length);
+  });
+
+  test("drills snapshots with integrity_check and reports corrupt files", () => {
+    const paths = appPaths(dataDir, "api");
+    mkdirSync(paths.dataDir, { recursive: true });
+    createDatabase(join(paths.dataDir, "app.db"), ["one", "two"]).close();
+    const snapshot = snapshots.create(appId, { reason: "manual" });
+
+    const drill = snapshots.drill(appId, snapshot.id);
+    expect(drill.snapshot).toEqual(snapshot);
+    expect(drill.files).toEqual([
+      {
+        path: "app.db",
+        bytes: snapshot.files[0]!.bytes,
+        tables: 1,
+      },
+    ]);
+    expectHttpError(
+      () => snapshots.drill(appId, "missing"),
+      404,
+      "SNAPSHOT_NOT_FOUND",
+    );
+
+    writeFileSync(
+      join(paths.snapshotsDir, snapshot.id, "app.db"),
+      "not sqlite",
+    );
+    expectHttpError(
+      () => snapshots.drill(appId, snapshot.id),
+      422,
+      "SNAPSHOT_DRILL_FAILED",
+    );
+
+    rmSync(join(paths.snapshotsDir, snapshot.id, "app.db"));
+    expectHttpError(
+      () => snapshots.drill(appId, snapshot.id),
+      422,
+      "SNAPSHOT_DRILL_FAILED",
+    );
+  });
+
+  test("uploads snapshot files to object storage when configured", async () => {
+    const paths = appPaths(dataDir, "api");
+    mkdirSync(paths.dataDir, { recursive: true });
+    createDatabase(join(paths.dataDir, "app.db"), ["one"]).close();
+    const snapshot = snapshots.create(appId, { reason: "manual" });
+
+    const uploaded: Array<{ key: string; bytes: Uint8Array }> = [];
+    const client: StorageClient = {
+      write: async (key, data) => {
+        uploaded.push({ key, bytes: data });
+      },
+    };
+    const storage = new StorageService({
+      bucket: "bucket-1",
+      prefix: "bunstation",
+      client,
+    });
+    const service = new SnapshotsService(db, apps, dataDir, { storage });
+    const result = await service.upload(appId, snapshot.id);
+    const prefix = `bunstation/apps/api/snapshots/${snapshot.id}`;
+    expect(result).toEqual({
+      snapshotId: snapshot.id,
+      bucket: "bucket-1",
+      keys: [`${prefix}/manifest.json`, `${prefix}/app.db`],
+    });
+    expect(uploaded.map((item) => item.key)).toEqual(result.keys);
+    expect(JSON.parse(new TextDecoder().decode(uploaded[0]!.bytes)).id).toBe(
+      snapshot.id,
+    );
+    expect(uploaded[1]!.bytes.byteLength).toBe(snapshot.files[0]!.bytes);
+
+    const unconfigured = new SnapshotsService(db, apps, dataDir, {
+      storage: new StorageService({
+        bucket: "",
+        accessKeyId: "",
+        secretAccessKey: "",
+      }),
+    });
+    await expect(unconfigured.upload(appId, snapshot.id)).rejects.toMatchObject(
+      {
+        code: "STORAGE_NOT_CONFIGURED",
+        status: 409,
+      },
+    );
+    await expect(service.upload(appId, "missing")).rejects.toMatchObject({
+      code: "SNAPSHOT_NOT_FOUND",
+      status: 404,
+    });
+
+    let calls = 0;
+    const failingStorage = new StorageService({
+      bucket: "bucket-1",
+      prefix: "bunstation",
+      client: {
+        write: async () => {
+          calls += 1;
+          if (calls > 1) throw new Error("S3 is down");
+        },
+      },
+    });
+    const failing = new SnapshotsService(db, apps, dataDir, {
+      storage: failingStorage,
+    });
+    await expect(failing.upload(appId, snapshot.id)).rejects.toMatchObject({
+      code: "SNAPSHOT_UPLOAD_FAILED",
+      status: 502,
+    });
   });
 
   test("fails clearly for missing snapshots, other apps and bad retention", () => {

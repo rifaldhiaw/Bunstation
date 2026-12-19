@@ -370,6 +370,23 @@ describe("oRPC API", () => {
     );
     expect(missingBackup.code).toBe("AGENT_BACKUP_NOT_FOUND");
 
+    const { snapshot: drillTarget } = await client.apps.snapshots.create({
+      appId: app.id,
+    });
+    const { drill } = await client.apps.snapshots.drill({
+      appId: app.id,
+      snapshotId: drillTarget.id,
+    });
+    expect(drill.snapshot.id).toBe(drillTarget.id);
+    expect(drill.files).toEqual([]);
+    const noStorage = await expectError(() =>
+      client.apps.snapshots.upload({
+        appId: app.id,
+        snapshotId: drillTarget.id,
+      }),
+    );
+    expect(noStorage.code).toBe("STORAGE_NOT_CONFIGURED");
+
     expect(await client.apps.delete({ appId: app.id })).toBeUndefined();
     const deleted = await expectError(() => client.apps.get({ appId: app.id }));
     expect(deleted.code).toBe("APP_NOT_FOUND");

@@ -136,6 +136,7 @@ const core = createCore(
     dataDir: config.dataDir,
     snapshotRetention,
     backupRetention: agentBackupRetention,
+    storage: {},
     onLog: (deploymentId, line) => {
       console.log(`[deploy ${deploymentId}] ${line}`);
     },

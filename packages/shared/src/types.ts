@@ -66,6 +66,23 @@ export interface SnapshotFile {
   bytes: number;
 }
 
+export interface SnapshotDrillFile {
+  path: string;
+  bytes: number;
+  tables: number;
+}
+
+export interface SnapshotDrillResult {
+  snapshot: SnapshotInfo;
+  files: SnapshotDrillFile[];
+}
+
+export interface SnapshotUploadResult {
+  snapshotId: string;
+  bucket: string;
+  keys: string[];
+}
+
 export interface SnapshotInfo {
   id: string;
   appId: string;

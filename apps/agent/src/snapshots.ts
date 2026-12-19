@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
@@ -11,14 +12,18 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
+  SnapshotDrillFile,
+  SnapshotDrillResult,
   SnapshotFile,
   SnapshotInfo,
   SnapshotReason,
+  SnapshotUploadResult,
 } from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
-import { notFound } from "./errors.ts";
+import { HttpError, notFound } from "./errors.ts";
 import { newId, nowIso } from "./ids.ts";
 import { appPaths } from "./paths.ts";
+import { StorageService, uploadResult } from "./storage.ts";
 
 const DEFAULT_RETENTION = 5;
 const SNAPSHOT_REASONS: readonly SnapshotReason[] = [
@@ -30,6 +35,7 @@ const SNAPSHOT_REASONS: readonly SnapshotReason[] = [
 
 export interface SnapshotsServiceOptions {
   retention?: number;
+  storage?: StorageService;
 }
 
 export interface CreateSnapshotOptions {
@@ -53,6 +59,7 @@ const SELECT_COLUMNS = `id, app_id, reason, release_id, files_json,
 
 export class SnapshotsService {
   private readonly retention: number;
+  private readonly storage: StorageService | null;
 
   constructor(
     private readonly db: Database,
@@ -61,6 +68,7 @@ export class SnapshotsService {
     options: SnapshotsServiceOptions = {},
   ) {
     this.retention = options.retention ?? DEFAULT_RETENTION;
+    this.storage = options.storage ?? null;
     if (!Number.isInteger(this.retention) || this.retention < 1) {
       throw new Error(
         `Snapshot retention must be a positive integer: ${this.retention}`,
@@ -160,6 +168,110 @@ export class SnapshotsService {
       throw notFound("Snapshot not found", "SNAPSHOT_NOT_FOUND");
     }
     return mapSnapshot(row);
+  }
+
+  drill(appId: string, snapshotId: string): SnapshotDrillResult {
+    const app = this.apps.get(appId);
+    const snapshot = this.get(app.id, snapshotId);
+    const paths = appPaths(this.dataDir, app.name);
+    const snapshotDir = join(paths.snapshotsDir, snapshot.id);
+    const files: SnapshotDrillFile[] = [];
+    for (const file of snapshot.files) {
+      const path = safeRelativePath(file.path);
+      const source = join(snapshotDir, ...path.split("/"));
+      if (!existsSync(source) || !statSync(source).isFile()) {
+        throw new HttpError(
+          422,
+          "SNAPSHOT_DRILL_FAILED",
+          `Snapshot ${snapshot.id} is missing ${file.path}.`,
+        );
+      }
+      let db: Database | null = null;
+      try {
+        db = new Database(source, { readonly: true });
+        const integrity = db.query("PRAGMA integrity_check").get() as {
+          integrity_check?: string;
+        } | null;
+        const result = integrity?.integrity_check ?? "";
+        if (result !== "ok") {
+          throw new Error(`integrity_check returned '${result}'`);
+        }
+        const tableRow = db
+          .query(
+            "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+          )
+          .get() as { count: number };
+        files.push({
+          path,
+          bytes: statSync(source).size,
+          tables: tableRow.count,
+        });
+      } catch (error) {
+        throw new HttpError(
+          422,
+          "SNAPSHOT_DRILL_FAILED",
+          `Snapshot ${snapshot.id} file ${path} failed the drill: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      } finally {
+        db?.close();
+      }
+    }
+    return { snapshot, files };
+  }
+
+  async upload(
+    appId: string,
+    snapshotId: string,
+  ): Promise<SnapshotUploadResult> {
+    const app = this.apps.get(appId);
+    const snapshot = this.get(app.id, snapshotId);
+    const storage = this.storage;
+    if (storage === null || !storage.configured()) {
+      throw new HttpError(
+        409,
+        "STORAGE_NOT_CONFIGURED",
+        "Set BUNSTATION_S3_BUCKET, BUNSTATION_S3_ACCESS_KEY_ID and BUNSTATION_S3_SECRET_ACCESS_KEY to upload snapshots.",
+      );
+    }
+    const bucket = storage.bucket()!;
+    const paths = appPaths(this.dataDir, app.name);
+    const snapshotDir = join(paths.snapshotsDir, snapshot.id);
+    const prefix = `apps/${app.name}/snapshots/${snapshot.id}`;
+    const keys: string[] = [];
+    try {
+      const manifestPath = join(snapshotDir, "manifest.json");
+      if (!existsSync(manifestPath)) {
+        throw new Error(`Snapshot ${snapshot.id} has no manifest.json`);
+      }
+      const manifestKey = storage.keyFor(`${prefix}/manifest.json`);
+      await storage.put(
+        manifestKey,
+        new Uint8Array(readFileSync(manifestPath)),
+      );
+      keys.push(manifestKey);
+      for (const file of snapshot.files) {
+        const path = safeRelativePath(file.path);
+        const source = join(snapshotDir, ...path.split("/"));
+        if (!existsSync(source) || !statSync(source).isFile()) {
+          throw new Error(`Snapshot ${snapshot.id} is missing ${path}`);
+        }
+        const key = storage.keyFor(`${prefix}/${path}`);
+        await storage.put(key, new Uint8Array(readFileSync(source)));
+        keys.push(key);
+      }
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(
+        502,
+        "SNAPSHOT_UPLOAD_FAILED",
+        `Uploading snapshot ${snapshot.id} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+    return uploadResult(snapshot.id, bucket, keys);
   }
 
   restoreData(snapshot: SnapshotInfo): void {

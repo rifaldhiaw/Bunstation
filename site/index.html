@@ -501,7 +501,8 @@ open http://127.0.0.1:7777/</code></pre>
                 <li>Custom domains in any zone of your Cloudflare account.</li>
                 <li>
                   SQLite snapshots before production switches, on a schedule,
-                  restore from the dashboard and release pruning.
+                  restore from the dashboard, drill with integrity_check, upload
+                  to S3-compatible storage and release pruning.
                 </li>
                 <li>Live deploy logs over SSE while a deploy runs.</li>
                 <li>
@@ -523,8 +524,10 @@ open http://127.0.0.1:7777/</code></pre>
                 Next on the bench
               </h3>
               <ul>
-                <li>Object-storage snapshot uploads.</li>
-                <li>Snapshot restore drills.</li>
+                <li>
+                  Schema validation in the API contract, or stay type-only.
+                </li>
+                <li>A clearer split for per-environment secret files.</li>
               </ul>
             </div>
           </div>

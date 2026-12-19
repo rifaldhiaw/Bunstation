@@ -540,4 +540,79 @@ describe("bunstation CLI commands", () => {
     expect(await main(["backups", "--host", "root@vps"], empty.io)).toBe(0);
     expect(empty.logs.join("\n")).toBe("No agent backups yet.");
   });
+
+  test("drill and upload act on a snapshot through the app", async () => {
+    const drill = createFakeIo({
+      run: (argv) => {
+        const remote = argv.at(-1) ?? "";
+        if (remote.includes("/api/v1/apps'")) {
+          return {
+            code: 0,
+            stdout: JSON.stringify({ apps: [APP] }),
+            stderr: "",
+          };
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            drill: {
+              snapshot: { id: "snap-1234" },
+              files: [{ path: "app.db", bytes: 10, tables: 2 }],
+            },
+          }),
+          stderr: "",
+        };
+      },
+    });
+    expect(
+      await main(["drill", "api", "snap-1234", "--host", "root@vps"], drill.io),
+    ).toBe(0);
+    expect(drill.logs.join("\n")).toBe(
+      "Drill passed for snapshot snap-123: 1 SQLite file passed integrity_check.",
+    );
+    expect(drill.runs[1]!.argv.at(-1)).toContain(
+      "api/v1/apps/app-1/snapshots/snap-1234/drill'",
+    );
+
+    const upload = createFakeIo({
+      run: (argv) => {
+        const remote = argv.at(-1) ?? "";
+        if (remote.includes("/api/v1/apps'")) {
+          return {
+            code: 0,
+            stdout: JSON.stringify({ apps: [APP] }),
+            stderr: "",
+          };
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            upload: {
+              snapshotId: "snap-1234",
+              bucket: "bucket-1",
+              keys: ["a", "b"],
+            },
+          }),
+          stderr: "",
+        };
+      },
+    });
+    expect(
+      await main(
+        ["upload", "api", "snap-1234", "--host", "root@vps"],
+        upload.io,
+      ),
+    ).toBe(0);
+    expect(upload.logs.join("\n")).toBe(
+      "Uploaded snapshot snap-123 to bucket-1 (2 objects).",
+    );
+
+    const missing = createFakeIo();
+    expect(await main(["drill", "api", "--host", "root@vps"], missing.io)).toBe(
+      2,
+    );
+    expect(missing.errors.join("\n")).toContain(
+      "drill needs an app and snapshot id",
+    );
+  });
 });

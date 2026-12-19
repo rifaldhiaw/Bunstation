@@ -123,7 +123,16 @@ Working today:
   running environments, saves the current SQLite files as a
   `pre-restore` snapshot, replaces them with the snapshot (removing
   databases created since) and starts the app again on its current
-  releases. Two `Bun.cron` jobs run inside the agent: a scheduled
+  releases. **Drill** runs SQLite `PRAGMA integrity_check` on every
+  file in a snapshot and reports its table count (Settings button,
+  `POST /api/v1/apps/:appId/snapshots/:snapshotId/drill`, CLI
+  `drill`). **Upload** copies a snapshot's manifest and SQLite files to
+  S3-compatible object storage (`BUNSTATION_S3_BUCKET`,
+  `BUNSTATION_S3_ACCESS_KEY_ID`, `BUNSTATION_S3_SECRET_ACCESS_KEY`,
+  optional `BUNSTATION_S3_ENDPOINT`, `BUNSTATION_S3_REGION` and
+  `BUNSTATION_S3_PREFIX`, default `bunstation`) through `Bun.S3Client`;
+  without that config upload returns `409 STORAGE_NOT_CONFIGURED`. Two
+  `Bun.cron` jobs run inside the agent: a scheduled
   snapshot of every app (`BUNSTATION_SNAPSHOT_CRON`, default
   `0 3 * * *`, reason `scheduled`) and a cleanup job
   (`BUNSTATION_CLEANUP_CRON`, default `30 3 * * *`) that prunes
@@ -259,6 +268,8 @@ dashboard tunnel open:
 ./bin/bunstation logs <deployment-id> --host root@<vps>
 ./bin/bunstation backup --host root@<vps>       # back up agent DB + env files
 ./bin/bunstation backups --host root@<vps>      # list agent backups
+./bin/bunstation drill api <snapshot-id> --host root@<vps>
+./bin/bunstation upload api <snapshot-id> --host root@<vps>
 ```
 
 `BUNSTATION_HOST` can replace `--host`; `--ssh-port` passes `ssh -p`,
@@ -317,6 +328,12 @@ oRPC contract and handlers included.
 | `BUNSTATION_BUILDER_HOME`           | `<dataDir>/builder`                                         | builder user's HOME, TMPDIR and Bun cache directory                                                                             |
 | `BUNSTATION_AGENT_BACKUP_CRON`      | `0 4 * * *`                                                 | `Bun.cron` schedule for agent DB + env-file backups; `off` disables it                                                          |
 | `BUNSTATION_AGENT_BACKUP_RETENTION` | `5`                                                         | agent backups kept in `<dataDir>/backups`; older ones are pruned                                                                |
+| `BUNSTATION_S3_BUCKET`              | unset                                                       | S3-compatible bucket for snapshot uploads; upload needs bucket + access key + secret                                            |
+| `BUNSTATION_S3_ACCESS_KEY_ID`       | unset                                                       | S3 access key id                                                                                                                |
+| `BUNSTATION_S3_SECRET_ACCESS_KEY`   | unset                                                       | S3 secret access key                                                                                                            |
+| `BUNSTATION_S3_ENDPOINT`            | unset                                                       | S3-compatible endpoint (Cloudflare R2, MinIO, AWS); leave unset for AWS default                                                 |
+| `BUNSTATION_S3_REGION`              | `auto`                                                      | S3 region                                                                                                                       |
+| `BUNSTATION_S3_PREFIX`              | `bunstation`                                                | key prefix for uploaded snapshots                                                                                               |
 
 Do not bind the management port to a public interface; the SSH tunnel is
 its authentication. On a Linux VPS with systemd the agent generates and
@@ -521,6 +538,8 @@ unchanged from the hand-written router.
 | `GET`    | `/api/v1/apps/:appId/snapshots`                     | SQLite data snapshots, newest first (paths and sizes, no file contents)                                                     |
 | `POST`   | `/api/v1/apps/:appId/snapshots`                     | take a manual snapshot of every `*.db` in `DATA_DIR`                                                                        |
 | `POST`   | `/api/v1/apps/:appId/snapshots/:snapshotId/restore` | stop running environments, replace SQLite files with the snapshot and start them again                                      |
+| `POST`   | `/api/v1/apps/:appId/snapshots/:snapshotId/drill`   | SQLite `integrity_check` and table count for every file in a snapshot                                                       |
+| `POST`   | `/api/v1/apps/:appId/snapshots/:snapshotId/upload`  | upload a snapshot's manifest and SQLite files to S3-compatible storage (202)                                                |
 | `DELETE` | `/api/v1/deploy-tokens/:tokenId`                    | revoke token                                                                                                                |
 | `GET`    | `/api/v1/apps/:appId/deployments`                   | list deployments (`?environment=` optional)                                                                                 |
 | `POST`   | `/api/v1/apps/:appId/environments/:env/deployments` | manual deploy from a commit (`ref`, `sha`)                                                                                  |
@@ -590,7 +609,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 119 tests across 24 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, Bun runtime installs/rebuilds and removal checks with fake downloads, failed deploy notifications with a fake webhook, the systemd builder wrapper, agent backups with env files, the local CLI over a fake SSH, and systemd unit generation with a fake runner
+bun test    # 122 tests across 24 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, Bun runtime installs/rebuilds and removal checks with fake downloads, failed deploy notifications with a fake webhook, the systemd builder wrapper, agent backups with env files, snapshot drills and uploads with a fake storage client, the local CLI over a fake SSH, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
@@ -636,7 +655,7 @@ apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       promote/rollback and release pruning, blue-green
                       flips and the front door, scheduled snapshots,
                       runtime installs, notifications, agent backups,
-                      builder wrapper, real
+                      snapshot drill/upload, builder wrapper, real
                       compile/run/promote/env apply, snapshots and
                       restore, secrets, cloudflared, Cloudflare sync,
                       GitHub webhook sync (fake GitHub API), systemd

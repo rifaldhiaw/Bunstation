@@ -40,8 +40,8 @@ Published Bun 1.5 numbers that matter here:
   releases), `Bun.password` (the low-entropy bootstrap token hash),
   `Bun.CSRF`,
   `Bun.spawn`/`Bun.$` (`systemctl`, `cloudflared`), `Bun.TOML`/`YAML`
-  (`deploy.toml`, later), `Bun.Glob`, `Bun.diff`. `Bun.S3Client` is available
-  for an optional offsite backup later, not needed in the MVP.
+  (`deploy.toml`, later), `Bun.Glob`, `Bun.diff`. `Bun.S3Client` is used
+  for optional snapshot uploads to S3-compatible storage.
 
 So the MVP product is three moving parts: a small Bun agent, systemd, and
 `cloudflared`. One runtime, one control DB, one tunnel. No Docker, no
@@ -564,7 +564,14 @@ routing come later, once the tunnel path is solid.
   restores one: stop the running environments → save the current files
   as a `pre-restore` snapshot → replace the `*.db` files (removing
   databases created since) → start the app on its current release.
-  Uploading snapshots to object storage is a post-MVP option.
+  Uploading snapshots to object storage is a post-MVP option (built:
+  `storage.ts` signs and writes through `Bun.S3Client` to
+  `BUNSTATION_S3_BUCKET`/endpoint/keys with prefix `bunstation`, keyed
+  `apps/<app>/snapshots/<id>/manifest.json` and per file;
+  `POST .../snapshots/<id>/upload`, CLI `upload`). A restore drill
+  (`POST .../snapshots/<id>/drill`, Settings, CLI `drill`) opens every
+  snapshot file read-only, runs `PRAGMA integrity_check`, and reports
+  its table count before a real restore.
 - `Bun.cron()` inside the agent drives scheduled snapshots and cleanup
   (built): snapshots of every app with reason `scheduled`
   (`BUNSTATION_SNAPSHOT_CRON`, default `0 3 * * *`) and a cleanup job
@@ -650,9 +657,8 @@ routing come later, once the tunnel path is solid.
    `BUNSTATION_SNAPSHOT_CRON` / `BUNSTATION_CLEANUP_CRON`).
 5. **M4 polish.** Notifications, runtime upgrade rollout, scheduled
    snapshots/cleanup, agent DB/env-file backups, builder user
-   separation, the local CLI and blue-green prod deploys are built;
-   object-storage snapshot uploads and restore drills remain post-MVP
-   options. Release pruning is built (last 5 per app,
+   separation, the local CLI, blue-green prod deploys, snapshot restore
+   drills and S3-compatible snapshot uploads are built. Release pruning is built (last 5 per app,
    `BUNSTATION_RELEASE_RETENTION`; live and in-flight releases kept).
 
 Leave out of v1: container runtimes, managed database addons, direct

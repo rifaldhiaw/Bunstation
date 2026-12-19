@@ -97,6 +97,13 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       the agent's runtime, the build runtime, releases in the control
       DB and systemd units that point at it (`runtimes.ts`, Runtime
       view, management API).
+- [x] Snapshot restore drill and S3-compatible upload: drill opens
+      every snapshot SQLite file read-only, runs `PRAGMA integrity_check`
+      and reports table counts (`POST .../snapshots/:id/drill`, Settings,
+      CLI `drill`); upload writes the manifest and files through
+      `Bun.S3Client` to `BUNSTATION_S3_BUCKET` / endpoint / key env vars
+      with prefix `BUNSTATION_S3_PREFIX` (`storage.ts`, `POST
+    .../snapshots/:id/upload`, CLI `upload`, 409 when unconfigured).
 - [x] Backups of the agent's own DB and `apps/<app>/env/*.env`: copy
       the control DB with `VACUUM INTO` and every app's env files into
       `<dataDir>/backups/<id>/` with a manifest; keep the last 5
@@ -186,9 +193,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 ## Not built yet
 
 ### Roadmap leftovers
-
-- [ ] Restore drill and object-storage upload for snapshots (post-MVP
-      options in design).
 
 ### Needs a decision
 

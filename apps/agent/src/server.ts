@@ -38,6 +38,7 @@ import {
 } from "./rpc.ts";
 import { SecretBox } from "./secrets.ts";
 import { SnapshotsService } from "./snapshots.ts";
+import { StorageService, type StorageServiceOptions } from "./storage.ts";
 import { asRecord, getString, isRecord } from "./validation.ts";
 import uiIndex from "../../ui/src/index.html";
 
@@ -99,6 +100,7 @@ export function createCore(
     backupRetention?: number;
     backups?: BackupsServiceOptions;
     runtimes?: RuntimesServiceOptions;
+    storage?: StorageServiceOptions;
   } = {},
 ): AgentCore {
   const apps = new AppService(db);
@@ -107,8 +109,10 @@ export function createCore(
   const logs = new LogService(db);
   const secrets = options.secrets ?? SecretBox.ephemeral();
   const envs = new EnvVarsService(db, apps, secrets);
+  const storage = new StorageService(options.storage);
   const snapshots = new SnapshotsService(db, apps, options.dataDir ?? ".data", {
     retention: options.snapshotRetention,
+    storage,
   });
   const runtimes = new RuntimesService(db, apps, releases, options.runtimes);
   const notifications = new NotificationsService(db, options.notifications);

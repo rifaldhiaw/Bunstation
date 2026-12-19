@@ -144,6 +144,12 @@ export const api = {
   restoreSnapshot: (appId: string, snapshotId: string) =>
     call(() => client.apps.snapshots.restore({ appId, snapshotId })),
 
+  drillSnapshot: (appId: string, snapshotId: string) =>
+    call(() => client.apps.snapshots.drill({ appId, snapshotId })),
+
+  uploadSnapshot: (appId: string, snapshotId: string) =>
+    call(() => client.apps.snapshots.upload({ appId, snapshotId })),
+
   connectCloudflare: (apiToken: string, zoneName: string) =>
     call(() => client.cloudflare.connect({ mode: "api", apiToken, zoneName })),
 

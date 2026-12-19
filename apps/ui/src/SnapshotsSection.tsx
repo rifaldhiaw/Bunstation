@@ -26,6 +26,7 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
   );
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -46,6 +47,7 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
     setPendingRestore(null);
     setRestoring(false);
     setRestoreError(null);
+    setBusyAction(null);
     void load();
   }, [load]);
 
@@ -74,6 +76,48 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
       setActionError(errorMessage(caught));
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function handleDrill(snapshot: SnapshotInfo): Promise<void> {
+    if (busyAction !== null) return;
+    setBusyAction(`drill:${snapshot.id}`);
+    setActionError(null);
+    setNote(null);
+    try {
+      const { drill } = await api.drillSnapshot(app.id, snapshot.id);
+      setNote(
+        drill.files.length === 0
+          ? `Drill passed for snapshot ${shortId(snapshot.id)}: no SQLite files to check.`
+          : `Drill passed for snapshot ${shortId(snapshot.id)}: ${
+              drill.files.length
+            } SQLite file${
+              drill.files.length === 1 ? "" : "s"
+            } passed integrity_check.`,
+      );
+    } catch (caught) {
+      setActionError(errorMessage(caught));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleUpload(snapshot: SnapshotInfo): Promise<void> {
+    if (busyAction !== null) return;
+    setBusyAction(`upload:${snapshot.id}`);
+    setActionError(null);
+    setNote(null);
+    try {
+      const { upload } = await api.uploadSnapshot(app.id, snapshot.id);
+      setNote(
+        `Uploaded snapshot ${shortId(snapshot.id)} to ${upload.bucket} (${
+          upload.keys.length
+        } object${upload.keys.length === 1 ? "" : "s"}).`,
+      );
+    } catch (caught) {
+      setActionError(errorMessage(caught));
+    } finally {
+      setBusyAction(null);
     }
   }
 
@@ -191,17 +235,39 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
                   </td>
                   <td className="nowrap">{formatBytes(snapshot.totalBytes)}</td>
                   <td className="cell-actions">
-                    <button
-                      type="button"
-                      className="btn btn--quiet btn--small"
-                      onClick={() => {
-                        setRestoreError(null);
-                        setPendingRestore(snapshot);
-                      }}
-                      disabled={restoring || creating}
-                    >
-                      Restore
-                    </button>
+                    <span className="confirm-group">
+                      <button
+                        type="button"
+                        className="btn btn--quiet btn--small"
+                        onClick={() => void handleDrill(snapshot)}
+                        disabled={busyAction !== null || restoring || creating}
+                      >
+                        {busyAction === `drill:${snapshot.id}`
+                          ? "Drilling..."
+                          : "Drill"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--quiet btn--small"
+                        onClick={() => void handleUpload(snapshot)}
+                        disabled={busyAction !== null || restoring || creating}
+                      >
+                        {busyAction === `upload:${snapshot.id}`
+                          ? "Uploading..."
+                          : "Upload"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--quiet btn--small"
+                        onClick={() => {
+                          setRestoreError(null);
+                          setPendingRestore(snapshot);
+                        }}
+                        disabled={restoring || creating}
+                      >
+                        Restore
+                      </button>
+                    </span>
                   </td>
                 </tr>
               ))}
