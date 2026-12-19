@@ -48,12 +48,14 @@ export interface DeployPipelineOptions {
   healthTimeoutMs?: number;
   healthPollMs?: number;
   commandTimeoutMs?: number;
+  releaseRetention?: number;
 }
 
 export class DeployPipeline implements DeployRunner {
   private readonly healthTimeoutMs: number;
   private readonly healthPollMs: number;
   private readonly commandTimeoutMs: number;
+  private readonly releaseRetention: number;
 
   constructor(
     private readonly deps: DeployPipelineDeps,
@@ -62,6 +64,12 @@ export class DeployPipeline implements DeployRunner {
     this.healthTimeoutMs = options.healthTimeoutMs ?? 15000;
     this.healthPollMs = options.healthPollMs ?? 200;
     this.commandTimeoutMs = options.commandTimeoutMs ?? 300000;
+    this.releaseRetention = options.releaseRetention ?? 5;
+    if (!Number.isInteger(this.releaseRetention) || this.releaseRetention < 1) {
+      throw new Error(
+        `Release retention must be a positive integer: ${this.releaseRetention}`,
+      );
+    }
   }
 
   async run(
@@ -98,6 +106,7 @@ export class DeployPipeline implements DeployRunner {
         `using existing release ${release.id} without a build (${deployment.trigger})`,
       );
       await this.activate(app, environment, release, paths, context);
+      this.pruneReleases(app.id, paths, log);
       log(
         `deploy ${deployment.id} is live on 127.0.0.1:${environment.port}${app.healthPath}`,
       );
@@ -210,6 +219,7 @@ export class DeployPipeline implements DeployRunner {
       );
 
       await this.activate(app, environment, release, paths, context);
+      this.pruneReleases(app.id, paths, log);
       log(
         `deploy ${deployment.id} is live on 127.0.0.1:${environment.port}${app.healthPath}`,
       );
@@ -347,6 +357,35 @@ export class DeployPipeline implements DeployRunner {
       );
     }
     return { snapshot, preRestoreSnapshot, restarted };
+  }
+
+  private pruneReleases(
+    appId: string,
+    paths: AppPaths,
+    log: (line: string) => void,
+  ): void {
+    try {
+      const pruned = this.deps.releases.prune(appId, {
+        retain: this.releaseRetention,
+      });
+      for (const release of pruned) {
+        rmSync(join(paths.releasesDir, release.id), {
+          recursive: true,
+          force: true,
+        });
+      }
+      if (pruned.length > 0) {
+        log(
+          `pruned ${pruned.length} old release${
+            pruned.length === 1 ? "" : "s"
+          } (keeping the last ${this.releaseRetention}): ${pruned
+            .map((release) => release.id)
+            .join(", ")}`,
+        );
+      }
+    } catch (error) {
+      log(`failed to prune old releases: ${errorMessage(error)}`);
+    }
   }
 
   private runSpec(

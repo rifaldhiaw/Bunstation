@@ -53,7 +53,11 @@ interface Harness {
 
 function createHarness(
   fetcher: SourceFetcher,
-  options: { healthTimeoutMs?: number; snapshotRetention?: number } = {},
+  options: {
+    healthTimeoutMs?: number;
+    snapshotRetention?: number;
+    releaseRetention?: number;
+  } = {},
 ): Harness {
   const dataDir = mkdtempSync(join(process.cwd(), ".data-test-"));
   const db = openDatabase(":memory:");
@@ -82,6 +86,7 @@ function createHarness(
       healthTimeoutMs: options.healthTimeoutMs ?? 5000,
       healthPollMs: 50,
       commandTimeoutMs: 30000,
+      releaseRetention: options.releaseRetention,
     },
   );
   const queue = new DeployQueue(db, pipeline);
@@ -670,6 +675,68 @@ describe("DeployPipeline", () => {
       const payload = await fetchSqlite(production.port);
       expect(payload.releaseId).toBe(firstReleaseId);
       expect(harness.snapshots.list(harness.app.id)).toHaveLength(1);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("prunes old releases after a deploy and keeps live environments' releases", async () => {
+    const harness = createHarness(new ByShaSourceFetcher(), {
+      releaseRetention: 2,
+    });
+    try {
+      const staging = harness.apps.findEnvironment(harness.app.id, "staging");
+      if (!staging) throw new Error("Expected an environment");
+      const releaseDir = (releaseId: string): string =>
+        join(harness.dataDir, "apps", "hello", "releases", releaseId);
+
+      async function deployStaging(): Promise<string> {
+        const deployment = harness.queue.enqueue({
+          appId: harness.app.id,
+          environment: "staging",
+          ref: "refs/heads/main",
+          sha: VALID_SHA,
+          trigger: "dashboard",
+        });
+        expect(await harness.queue.processNext()).toBe(true);
+        const live = harness.queue.getDeployment(deployment.id);
+        expect(live?.status).toBe("live");
+        const releaseId = live?.releaseId;
+        if (!releaseId) throw new Error("Expected a release");
+        return releaseId;
+      }
+
+      const first = await deployStaging();
+      const promote = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "production",
+        ref: "refs/heads/main",
+        sha: VALID_SHA,
+        trigger: "promote",
+        releaseId: first,
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      expect(harness.queue.getDeployment(promote.id)?.status).toBe("live");
+      expect(harness.releases.listByApp(harness.app.id)).toHaveLength(1);
+
+      const second = await deployStaging();
+      const third = await deployStaging();
+      expect(
+        harness.releases.listByApp(harness.app.id).map((r) => r.id),
+      ).toEqual([third, second, first]);
+      expect(existsSync(releaseDir(first))).toBe(true);
+
+      const fourth = await deployStaging();
+      expect(
+        harness.releases.listByApp(harness.app.id).map((r) => r.id),
+      ).toEqual([fourth, third, first]);
+      expect(existsSync(releaseDir(fourth))).toBe(true);
+      expect(existsSync(releaseDir(third))).toBe(true);
+      expect(existsSync(releaseDir(second))).toBe(false);
+      expect(existsSync(releaseDir(first))).toBe(true);
+
+      const payload = await fetchApp(staging.port);
+      expect(payload.releaseId).toBe(fourth);
     } finally {
       await disposeHarness(harness);
     }

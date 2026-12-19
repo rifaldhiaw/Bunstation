@@ -43,6 +43,7 @@ const snapshotRetention = readPositiveNumber(
   "BUNSTATION_SNAPSHOT_RETENTION",
   5,
 );
+const releaseRetention = readPositiveNumber("BUNSTATION_RELEASE_RETENTION", 5);
 
 const supervisor: Supervisor = systemdEnabled
   ? new SystemdSupervisor({ dataDir: config.dataDir })
@@ -81,6 +82,7 @@ const core = createCore(
         healthTimeoutMs,
         healthPollMs: 200,
         commandTimeoutMs,
+        releaseRetention,
       },
     ),
   {

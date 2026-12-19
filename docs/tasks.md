@@ -17,7 +17,7 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 - [x] App CRUD; each app gets `staging` and `production` environments
       with loopback ports from `20000–29999` (`apps.ts`).
 - [x] Build pipeline: fetch source, `bun install`, `bun compile
-      --no-compile-runtime`, release manifest, start on the shared Bun
+--no-compile-runtime`, release manifest, start on the shared Bun
       runtime, health check, roll back on failure (`pipeline.ts`,
       `source.ts`, `build-config.ts`).
 - [x] Deploy queue: one active deploy per app-environment, a newer
@@ -41,6 +41,11 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       `DATA_DIR` before a production release switch, manual snapshots,
       restore (with a `pre-restore` snapshot) and per-app retention
       (`snapshots.ts`, `BUNSTATION_SNAPSHOT_RETENTION`).
+- [x] Release pruning: after a deploy finishes, releases beyond the last
+      `BUNSTATION_RELEASE_RETENTION` (default 5) per app are deleted from
+      the control DB and disk, keeping any release an environment points
+      at or an in-flight deploy names (`releases.ts` `prune`,
+      `pipeline.ts` `pruneReleases`).
 
 ### Networking
 
@@ -84,9 +89,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Next on the bench (landing page order)
 
-- [ ] Release pruning: keep the last N releases per app (default 5),
-      delete older release rows and directories that no environment or
-      in-flight deploy references (design "Finish").
 - [ ] Live log streaming over SSE while a deploy runs; the dashboard
       polls every ~1.3 s today (design "Finish", dashboard SSE).
 - [ ] Automatic GitHub webhook setup via the GitHub API when an app is

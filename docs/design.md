@@ -246,9 +246,12 @@ would have to reimplement.
      release, wait for health, flip the route (an in-agent loopback Bun
      router) to the new port, then stop the old colour. On failure, stop
      the new colour and flip back.
-7. **Finish.** Keep the last N releases (default 5), prune old ones, run
-   post-deploy commands (SQLite snapshot + migrations), write the deploy
-   record and log path, notify the dashboard over SSE.
+7. **Finish.** Keep the last N releases per app (default 5,
+   `BUNSTATION_RELEASE_RETENTION`; built: old release rows and
+   directories are pruned after a deploy finishes, never one an
+   environment points at or an in-flight deploy names), run post-deploy
+   commands (migrations), write the deploy record and log path, notify
+   the dashboard over SSE (log streaming still polls).
 
 Build and run must use the same Bun version, so a release's manifest
 records its runtime path and the unit's `ExecStart` points at that exact
@@ -566,8 +569,10 @@ hostname routing come later, once the tunnel path is solid.
    (`VACUUM INTO` before a production release switch, manual snapshots
    and restore from Settings, last 5 kept per app); token mode, custom
    domains and scheduled snapshots remain.
-5. **M4 polish.** Runtime upgrade rollout, retention/GC, notifications,
-   then blue-green prod deploys as the first post-MVP feature.
+5. **M4 polish.** Runtime upgrade rollout, scheduled snapshots and agent
+   DB backups, notifications, then blue-green prod deploys as the first
+   post-MVP feature. Release pruning is built (last 5 per app,
+   `BUNSTATION_RELEASE_RETENTION`; live and in-flight releases kept).
 
 Leave out of v1: container runtimes, managed database addons, direct
 domain HTTPS, one-click service catalog, teams/roles, PR preview

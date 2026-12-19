@@ -79,6 +79,36 @@ export class ReleaseService {
     return rows.map(mapRelease);
   }
 
+  prune(appId: string, options: { retain: number }): Release[] {
+    if (!Number.isInteger(options.retain) || options.retain < 1) {
+      throw new Error(
+        `Release retention must be a positive integer: ${options.retain}`,
+      );
+    }
+    const protectedRows = this.db
+      .query(
+        `SELECT release_id FROM environments
+         WHERE app_id = ? AND release_id IS NOT NULL
+         UNION
+         SELECT release_id FROM deployments
+         WHERE app_id = ? AND release_id IS NOT NULL
+           AND status IN ('queued', 'building', 'activating')`,
+      )
+      .all(appId, appId) as Array<{ release_id: string }>;
+    const protectedIds = new Set(protectedRows.map((row) => row.release_id));
+    const stale = this.listByApp(appId).filter(
+      (release, index) =>
+        index >= options.retain && !protectedIds.has(release.id),
+    );
+    if (stale.length === 0) return [];
+
+    this.db.transaction(() => {
+      const remove = this.db.query("DELETE FROM releases WHERE id = ?");
+      for (const release of stale) remove.run(release.id);
+    })();
+    return stale;
+  }
+
   listWithLiveState(appId: string): VersionInfo[] {
     const releases = this.listByApp(appId);
     if (releases.length === 0) return [];

@@ -69,6 +69,10 @@ Working today:
   `pre-restore` snapshot, replaces them with the snapshot (removing
   databases created since) and starts the app again on its current
   releases.
+- **Release pruning:** after a deploy finishes, releases beyond the last
+  5 per app (`BUNSTATION_RELEASE_RETENTION`) are pruned from the control
+  DB and disk. A release an environment still points at or an in-flight
+  deploy needs is kept.
 - **Installer, CI and releases:** `scripts/install.sh` installs pinned
   Bun 1.5.0, cloudflared, the release AOT program file and
   `bunstation.service` on a systemd Linux VPS. GitHub Actions runs checks
@@ -100,10 +104,10 @@ Working today:
 
 Not yet built: SSH tunnel helper, Cloudflare token mode and custom
 domains, runtime upgrades, separate per-env secret files, blue-green
-deploys, release pruning, automatic GitHub webhook creation (add the
-webhook by hand for now), builder user separation (builds run as root in
-the prototype), scheduled snapshots (Bun.cron) and backups of the agent's
-own DB and env files, and live log streaming (polling for now).
+deploys, automatic GitHub webhook creation (add the webhook by hand for
+now), builder user separation (builds run as root in the prototype),
+scheduled snapshots (Bun.cron) and backups of the agent's own DB and env
+files, and live log streaming (polling for now).
 
 ## Requirements
 
@@ -204,6 +208,7 @@ GitHub webhook is configured. `bun run build` measured 3.4 MB and about
 | `BUNSTATION_HEALTH_TIMEOUT_MS`  | `15000`            | how long to wait for `healthPath` after starting a release                                       |
 | `BUNSTATION_COMMAND_TIMEOUT_MS` | `300000`           | timeout for `bun install` and `bun compile`                                                      |
 | `BUNSTATION_SNAPSHOT_RETENTION` | `5`                | SQLite data snapshots kept per app; older ones are pruned                                        |
+| `BUNSTATION_RELEASE_RETENTION`  | `5`                | releases kept per app; older ones are pruned unless live or in flight                            |
 
 Do not bind the management port to a public interface; the SSH tunnel is
 its authentication. On a Linux VPS with systemd the agent generates and
@@ -356,6 +361,12 @@ Trust dashboard), custom domains and wildcard hostnames come later.
   `*.db` files in `DATA_DIR` (removing databases created since) and
   leaves other files alone. Deleting an app leaves releases, snapshots
   and data on disk.
+- After a deploy finishes, releases older than the last
+  `BUNSTATION_RELEASE_RETENTION` (default 5) are pruned: their rows leave
+  the control DB and their release directories leave disk. Releases an
+  environment still points at or an in-flight deploy names are kept, so
+  production and staging always keep their current release; older
+  deployments keep their record with no release.
 
 ## API
 
@@ -431,7 +442,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 69 tests across 14 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
+bun test    # 72 tests across 15 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run ui:build       # dev static UI into apps/ui/dist (ui:watch uses this)
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
@@ -468,10 +479,11 @@ apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       dashboard serving, Cloudflare tunnel service, local
                       and systemd cloudflared, secrets encryption
 apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
-                      source fetchers, webhook, static UI, versions and
-                      promote/rollback, real compile/run/promote/env
-                      apply, snapshots and restore, secrets, cloudflared,
-                      Cloudflare sync, systemd
+                      source fetchers, webhook, static UI, versions,
+                      promote/rollback and release pruning, real
+                      compile/run/promote/env apply, snapshots and
+                      restore, secrets, cloudflared, Cloudflare sync,
+                      systemd
 apps/ui/src/          React 19 dashboard, custom CSS, self-hosted fonts,
                       Cloudflare connection view, env vars editor,
                       snapshots section with restore
