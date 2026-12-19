@@ -13,6 +13,8 @@ export interface LogEntry {
 
 export type LogListener = (entry: LogEntry) => void;
 
+const MAX_LOG_LINES = 2000;
+
 export class LogService {
   private readonly listeners = new Map<string, Set<LogListener>>();
 
@@ -20,12 +22,27 @@ export class LogService {
 
   append(deploymentId: string, line: string): void {
     const stored = line.length > 8000 ? line.slice(0, 8000) : line;
-    const result = this.db
-      .query(
-        `INSERT INTO deployment_logs (deployment_id, line, created_at)
-         VALUES (?, ?, ?)`,
-      )
-      .run(deploymentId, stored, nowIso());
+    const result = this.db.transaction(() => {
+      const inserted = this.db
+        .query(
+          `INSERT INTO deployment_logs (deployment_id, line, created_at)
+           VALUES (?, ?, ?)`,
+        )
+        .run(deploymentId, stored, nowIso());
+      this.db
+        .query(
+          `DELETE FROM deployment_logs
+           WHERE deployment_id = ?
+             AND id < (
+               SELECT id FROM deployment_logs
+               WHERE deployment_id = ?
+               ORDER BY id DESC
+               LIMIT 1 OFFSET ?
+             )`,
+        )
+        .run(deploymentId, deploymentId, MAX_LOG_LINES - 1);
+      return inserted;
+    })();
     const entry: LogEntry = {
       id: Number(result.lastInsertRowid),
       line: stored,
@@ -52,7 +69,7 @@ export class LogService {
         .query(
           `SELECT id, line FROM deployment_logs
            WHERE deployment_id = ? AND id > ?
-           ORDER BY id ASC LIMIT 2000`,
+           ORDER BY id ASC LIMIT ${MAX_LOG_LINES}`,
         )
         .all(deploymentId, options.after) as LogRow[];
     }
@@ -60,7 +77,7 @@ export class LogService {
       .query(
         `SELECT id, line FROM (
            SELECT id, line FROM deployment_logs
-           WHERE deployment_id = ? ORDER BY id DESC LIMIT 2000
+           WHERE deployment_id = ? ORDER BY id DESC LIMIT ${MAX_LOG_LINES}
          ) ORDER BY id ASC`,
       )
       .all(deploymentId) as LogRow[];
