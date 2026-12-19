@@ -1,4 +1,5 @@
 import { contract, deployContract } from "@bunstation/api";
+import { isTerminalDeploymentStatus } from "@bunstation/shared";
 import { getOpenAPIMeta } from "@orpc/openapi";
 import {
   OpenAPIHandler,
@@ -9,6 +10,7 @@ import {
   implement,
   ORPCError,
   walkProcedureContractsSync,
+  withEventMeta,
 } from "@orpc/server";
 import type {
   StandardHandlerInterceptor,
@@ -17,6 +19,7 @@ import type {
 import type { AgentConfig } from "./config.ts";
 import { HttpError, notFound } from "./errors.ts";
 import { requireBearer } from "./http.ts";
+import type { LogEntry } from "./logs.ts";
 import type { AgentCore } from "./server.ts";
 import {
   asRecord,
@@ -340,6 +343,15 @@ export function buildManagementApiHandler(
         }
         return { lines: core.logs.list(deployment.id) };
       }),
+      streamLogs: implementer.deployments.streamLogs.handler(
+        ({ input, signal, lastEventId }) => {
+          const deployment = core.queue.getDeployment(input.deploymentId);
+          if (!deployment) {
+            throw notFound("Deployment not found", "DEPLOYMENT_NOT_FOUND");
+          }
+          return streamDeploymentLogs(core, deployment.id, signal, lastEventId);
+        },
+      ),
     },
     cloudflare: {
       status: implementer.cloudflare.status.handler(() => ({
@@ -535,6 +547,81 @@ function mapApiError(error: unknown): unknown {
   }
   console.error("[agent] unhandled request error", error);
   return new ORPCError("INTERNAL_ERROR", { message: "Internal server error" });
+}
+
+async function* streamDeploymentLogs(
+  core: AgentCore,
+  deploymentId: string,
+  signal: AbortSignal | undefined,
+  lastEventId: string | undefined,
+): AsyncGenerator<{ line: string }> {
+  const after = parseLastEventId(lastEventId);
+  const pending: LogEntry[] = [];
+  let wake: (() => void) | null = null;
+  const wakeUp = (): void => {
+    const resolve = wake;
+    wake = null;
+    resolve?.();
+  };
+  const unsubscribe = core.logs.subscribe(deploymentId, (entry) => {
+    pending.push(entry);
+    wakeUp();
+  });
+  signal?.addEventListener("abort", wakeUp, { once: true });
+
+  try {
+    let cursor = 0;
+    const initial =
+      after === null
+        ? core.logs.listEntries(deploymentId)
+        : core.logs.listEntries(deploymentId, { after });
+    for (const entry of initial) {
+      if (entry.id <= cursor) continue;
+      cursor = entry.id;
+      yield withEventMeta({ line: entry.line }, { id: String(entry.id) });
+    }
+
+    for (;;) {
+      let emitted = false;
+      while (pending.length > 0) {
+        const entry = pending.shift()!;
+        if (entry.id <= cursor) continue;
+        cursor = entry.id;
+        emitted = true;
+        yield withEventMeta({ line: entry.line }, { id: String(entry.id) });
+      }
+      if (signal?.aborted) break;
+
+      const current = core.queue.getDeployment(deploymentId);
+      if (current === null || isTerminalDeploymentStatus(current.status)) {
+        if (pending.length === 0) break;
+        continue;
+      }
+      if (emitted) continue;
+
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          wake = null;
+          resolve();
+        }, 250);
+        wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    }
+  } finally {
+    unsubscribe();
+    signal?.removeEventListener("abort", wakeUp);
+  }
+}
+
+function parseLastEventId(value: string | undefined): number | null {
+  if (value === undefined) return null;
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const id = Number(trimmed);
+  return Number.isSafeInteger(id) ? id : null;
 }
 
 function isValidationError(value: unknown): value is { invalidData: unknown } {

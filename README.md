@@ -108,14 +108,19 @@ Working today:
   `RELEASE_ID`, `NODE_ENV=production` — as a systemd unit on a VPS or a
   local child process on a dev machine.
 - Deploy logs stored in SQLite (`deployment_logs`, last 2000 returned)
-  and shown in the dashboard; active deploys poll while they run.
+  and streamed to the dashboard live over SSE through an oRPC
+  `AsyncIteratorObject`: catch-up lines first, then new lines as they
+  are written, resumable with `Last-Event-ID`, closing when the deploy
+  reaches a terminal status. `GET /api/v1/deployments/:id/logs` still
+  returns the stored lines; deployment status still polls while a deploy
+  runs.
 
 Not yet built: SSH tunnel helper, Cloudflare token mode and custom
 domains, runtime upgrades, separate per-env secret files, blue-green
 deploys, automatic GitHub webhook creation (add the webhook by hand for
 now), builder user separation (builds run as root in the prototype),
 scheduled snapshots (Bun.cron) and backups of the agent's own DB and env
-files, and live log streaming (polling for now).
+files.
 
 ## Requirements
 
@@ -196,7 +201,7 @@ Open `http://127.0.0.1:7777/` on your machine, or through
 `ssh -N -L 7777:127.0.0.1:7777 root@<vps>` on a VPS. The agent prints
 where the dashboard comes from, where the DB lives, and whether the
 GitHub webhook is configured. `bun run build` measured 6.0 MB and about
-320 ms for the compile step with React, the dashboard, its fonts and the
+350 ms for the compile step with React, the dashboard, its fonts and the
 oRPC contract and handlers included.
 
 | Variable                        | Default            | Meaning                                                                                                                         |
@@ -408,6 +413,7 @@ unchanged from the hand-written router.
 | `GET`    | `/api/v1/deployments`                               | recent deployments across all apps                                                                                          |
 | `GET`    | `/api/v1/deployments/:id`                           | get deployment                                                                                                              |
 | `GET`    | `/api/v1/deployments/:id/logs`                      | last 2000 deploy log lines                                                                                                  |
+| `GET`    | `/api/v1/deployments/:id/logs/stream`               | live deploy logs over SSE (`text/event-stream`); catch-up then follow until terminal, resume with `Last-Event-ID`           |
 | `GET`    | `/api/v1/cloudflare`                                | Cloudflare connection status, hostnames, connector state, last sync                                                         |
 | `POST`   | `/api/v1/cloudflare/connect`                        | connect a zone (`apiToken`, `zoneName`): verify token, create/reuse tunnel, start cloudflared, sync                         |
 | `POST`   | `/api/v1/cloudflare/sync`                           | re-apply tunnel ingress and DNS records                                                                                     |
@@ -453,7 +459,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 76 tests across 16 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
+bun test    # 78 tests across 16 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check

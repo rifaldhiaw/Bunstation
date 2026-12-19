@@ -151,7 +151,10 @@ export function createServers(
     development,
     maxRequestBodySize: 1024 * 1024,
     routes: {
-      "/api/*": async (request) => {
+      "/api/*": async (request, server) => {
+        if (new URL(request.url).pathname.endsWith("/logs/stream")) {
+          server.timeout(request, 0);
+        }
         const { matched, response } = await apiHandler.handle(request, {
           prefix: API_PREFIX,
           context: {},

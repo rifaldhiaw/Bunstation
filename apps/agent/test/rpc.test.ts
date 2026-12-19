@@ -93,6 +93,12 @@ function createDeployClient(
   );
 }
 
+async function drainQueue(): Promise<void> {
+  while (await core.queue.processNext()) {
+    // finish queued deployments from earlier tests
+  }
+}
+
 async function expectError(
   fn: () => Promise<unknown>,
 ): Promise<ORPCError<string, unknown>> {
@@ -328,7 +334,103 @@ describe("oRPC API", () => {
     expect(unknownApp.code).toBe("APP_NOT_FOUND");
   });
 
+  test("streams deploy logs over SSE until the deploy finishes", async () => {
+    const client = createClient();
+    await drainQueue();
+    const { app } = await client.apps.create({
+      name: "rpc-logs",
+      repoUrl: "https://github.com/acme/logs",
+    });
+    const { deployment } = await client.apps.deployments.create({
+      appId: app.id,
+      env: "staging",
+      ref: "refs/heads/main",
+      sha: "c".repeat(40),
+    });
+
+    const received: string[] = [];
+    let done = false;
+    const iterator = await client.deployments.streamLogs({
+      deploymentId: deployment.id,
+    });
+    const consuming = (async () => {
+      for await (const event of iterator) {
+        received.push(event.line);
+      }
+      done = true;
+    })();
+
+    core.logs.append(deployment.id, "first line");
+    core.logs.append(deployment.id, "second line");
+    await Bun.sleep(20);
+    expect(done).toBe(false);
+
+    expect(await core.queue.processNext()).toBe(true);
+    await consuming;
+    expect(done).toBe(true);
+    expect(received).toEqual(["first line", "second line"]);
+
+    const missing = await expectError(() =>
+      client.deployments.streamLogs({ deploymentId: "missing" }),
+    );
+    expect(missing.code).toBe("DEPLOYMENT_NOT_FOUND");
+
+    const missingResponse = await fetch(
+      `${base}/api/v1/deployments/missing/logs/stream`,
+    );
+    expect(missingResponse.status).toBe(404);
+    expect(await missingResponse.json()).toEqual({
+      error: {
+        code: "DEPLOYMENT_NOT_FOUND",
+        message: "Deployment not found",
+      },
+    });
+  });
+
+  test("streams existing log lines and resumes with Last-Event-ID", async () => {
+    const client = createClient();
+    await drainQueue();
+    const { app } = await client.apps.create({
+      name: "rpc-resume",
+      repoUrl: "https://github.com/acme/resume",
+    });
+    const { deployment } = await client.apps.deployments.create({
+      appId: app.id,
+      env: "staging",
+      ref: "refs/heads/main",
+      sha: "d".repeat(40),
+    });
+    core.logs.append(deployment.id, "one");
+    core.logs.append(deployment.id, "two");
+    expect(await core.queue.processNext()).toBe(true);
+
+    const first = await fetch(
+      `${base}/api/v1/deployments/${deployment.id}/logs/stream`,
+    );
+    expect(first.status).toBe(200);
+    expect(first.headers.get("content-type") ?? "").toContain(
+      "text/event-stream",
+    );
+    const firstText = await first.text();
+    const ids = [...firstText.matchAll(/^id: (\d+)$/gm)].map(
+      (match) => match[1]!,
+    );
+    expect(ids).toHaveLength(2);
+    expect(firstText).toContain("one");
+    expect(firstText).toContain("two");
+
+    const resumed = await fetch(
+      `${base}/api/v1/deployments/${deployment.id}/logs/stream`,
+      { headers: { "last-event-id": ids[0]! } },
+    );
+    expect(resumed.status).toBe(200);
+    const resumedText = await resumed.text();
+    expect(resumedText).not.toContain("one");
+    expect(resumedText).toContain("two");
+  });
+
   test("the dashboard api client talks to the typed routes", async () => {
+    await drainQueue();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       if (typeof input === "string" && input.startsWith("/")) {
@@ -350,6 +452,22 @@ describe("oRPC API", () => {
       expect(app.name).toBe("ui-rpc-app");
       expect((await ui.api.versions(app.id)).versions).toEqual([]);
       expect((await ui.api.deployments(app.id)).deployments).toEqual([]);
+
+      const { deployment } = await ui.api.deploy(
+        app.id,
+        "staging",
+        "refs/heads/main",
+        "e".repeat(40),
+      );
+      const streamed: string[] = [];
+      const iterator = await ui.api.logsStream(deployment.id);
+      const consuming = (async () => {
+        for await (const event of iterator) streamed.push(event.line);
+      })();
+      core.logs.append(deployment.id, "ui log line");
+      expect(await core.queue.processNext()).toBe(true);
+      await consuming;
+      expect(streamed).toEqual(["ui log line"]);
 
       let caught: unknown;
       try {

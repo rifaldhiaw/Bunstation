@@ -30,7 +30,14 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       (`server.ts` `/promote`, `releases.ts`).
 - [x] Deploy API and deploy tokens scoped to one app, a ref prefix,
       staging only, stored hashed (`deploy-tokens.ts`, `/api/v1/deploy`).
-- [x] Deploy logs stored in SQLite and shown in the dashboard.
+- [x] Deploy logs stored in SQLite and shown in the dashboard, streamed
+      live over SSE through an oRPC `AsyncIteratorObject`
+      (`GET /api/v1/deployments/:id/logs/stream`): catch-up lines then
+      new lines as they are written, `Last-Event-ID` resume with an id
+      per line, closing when the deploy reaches a terminal status
+      (`logs.ts` subscribers, `rpc.ts` `streamLogs`). The dashboard's
+      Deployments log view consumes the stream instead of polling, and
+      the streaming request disables Bun's request idle timeout.
 - [x] oRPC v2 migration: contract-first REST contract in `packages/api`
       for every management endpoint and the deploy API, served through
       `OpenAPIHandler` inside the existing `/api/v1` routes with the same
@@ -102,10 +109,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Next on the bench (landing page order)
 
-- [ ] Live log streaming over SSE while a deploy runs; the dashboard
-      polls every ~1.3 s today (design "Finish", dashboard SSE). The
-      oRPC contract is in place, so this can use `AsyncIteratorObject`
-      for typed SSE with resume and keep-alive.
 - [ ] Automatic GitHub webhook setup via the GitHub API when an app is
       added and removed, instead of adding the webhook by hand.
 - [ ] Blue-green production deploys: two units and ports per

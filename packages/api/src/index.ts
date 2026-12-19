@@ -1,4 +1,5 @@
 import {
+  asyncIteratorObject,
   oc,
   type as orpcType,
   type RouterContractClient,
@@ -98,6 +99,10 @@ interface DeploymentsOutput {
 
 interface LogsOutput {
   lines: string[];
+}
+
+interface LogStreamEvent {
+  line: string;
 }
 
 interface DeploymentInput {
@@ -290,6 +295,16 @@ export const contract = {
       )
       .input(orpcType<DeploymentInput>())
       .output(orpcType<LogsOutput>()),
+    streamLogs: oc
+      .meta(
+        openapi({
+          method: "GET",
+          path: "/deployments/{deploymentId}/logs/stream",
+          responseBodyHint: "event-stream",
+        }),
+      )
+      .input(orpcType<DeploymentInput>())
+      .output(asyncIteratorObject(orpcType<LogStreamEvent>())),
   },
   cloudflare: {
     status: oc

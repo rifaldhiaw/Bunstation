@@ -125,31 +125,55 @@ function DeploymentLogs({ deployment }: { deployment: Deployment }) {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    let buffered: string[] = [];
     let timer: number | null = null;
     setLines(null);
     setError(null);
     stickRef.current = true;
 
-    async function load(): Promise<void> {
-      try {
-        const data = await api.logs(deployment.id);
-        if (cancelled) return;
-        setLines(data.lines);
-        setError(null);
-      } catch (caught) {
-        if (!cancelled) setError(errorMessage(caught));
+    function flush(): void {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
       }
-      if (!cancelled && active) {
-        timer = window.setTimeout(() => void load(), 700);
+      if (buffered.length === 0) return;
+      const batch = buffered;
+      buffered = [];
+      setLines((current) => [...(current ?? []), ...batch]);
+    }
+
+    function enqueue(line: string): void {
+      buffered.push(line);
+      if (timer === null) timer = window.setTimeout(flush, 50);
+    }
+
+    async function follow(): Promise<void> {
+      try {
+        const iterator = await api.logsStream(deployment.id, {
+          signal: controller.signal,
+        });
+        for await (const event of iterator) {
+          if (cancelled) break;
+          enqueue(event.line);
+        }
+        if (!cancelled) {
+          flush();
+          setLines((current) => current ?? []);
+        }
+      } catch (caught) {
+        if (cancelled || controller.signal.aborted) return;
+        setError(errorMessage(caught));
       }
     }
 
-    void load();
+    void follow();
     return () => {
       cancelled = true;
+      controller.abort();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [deployment.id, active]);
+  }, [deployment.id]);
 
   useEffect(() => {
     const pre = preRef.current;
@@ -181,7 +205,9 @@ function DeploymentLogs({ deployment }: { deployment: Deployment }) {
         }}
       >
         {lines === null
-          ? "Loading log..."
+          ? active
+            ? "Waiting for the first log line..."
+            : "Loading log..."
           : lines.length === 0
             ? active
               ? "Waiting for the first log line..."

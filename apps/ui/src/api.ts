@@ -104,6 +104,14 @@ export const api = {
   logs: (deploymentId: string) =>
     call(() => client.deployments.logs({ deploymentId })),
 
+  logsStream: (deploymentId: string, options: { signal?: AbortSignal } = {}) =>
+    call(() =>
+      client.deployments.streamLogs(
+        { deploymentId },
+        { signal: options.signal },
+      ),
+    ),
+
   versions: (appId: string) => call(() => client.apps.versions({ appId })),
 
   promote: (appId: string, releaseId: string) =>

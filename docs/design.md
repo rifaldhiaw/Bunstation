@@ -251,7 +251,8 @@ would have to reimplement.
    directories are pruned after a deploy finishes, never one an
    environment points at or an in-flight deploy names), run post-deploy
    commands (migrations), write the deploy record and log path, notify
-   the dashboard over SSE (log streaming still polls).
+   the dashboard over SSE (deploy logs stream over SSE; deploy status
+   still polls).
 
 Build and run must use the same Bun version, so a release's manifest
 records its runtime path and the unit's `ExecStart` points at that exact
