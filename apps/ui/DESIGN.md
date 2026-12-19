@@ -22,13 +22,13 @@ so it is a focused control desk, not a marketing page.
   wordmark sit at the left; the app switcher pill next to them shows the
   current app, the two release dots (gray for staging, green for
   production) and a chevron. On the right are **Activity**,
-  **Cloudflare** with its connection dot, and the orange **New app**
-  pill. There is no permanent side column, so the sheet gets the full
-  width.
+  **Cloudflare** and **GitHub**, each connection with its dot, and the
+  orange **New app** pill. There is no permanent side column, so the
+  sheet gets the full width.
 - **Switcher menu:** opening the pill drops a white rounded popover with
   the app list (the active row in paper), **New app**, a Station section
-  with **Activity** and **Cloudflare**, and the station plate (Bun,
-  control port, deploy API port). It closes on a click outside, on
+  with **Activity**, **Cloudflare** and **GitHub**, and the station plate
+  (Bun, control port, deploy API port). It closes on a click outside, on
   Escape (which returns focus to the trigger), or when a choice is made.
   On narrow screens it becomes a fixed sheet under the bar and is the
   way to reach the station links.
@@ -122,15 +122,17 @@ Type:
 
 The window is one column: a sticky top bar over a working sheet, max
 1240px wide, sharing the same gutter. The bar holds the mark and
-wordmark, the app switcher and its popover, then Activity, Cloudflare
-and New app. The sheet holds the app header, the sticky
+wordmark, the app switcher and its popover, then Activity, Cloudflare,
+GitHub and New app. The sheet holds the app header, the sticky
 Overview/Settings tabs and the active panel. **Activity** is a global
 newest-first deploy table; **Cloudflare** holds the connect form or the
-zone plate, hostnames table and deploy ingress.
+zone plate, hostnames table and deploy ingress; **GitHub** holds the
+token connect form or the account plate, webhook URL, webhook table and
+sync/disconnect actions.
 
 Below 1020px the environment cards stack. Below 900px the bar is 56px
-and the gutter 16px. Below 720px Activity and Cloudflare fold into the
-switcher menu, the switcher takes the remaining width, its menu becomes
+and the gutter 16px. Below 720px Activity, Cloudflare and GitHub fold
+into the switcher menu, the switcher takes the remaining width, its menu becomes
 a fixed sheet 12px from each side under the bar, and New app becomes a
 36px icon button; below 380px the wordmark hides to keep the switcher
 room. Tables scroll inside their rounded card; forms go single column;

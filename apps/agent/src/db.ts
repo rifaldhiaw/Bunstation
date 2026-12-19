@@ -104,6 +104,24 @@ const SCHEMA: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_snapshots_app
     ON snapshots (app_id)`,
+  `CREATE TABLE IF NOT EXISTS github (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    login TEXT NOT NULL,
+    token_encrypted TEXT NOT NULL,
+    webhook_secret_encrypted TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_sync_at TEXT,
+    last_sync_error TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS github_webhooks (
+    app_id TEXT PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE,
+    repo TEXT NOT NULL,
+    hook_id INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
 ];
 
 export function openDatabase(path: string): Database {

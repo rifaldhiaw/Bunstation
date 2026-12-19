@@ -149,6 +149,23 @@ export interface CloudflareStatus {
   lastSyncError: string | null;
 }
 
+export interface GitHubWebhookInfo {
+  appId: string;
+  appName: string;
+  repo: string;
+  hookId: number;
+  url: string;
+}
+
+export interface GitHubStatus {
+  connected: boolean;
+  login: string | null;
+  webhookUrl: string | null;
+  webhooks: GitHubWebhookInfo[];
+  lastSyncAt: string | null;
+  lastSyncError: string | null;
+}
+
 export interface ApiErrorBody {
   error: {
     code: string;

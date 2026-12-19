@@ -33,8 +33,18 @@ Working today:
   hand-written router.
 - **Push-to-deploy to staging:** `POST /github` accepts GitHub push
   events for a branch (`main` by default), verifies
-  `X-Hub-Signature-256` with `BUNSTATION_WEBHOOK_SECRET`, and queues a
-  staging deploy for matching apps.
+  `X-Hub-Signature-256` with the connected GitHub webhook secret (or
+  `BUNSTATION_WEBHOOK_SECRET` for manual webhooks), and queues a staging
+  deploy for matching apps.
+- **Automatic GitHub webhooks:** connect a GitHub token in the dashboard
+  (**GitHub** in the top bar; stored encrypted and never returned;
+  fine-grained Contents: Read + Webhooks: Read and write, or classic
+  `repo` + `admin:repo_hook`). Connecting creates a push webhook for
+  every app repository at `https://hooks.<zone>/github` (or adopts one
+  already pointing there), each new app gets its webhook automatically,
+  deleting an app removes it, and syncing updates them when the
+  Cloudflare zone changes. **Disconnect** removes the webhooks Bunstation
+  created and forgets the token.
 - **Production is a promotion:** the dashboard's Versions section lists
   every release with whether it is live on staging and production.
   Promoting starts the same artifact on production without rebuilding;
@@ -87,8 +97,8 @@ Working today:
   and tests, publishes `linux-x64` and `linux-arm64` AOT assets on `v*`
   tags, and deploys the landing page and installer to GitHub Pages.
 - SQLite control DB (`bun:sqlite`, WAL) with apps, environments,
-  releases, deployments, deploy logs, deploy tokens, data snapshots and
-  the Cloudflare connection.
+  releases, deployments, deploy logs, deploy tokens, data snapshots, the
+  Cloudflare connection, the GitHub connection and its app webhooks.
 - App CRUD; each new app gets `staging` and `production` environments
   with unique loopback ports assigned from `20000–29999`.
 - Deploy tokens scoped to one app and a ref prefix; they deploy to
@@ -117,8 +127,7 @@ Working today:
 
 Not yet built: SSH tunnel helper, Cloudflare token mode and custom
 domains, runtime upgrades, separate per-env secret files, blue-green
-deploys, automatic GitHub webhook creation (add the webhook by hand for
-now), builder user separation (builds run as root in the prototype),
+deploys, builder user separation (builds run as root in the prototype),
 scheduled snapshots (Bun.cron) and backups of the agent's own DB and env
 files.
 
@@ -200,8 +209,8 @@ in production mode.
 Open `http://127.0.0.1:7777/` on your machine, or through
 `ssh -N -L 7777:127.0.0.1:7777 root@<vps>` on a VPS. The agent prints
 where the dashboard comes from, where the DB lives, and whether the
-GitHub webhook is configured. `bun run build` measured 6.0 MB and about
-350 ms for the compile step with React, the dashboard, its fonts and the
+GitHub webhook is configured. `bun run build` measured 6.1 MB and about
+340 ms for the compile step with React, the dashboard, its fonts and the
 oRPC contract and handlers included.
 
 | Variable                        | Default            | Meaning                                                                                                                         |
@@ -215,7 +224,7 @@ oRPC contract and handlers included.
 | `BUNSTATION_BUN`                | `process.execPath` | Bun binary used to install/compile/run apps (resolved with `Bun.which` when not a path)                                         |
 | `BUNSTATION_SOURCE_DIR`         | unset              | **development only:** copy this directory as every app's source instead of fetching GitHub                                      |
 | `BUNSTATION_GITHUB_TOKEN`       | unset              | bearer token sent to `codeload.github.com` for private repos                                                                    |
-| `BUNSTATION_WEBHOOK_SECRET`     | unset              | GitHub webhook secret; when unset `POST /github` returns 503                                                                    |
+| `BUNSTATION_WEBHOOK_SECRET`     | unset              | webhook secret for manual webhooks; when unset and GitHub is not connected `POST /github` returns 503                           |
 | `BUNSTATION_CLOUDFLARED`        | `cloudflared`      | cloudflared path; resolved with `Bun.which`, or `/usr/local/bin/cloudflared` in systemd mode                                    |
 | `BUNSTATION_HEALTH_TIMEOUT_MS`  | `15000`            | how long to wait for `healthPath` after starting a release                                                                      |
 | `BUNSTATION_COMMAND_TIMEOUT_MS` | `300000`           | timeout for `bun install` and `bun compile`                                                                                     |
@@ -233,9 +242,11 @@ force the child-process supervisor for debugging. Installer-only env:
 
 For GitHub:
 
-1. Add the webhook to your repository: payload URL
+1. Connect GitHub in the dashboard (**GitHub** in the top bar) and add
+   your app: its push webhook is created for you at
    `https://hooks.<zone>/github` (the Cloudflare tunnel routes
-   `hooks.<zone>` to the deploy API port, `7778`), content type
+   `hooks.<zone>` to the deploy API port, `7778`). Or add the webhook to
+   the repository by hand: same payload URL, content type
    `application/json`, the same secret as `BUNSTATION_WEBHOOK_SECRET`,
    and push events. For local testing, the webhook URL is
    `http://127.0.0.1:7778/github`.
@@ -318,7 +329,9 @@ open **Cloudflare** in the top bar and connect the zone:
    (`7778`): the GitHub webhook URL is
    `https://hooks.<zone>/github` and the deploy API is
    `https://hooks.<zone>/api/v1/deploy`. Both are shown on the
-   Cloudflare view with copy buttons. `hooks` is reserved as an app name.
+   Cloudflare view with copy buttons; connect GitHub in the dashboard to
+   create a webhook for each app automatically. `hooks` is reserved as an
+   app name.
 5. Adding or deleting an app resyncs the tunnel ingress and DNS
    automatically. **Sync DNS and tunnel** re-applies everything and
    starts `cloudflared` again if it stopped.
@@ -418,6 +431,10 @@ unchanged from the hand-written router.
 | `POST`   | `/api/v1/cloudflare/connect`                        | connect a zone (`apiToken`, `zoneName`): verify token, create/reuse tunnel, start cloudflared, sync                         |
 | `POST`   | `/api/v1/cloudflare/sync`                           | re-apply tunnel ingress and DNS records                                                                                     |
 | `DELETE` | `/api/v1/cloudflare`                                | stop cloudflared and forget the connection (leaves the tunnel and DNS in Cloudflare)                                        |
+| `GET`    | `/api/v1/github`                                    | GitHub connection status and managed app webhooks                                                                           |
+| `POST`   | `/api/v1/github/connect`                            | connect a GitHub token (`token`): verify, store encrypted, sync app webhooks                                                |
+| `POST`   | `/api/v1/github/sync`                               | re-apply push webhooks for every app                                                                                        |
+| `DELETE` | `/api/v1/github`                                    | remove the webhooks Bunstation created and forget the token                                                                 |
 
 Deploy API + webhook (`127.0.0.1:7778`):
 
@@ -459,7 +476,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 78 tests across 16 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
+bun test    # 85 tests across 17 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
@@ -493,18 +510,18 @@ apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       pipeline, local and systemd supervisors,
                       GitHub/directory source, GitHub webhook, static
                       dashboard serving, oRPC OpenAPI handlers for the
-                      management and deploy APIs, Cloudflare tunnel
-                      service, local and systemd cloudflared, secrets
-                      encryption
+                      management and deploy APIs, GitHub webhook service,
+                      Cloudflare tunnel service, local and systemd
+                      cloudflared, secrets encryption
 apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       source fetchers, webhook, static UI, versions,
                       promote/rollback and release pruning, real
                       compile/run/promote/env apply, snapshots and
                       restore, secrets, cloudflared, Cloudflare sync,
-                      systemd
+                      GitHub webhook sync (fake GitHub API), systemd
 apps/ui/src/          React 19 dashboard, custom CSS, self-hosted fonts,
-                      Cloudflare connection view, env vars editor,
-                      snapshots section with restore
+                      Cloudflare connection view, GitHub connection view,
+                      env vars editor, snapshots section with restore
 apps/ui/DESIGN.md     dashboard design direction and tokens
 scripts/install.sh    VPS installer: Bun 1.5.0, cloudflared, agent AOT,
                       systemd agent unit, env file

@@ -8,6 +8,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { AppService } from "./apps.ts";
 import {
   CloudflareService,
+  hooksHostnameFor,
   type CloudflareServiceOptions,
 } from "./cloudflare.ts";
 import type { AgentConfig } from "./config.ts";
@@ -15,6 +16,7 @@ import { DeployQueue, type DeployRunner } from "./deploy-queue.ts";
 import { DeployTokenService } from "./deploy-tokens.ts";
 import { EnvVarsService } from "./env-vars.ts";
 import { HttpError } from "./errors.ts";
+import { GitHubService, type GitHubServiceOptions } from "./github.ts";
 import { Router, jsonResponse } from "./http.ts";
 import { LogService } from "./logs.ts";
 import { ReleaseService } from "./releases.ts";
@@ -36,6 +38,7 @@ export interface AgentCore {
   envs: EnvVarsService;
   snapshots: SnapshotsService;
   cloudflare: CloudflareService;
+  github: GitHubService;
   queue: DeployQueue;
   cleanupApp: ((app: AppWithEnvironments) => Promise<void>) | null;
   applyEnvChange: (
@@ -70,6 +73,7 @@ export function createCore(
     onLog?: (deploymentId: string, line: string) => void;
     secrets?: SecretBox;
     cloudflare?: CloudflareServiceOptions;
+    github?: GitHubServiceOptions;
     cleanupApp?: (app: AppWithEnvironments) => Promise<void>;
     dataDir?: string;
     snapshotRetention?: number;
@@ -90,6 +94,16 @@ export function createCore(
     apps,
     options.cloudflare,
   );
+  const github = new GitHubService(db, apps, secrets, {
+    ...options.github,
+    webhookUrl:
+      options.github?.webhookUrl ??
+      (() => {
+        const status = cloudflare.status();
+        if (!status.connected || status.zoneName === null) return null;
+        return `https://${hooksHostnameFor(status.zoneName)}/github`;
+      }),
+  });
   const runner = createRunner({
     apps,
     releases,
@@ -116,6 +130,7 @@ export function createCore(
     envs,
     snapshots,
     cloudflare,
+    github,
     queue,
     cleanupApp: options.cleanupApp ?? null,
     applyEnvChange: async (appId, environment) => {
@@ -203,18 +218,24 @@ function buildWebhookRouter(core: AgentCore, config: AgentConfig): Router {
   const router = new Router();
 
   router.add("POST", "/github", async (request) => {
-    const secret = config.webhookSecret ?? null;
-    if (secret === null) {
+    const secrets = [
+      core.github.webhookSecret(),
+      config.webhookSecret ?? null,
+    ].filter((secret): secret is string => secret !== null && secret !== "");
+    if (secrets.length === 0) {
       throw new HttpError(
         503,
         "WEBHOOK_NOT_CONFIGURED",
-        "Set BUNSTATION_WEBHOOK_SECRET on the agent to accept GitHub webhooks.",
+        "Connect GitHub in the dashboard or set BUNSTATION_WEBHOOK_SECRET on the agent to accept GitHub webhooks.",
       );
     }
 
     const body = await request.text();
     const signature = request.headers.get("x-hub-signature-256");
-    if (signature === null || !verifyGitHubSignature(secret, body, signature)) {
+    if (
+      signature === null ||
+      !secrets.some((secret) => verifyGitHubSignature(secret, body, signature))
+    ) {
       throw new HttpError(
         401,
         "INVALID_SIGNATURE",

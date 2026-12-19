@@ -421,9 +421,10 @@ open http://127.0.0.1:7777/</code></pre>
               <span class="chip mono">deploy</span>
               <h3>Add your app</h3>
               <p>
-                Point an app at a GitHub repo and add the webhook at
-                <code>https://hooks.&lt;zone&gt;/github</code>, then push. When
-                staging is live, promote it to production from the dashboard.
+                Connect GitHub once and point an app at a GitHub repo: its
+                webhook at <code>https://hooks.&lt;zone&gt;/github</code> is
+                created for you, then push. When staging is live, promote it to
+                production from the dashboard.
               </p>
             </div>
           </div>
@@ -486,6 +487,10 @@ open http://127.0.0.1:7777/</code></pre>
                 </li>
                 <li>Live deploy logs over SSE while a deploy runs.</li>
                 <li>
+                  Automatic GitHub webhook setup for each app, no copy and
+                  paste.
+                </li>
+                <li>
                   systemd units that keep your apps up across agent restarts and
                   reboots.
                 </li>
@@ -501,7 +506,6 @@ open http://127.0.0.1:7777/</code></pre>
               </h3>
               <ul>
                 <li>Custom domains outside one Cloudflare zone.</li>
-                <li>Automatic GitHub webhook setup, no copy and paste.</li>
                 <li>Blue-green production deploys.</li>
               </ul>
             </div>

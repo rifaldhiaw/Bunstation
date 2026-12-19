@@ -331,9 +331,11 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
               <h2 className="section-title">Deploy ingress</h2>
               <p className="section-note">
                 GitHub push events and CI deploy calls share one hostname on the
-                same tunnel, routed to the deploy API port. In GitHub, use the
-                same secret value as{" "}
-                <span className="mono">BUNSTATION_WEBHOOK_SECRET</span>.
+                same tunnel, routed to the deploy API port. Connect GitHub in
+                the dashboard to create app webhooks automatically, or add one
+                by hand with{" "}
+                <span className="mono">BUNSTATION_WEBHOOK_SECRET</span> as its
+                secret.
               </p>
             </div>
           </div>

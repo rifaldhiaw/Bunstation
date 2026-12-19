@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
+import { createHmac } from "node:crypto";
 import {
   contract,
   deployContract,
@@ -18,27 +19,41 @@ import {
   type AgentCore,
   type AgentServers,
 } from "../src/server.ts";
+import { FakeGitHubApi } from "./fake-github.ts";
 
 let db: Database;
 let core: AgentCore;
 let servers: AgentServers;
 let base: string;
 let deployBase: string;
+let fakeGithub: FakeGitHubApi;
+let fakeGithubUrl: string;
 
 beforeAll(() => {
   db = openDatabase(":memory:");
-  core = createCore(db, () => ({
-    async run() {
-      return { releaseId: null };
+  fakeGithub = new FakeGitHubApi();
+  fakeGithubUrl = "https://hooks.example.com/github";
+  core = createCore(
+    db,
+    () => ({
+      async run() {
+        return { releaseId: null };
+      },
+      async restoreSnapshot(appId, snapshotId) {
+        return {
+          snapshot: core.snapshots.get(appId, snapshotId),
+          preRestoreSnapshot: null,
+          restarted: [],
+        };
+      },
+    }),
+    {
+      github: {
+        fetch: fakeGithub.fetch,
+        webhookUrl: () => fakeGithubUrl,
+      },
     },
-    async restoreSnapshot(appId, snapshotId) {
-      return {
-        snapshot: core.snapshots.get(appId, snapshotId),
-        preRestoreSnapshot: null,
-        restarted: [],
-      };
-    },
-  }));
+  );
   servers = createServers(
     {
       hostname: "127.0.0.1",
@@ -155,6 +170,8 @@ describe("oRPC API", () => {
 
   test("covers the rest of the management API through the typed client", async () => {
     const client = createClient();
+
+    expect((await client.github.status()).github.connected).toBe(false);
 
     const meta = await client.meta();
     expect(meta.dataDir).toBe(":memory:");
@@ -488,5 +505,87 @@ describe("oRPC API", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  test("connects GitHub, syncs app webhooks and verifies pushes with its secret", async () => {
+    const client = createClient();
+    expect((await client.github.status()).github.connected).toBe(false);
+
+    const bad = await expectError(() =>
+      client.github.connect({ token: "wrong-token" }),
+    );
+    expect(bad.code).toBe("GITHUB_TOKEN_INVALID");
+
+    const connected = await client.github.connect({ token: "good-token" });
+    expect(connected.github.connected).toBe(true);
+    expect(connected.github.login).toBe("alice");
+    expect(connected.github.webhookUrl).toBe(fakeGithubUrl);
+    expect(connected.github.lastSyncError).toBeNull();
+    expect(connected.github.webhooks.length).toBeGreaterThan(0);
+    for (const webhook of connected.github.webhooks) {
+      expect(fakeGithub.findHook(webhook.repo, webhook.hookId)).toBeDefined();
+    }
+
+    const { app } = await client.apps.create({
+      name: "hook-app",
+      repoUrl: "https://github.com/acme/hook-app",
+    });
+    const afterCreate = await client.github.status();
+    const hook = afterCreate.github.webhooks.find(
+      (webhook) => webhook.appId === app.id,
+    );
+    expect(hook).toBeDefined();
+    expect(hook?.repo).toBe("acme/hook-app");
+    expect(hook?.url).toBe(fakeGithubUrl);
+    const remote = fakeGithub.findHook("acme/hook-app", hook!.hookId);
+    expect(remote?.config.secret).toBe(core.github.webhookSecret()!);
+
+    const secret = core.github.webhookSecret();
+    expect(secret).not.toBeNull();
+    const payload = JSON.stringify({
+      ref: "refs/heads/main",
+      after: "f".repeat(40),
+      deleted: false,
+      repository: { full_name: "acme/hook-app" },
+    });
+    const signature = `sha256=${createHmac("sha256", secret!).update(payload).digest("hex")}`;
+    const pushed = await fetch(`${deployBase}/github`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "push",
+        "x-hub-signature-256": signature,
+      },
+      body: payload,
+    });
+    expect(pushed.status).toBe(202);
+    const pushedBody = (await pushed.json()) as {
+      queued: Array<{ app: string; deploymentId: string }>;
+    };
+    expect(pushedBody.queued.map((item) => item.app)).toEqual(["hook-app"]);
+
+    await client.apps.delete({ appId: app.id });
+    expect(fakeGithub.findHook("acme/hook-app", hook!.hookId)).toBeUndefined();
+    const afterDelete = await client.github.status();
+    expect(
+      afterDelete.github.webhooks.some((webhook) => webhook.appId === app.id),
+    ).toBe(false);
+
+    const synced = await client.github.sync();
+    expect(synced.github.lastSyncError).toBeNull();
+
+    const disconnected = await client.github.disconnect();
+    expect(disconnected.github.connected).toBe(false);
+    expect(fakeGithub.hookCount()).toBe(0);
+
+    const unconfigured = await fetch(`${deployBase}/github`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-github-event": "push" },
+      body: payload,
+    });
+    expect(unconfigured.status).toBe(503);
+    expect(
+      ((await unconfigured.json()) as { error: { code: string } }).error.code,
+    ).toBe("WEBHOOK_NOT_CONFIGURED");
   });
 });

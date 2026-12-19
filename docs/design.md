@@ -186,9 +186,12 @@ would have to reimplement.
 1. **Trigger.** Three front doors, one queue:
    - **GitHub webhook (default).** Push events arrive at
      `https://hooks.<domain>/github` (through the same `cloudflared`
-     tunnel), verified with HMAC-SHA-256 (`X-Hub-Signature-256`).
-     Pushes to `refs/heads/main` (or the app's `stagingBranch`) deploy to
-     staging. Other branches and tags are ignored.
+     tunnel), verified with HMAC-SHA-256 (`X-Hub-Signature-256`). The
+     dashboard's GitHub connection creates the webhook for each app
+     through the GitHub API (and removes it on delete); adding it by hand
+     with `BUNSTATION_WEBHOOK_SECRET` still works. Pushes to
+     `refs/heads/main` (or the app's `stagingBranch`) deploy to staging.
+     Other branches and tags are ignored.
    - **Deploy API (bring your own CI).** The user's own GitHub Action —
      or any CI — calls `POST https://hooks.<domain>/api/v1/deploy` with a
      scoped bearer token and `{ "app", "ref", "sha" }`; tokens deploy to
@@ -524,8 +527,10 @@ hostname routing come later, once the tunnel path is solid.
   `/var/lib`). It binds two loopback ports: `7777` for the dashboard and
   management API (reached only through the SSH tunnel) and `7778` for the
   webhook and deploy API (the only paths routed publicly by the tunnel).
-  Cloudflare API and tunnel tokens are encrypted at rest with the agent's
-  `secrets.key` (AES-256-GCM, 0600) and never returned by the API.
+  Cloudflare API and tunnel tokens, and the GitHub token and webhook
+  secret from the dashboard connection, are encrypted at rest with the
+  agent's `secrets.key` (AES-256-GCM, 0600) and never returned by the
+  API.
 - Builds run as root in the prototype (a separate `builder` user is not
   built yet); each app runs as its own unprivileged `app-<name>` user in
   a systemd unit with `ProtectSystem=strict`, `ProtectHome=yes`,

@@ -15,6 +15,7 @@ import type {
   DeployTokenMeta,
   EnvironmentName,
   EnvVar,
+  GitHubStatus,
   SnapshotInfo,
   SnapshotRestoreResult,
   VersionInfo,
@@ -150,6 +151,14 @@ interface CloudflareOutput {
 interface ConnectCloudflareInput {
   apiToken: string;
   zoneName: string;
+}
+
+interface GitHubOutput {
+  github: GitHubStatus;
+}
+
+interface ConnectGitHubInput {
+  token: string;
 }
 
 interface DeployApiInput {
@@ -320,6 +329,21 @@ export const contract = {
     disconnect: oc
       .meta(openapi({ method: "DELETE", path: "/cloudflare" }))
       .output(orpcType<CloudflareOutput>()),
+  },
+  github: {
+    status: oc
+      .meta(openapi({ method: "GET", path: "/github" }))
+      .output(orpcType<GitHubOutput>()),
+    connect: oc
+      .meta(openapi({ method: "POST", path: "/github/connect" }))
+      .input(orpcType<ConnectGitHubInput>())
+      .output(orpcType<GitHubOutput>()),
+    sync: oc
+      .meta(openapi({ method: "POST", path: "/github/sync" }))
+      .output(orpcType<GitHubOutput>()),
+    disconnect: oc
+      .meta(openapi({ method: "DELETE", path: "/github" }))
+      .output(orpcType<GitHubOutput>()),
   },
 };
 

@@ -1018,7 +1018,8 @@ ul {
 
 /* Cloudflare */
 
-.cloudflare-view {
+.cloudflare-view,
+.github-view {
   display: flex;
   flex-direction: column;
 }

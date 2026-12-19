@@ -51,7 +51,13 @@ const API_ERROR_STATUSES: Record<string, number> = {
   ENVIRONMENT_NOT_FOUND: 404,
   ENV_APPLY_FAILED: 502,
   ENV_VALUE_TOO_LONG: 400,
+  GITHUB_API_ERROR: 502,
+  GITHUB_BAD_RESPONSE: 502,
+  GITHUB_NOT_CONNECTED: 409,
+  GITHUB_TOKEN_INVALID: 400,
+  GITHUB_UNREACHABLE: 502,
   INTERNAL_ERROR: 500,
+  INVALID_GITHUB_TOKEN: 400,
   INVALID_API_TOKEN: 400,
   INVALID_APP_NAME: 400,
   INVALID_BODY: 400,
@@ -95,6 +101,7 @@ const API_ERROR_STATUSES: Record<string, number> = {
   TOO_MANY_ENV_VARS: 400,
   UNAUTHORIZED: 401,
   WEBHOOK_NOT_CONFIGURED: 503,
+  WEBHOOK_URL_UNAVAILABLE: 409,
 };
 
 interface ApiRoute {
@@ -134,6 +141,7 @@ export function buildManagementApiHandler(
         }
         const app = core.apps.create(input);
         await core.cloudflare.trySync();
+        await core.github.trySync();
         return { app };
       }),
       get: implementer.apps.get.handler(({ input }) => ({
@@ -148,6 +156,7 @@ export function buildManagementApiHandler(
             console.error(`[agent] failed to clean up app ${app.name}`, error);
           }
         }
+        await core.github.afterAppDeleted(app);
         core.apps.delete(app.id);
         await core.cloudflare.afterAppDeleted(app);
       }),
@@ -361,14 +370,35 @@ export function buildManagementApiHandler(
         if (input === undefined) {
           throw new HttpError(400, "EMPTY_BODY", "Request body is required");
         }
-        return { cloudflare: await core.cloudflare.connect(input) };
+        const cloudflare = await core.cloudflare.connect(input);
+        await core.github.trySync();
+        return { cloudflare };
       }),
       sync: implementer.cloudflare.sync.handler(async () => {
         await core.cloudflare.trySync();
+        await core.github.trySync();
         return { cloudflare: core.cloudflare.status() };
       }),
       disconnect: implementer.cloudflare.disconnect.handler(async () => ({
         cloudflare: await core.cloudflare.disconnect(),
+      })),
+    },
+    github: {
+      status: implementer.github.status.handler(() => ({
+        github: core.github.status(),
+      })),
+      connect: implementer.github.connect.handler(async ({ input }) => {
+        if (input === undefined) {
+          throw new HttpError(400, "EMPTY_BODY", "Request body is required");
+        }
+        return { github: await core.github.connect(input) };
+      }),
+      sync: implementer.github.sync.handler(async () => {
+        await core.github.trySync();
+        return { github: core.github.status() };
+      }),
+      disconnect: implementer.github.disconnect.handler(async () => ({
+        github: await core.github.disconnect(),
       })),
     },
   });

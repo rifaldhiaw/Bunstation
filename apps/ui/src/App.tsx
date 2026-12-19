@@ -1,21 +1,27 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AppWithEnvironments, CloudflareStatus } from "@bunstation/shared";
+import type {
+  AppWithEnvironments,
+  CloudflareStatus,
+  GitHubStatus,
+} from "@bunstation/shared";
 import { api, type Meta } from "./api.ts";
 import { ActivityView } from "./ActivityView.tsx";
 import { AppView } from "./AppView.tsx";
 import { ErrorBanner } from "./Banner.tsx";
 import { CloudflareView } from "./CloudflareView.tsx";
 import { errorMessage } from "./format.ts";
+import { GitHubView } from "./GitHubView.tsx";
 import { StationMark } from "./icons.tsx";
 import { NewAppDialog } from "./NewAppDialog.tsx";
 import { TopBar } from "./TopBar.tsx";
 
-type View = "apps" | "activity" | "cloudflare";
+type View = "apps" | "activity" | "cloudflare" | "github";
 
 export function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [apps, setApps] = useState<AppWithEnvironments[] | null>(null);
   const [cloudflare, setCloudflare] = useState<CloudflareStatus | null>(null);
+  const [github, setGithub] = useState<GitHubStatus | null>(null);
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [view, setView] = useState<View>("apps");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -24,14 +30,13 @@ export function App() {
   const loadStation = useCallback(async (): Promise<void> => {
     setLoadError(null);
     try {
-      const [metaData, appData, cloudflareData] = await Promise.all([
-        api.meta(),
-        api.apps(),
-        api.cloudflare(),
-      ]);
+      const [metaData, appData, cloudflareData, githubData] = await Promise.all(
+        [api.meta(), api.apps(), api.cloudflare(), api.github()],
+      );
       setMeta(metaData);
       setApps(appData.apps);
       setCloudflare(cloudflareData.cloudflare);
+      setGithub(githubData.github);
       setSelectedAppId((current) => {
         if (
           current !== null &&
@@ -55,6 +60,11 @@ export function App() {
     setCloudflare(data.cloudflare);
   }, []);
 
+  const refreshGithub = useCallback(async (): Promise<void> => {
+    const data = await api.github();
+    setGithub(data.github);
+  }, []);
+
   const refreshApps = useCallback(async (): Promise<AppWithEnvironments[]> => {
     const data = await api.apps();
     setApps(data.apps);
@@ -74,6 +84,8 @@ export function App() {
       document.title = "Activity | Bunstation";
     } else if (view === "cloudflare") {
       document.title = "Cloudflare | Bunstation";
+    } else if (view === "github") {
+      document.title = "GitHub | Bunstation";
     } else if (selectedApp) {
       document.title = `${selectedApp.name} | Bunstation`;
     } else {
@@ -93,8 +105,9 @@ export function App() {
       setView("apps");
       void refreshApps().catch(() => {});
       void refreshCloudflare().catch(() => {});
+      void refreshGithub().catch(() => {});
     },
-    [refreshApps, refreshCloudflare],
+    [refreshApps, refreshCloudflare, refreshGithub],
   );
 
   const handleDeleted = useCallback(
@@ -107,9 +120,10 @@ export function App() {
         setLoadError(errorMessage(caught));
       }
       void refreshCloudflare().catch(() => {});
+      void refreshGithub().catch(() => {});
       setView("apps");
     },
-    [refreshApps, refreshCloudflare],
+    [refreshApps, refreshCloudflare, refreshGithub],
   );
 
   if (apps === null) {
@@ -125,6 +139,8 @@ export function App() {
         activityActive={view === "activity"}
         cloudflareActive={view === "cloudflare"}
         cloudflareConnected={cloudflare?.connected ?? false}
+        githubActive={view === "github"}
+        githubConnected={github?.connected ?? false}
         onSelectApp={(appId) => {
           setSelectedAppId(appId);
           setView("apps");
@@ -133,6 +149,10 @@ export function App() {
         onSelectCloudflare={() => {
           setView("cloudflare");
           void refreshCloudflare().catch(() => {});
+        }}
+        onSelectGitHub={() => {
+          setView("github");
+          void refreshGithub().catch(() => {});
         }}
         onNewApp={() => setNewAppOpen(true)}
       />
@@ -152,6 +172,12 @@ export function App() {
           />
         ) : view === "cloudflare" ? (
           <CloudflareView status={cloudflare} onStatus={setCloudflare} />
+        ) : view === "github" ? (
+          <GitHubView
+            status={github}
+            cloudflareConnected={cloudflare?.connected ?? false}
+            onStatus={setGithub}
+          />
         ) : selectedApp ? (
           <AppView
             key={selectedApp.id}

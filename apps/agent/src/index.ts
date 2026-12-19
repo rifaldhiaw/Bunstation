@@ -136,6 +136,12 @@ console.log(
     ? `[agent] Cloudflare: ${cloudflare.zoneName} (${cloudflare.tunnelName}); cloudflared ${cloudflare.cloudflaredRunning ? "running" : "not running"}`
     : "[agent] Cloudflare not connected (connect in the dashboard)",
 );
+const github = core.github.status();
+console.log(
+  github.connected
+    ? `[agent] GitHub: ${github.login} (${github.webhookUrl ?? "connect Cloudflare for webhook delivery"})`
+    : "[agent] GitHub not connected (connect in the dashboard to set up webhooks automatically)",
+);
 console.log(
   `[agent] dashboard http://${config.hostname}:${servers.management.port}/ ${
     uiDev ? "(dev UI: HMR and per-request bundling)" : "(embedded in the agent)"

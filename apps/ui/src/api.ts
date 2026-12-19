@@ -121,6 +121,15 @@ export const api = {
 
   cloudflare: () => call(() => client.cloudflare.status()),
 
+  github: () => call(() => client.github.status()),
+
+  connectGitHub: (token: string) =>
+    call(() => client.github.connect({ token })),
+
+  syncGitHub: () => call(() => client.github.sync()),
+
+  disconnectGitHub: () => call(() => client.github.disconnect()),
+
   env: (appId: string) => call(() => client.apps.env.get({ appId })),
 
   saveEnv: (appId: string, environment: EnvironmentName, vars: EnvVar[]) =>

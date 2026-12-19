@@ -10,9 +10,12 @@ interface TopBarProps {
   activityActive: boolean;
   cloudflareActive: boolean;
   cloudflareConnected: boolean;
+  githubActive: boolean;
+  githubConnected: boolean;
   onSelectApp: (appId: string) => void;
   onSelectActivity: () => void;
   onSelectCloudflare: () => void;
+  onSelectGitHub: () => void;
   onNewApp: () => void;
 }
 
@@ -23,9 +26,12 @@ export function TopBar({
   activityActive,
   cloudflareActive,
   cloudflareConnected,
+  githubActive,
+  githubConnected,
   onSelectApp,
   onSelectActivity,
   onSelectCloudflare,
+  onSelectGitHub,
   onNewApp,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -33,7 +39,7 @@ export function TopBar({
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const selectedApp = apps.find((app) => app.id === selectedAppId) ?? null;
-  const inAppView = !activityActive && !cloudflareActive;
+  const inAppView = !activityActive && !cloudflareActive && !githubActive;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -174,6 +180,26 @@ export function TopBar({
                     aria-hidden="true"
                   />
                 </button>
+                <button
+                  type="button"
+                  className="switcher__item"
+                  data-active={githubActive}
+                  aria-current={githubActive ? "page" : undefined}
+                  aria-label={`GitHub. ${
+                    githubConnected ? "Connected" : "Not connected"
+                  }.`}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onSelectGitHub();
+                  }}
+                >
+                  <span className="switcher__item-name">GitHub</span>
+                  <span
+                    className="topbar__dot"
+                    data-on={githubConnected}
+                    aria-hidden="true"
+                  />
+                </button>
               </div>
 
               <dl className="switcher__plate">
@@ -218,6 +244,23 @@ export function TopBar({
             <span
               className="topbar__dot"
               data-on={cloudflareConnected}
+              aria-hidden="true"
+            />
+          </button>
+          <button
+            type="button"
+            className="topbar__link"
+            data-active={githubActive}
+            aria-current={githubActive ? "page" : undefined}
+            aria-label={`GitHub. ${
+              githubConnected ? "Connected" : "Not connected"
+            }.`}
+            onClick={onSelectGitHub}
+          >
+            GitHub
+            <span
+              className="topbar__dot"
+              data-on={githubConnected}
               aria-hidden="true"
             />
           </button>

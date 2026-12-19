@@ -71,6 +71,15 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       sync and disconnect (`cloudflare.ts`, `cloudflared.ts`).
 - [x] Management API and dashboard on loopback `7777`; deploy API and
       webhook on loopback `7778` (`server.ts`).
+- [x] Automatic GitHub webhooks: connect a GitHub token in the dashboard
+      (encrypted with `secrets.key`, never returned); connecting, app
+      add/delete and Cloudflare zone changes sync one push webhook per
+      app repository through the GitHub API (`github.ts`), adopting
+      hooks already pointing at `hooks.<zone>/github`, patching URL or
+      secret changes, recreating deleted hooks and deleting hooks on app
+      delete and disconnect. Hooks use a station-generated webhook
+      secret; `POST /github` accepts the stored secret or
+      `BUNSTATION_WEBHOOK_SECRET`.
 
 ### Supervisor and installer
 
@@ -109,8 +118,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Next on the bench (landing page order)
 
-- [ ] Automatic GitHub webhook setup via the GitHub API when an app is
-      added and removed, instead of adding the webhook by hand.
 - [ ] Blue-green production deploys: two units and ports per
       environment, an in-agent front door that flips between them, the
       first post-MVP feature (design "Zero-downtime").
