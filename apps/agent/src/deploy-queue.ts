@@ -4,6 +4,7 @@ import type {
   DeploymentStatus,
   DeploymentTrigger,
   EnvironmentName,
+  SnapshotRestoreResult,
 } from "@bunstation/shared";
 import { newId, nowIso } from "./ids.ts";
 
@@ -22,6 +23,10 @@ export interface DeployRunner {
     appId: string,
     environment: EnvironmentName,
   ): Promise<boolean>;
+  restoreSnapshot?(
+    appId: string,
+    snapshotId: string,
+  ): Promise<SnapshotRestoreResult>;
 }
 
 export interface EnqueueDeployInput {

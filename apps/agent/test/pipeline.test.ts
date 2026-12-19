@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
-import type { Database } from "bun:sqlite";
 import type { AppWithEnvironments } from "@bunstation/shared";
 import { AppService } from "../src/apps.ts";
 import { openDatabase } from "../src/db.ts";
@@ -10,6 +10,7 @@ import { EnvVarsService } from "../src/env-vars.ts";
 import { DeployPipeline } from "../src/pipeline.ts";
 import { ReleaseService } from "../src/releases.ts";
 import { SecretBox } from "../src/secrets.ts";
+import { SnapshotsService } from "../src/snapshots.ts";
 import {
   DirectorySourceFetcher,
   type SourceFetchInput,
@@ -21,6 +22,7 @@ const FIXTURES = join(import.meta.dir, "fixtures");
 const VALID_SHA = "a".repeat(40);
 const BROKEN_SHA = "b".repeat(40);
 const TYPE_ERROR_SHA = "c".repeat(40);
+const SQLITE_SHA = "d".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -29,7 +31,9 @@ class ByShaSourceFetcher implements SourceFetcher {
         ? join(FIXTURES, "broken")
         : input.sha === TYPE_ERROR_SHA
           ? join(FIXTURES, "type-error")
-          : join(FIXTURES, "hello");
+          : input.sha === SQLITE_SHA
+            ? join(FIXTURES, "sqlite")
+            : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -39,6 +43,7 @@ interface Harness {
   apps: AppService;
   releases: ReleaseService;
   envs: EnvVarsService;
+  snapshots: SnapshotsService;
   supervisor: LocalSupervisor;
   pipeline: DeployPipeline;
   queue: DeployQueue;
@@ -48,7 +53,7 @@ interface Harness {
 
 function createHarness(
   fetcher: SourceFetcher,
-  options: { healthTimeoutMs?: number } = {},
+  options: { healthTimeoutMs?: number; snapshotRetention?: number } = {},
 ): Harness {
   const dataDir = mkdtempSync(join(process.cwd(), ".data-test-"));
   const db = openDatabase(":memory:");
@@ -58,6 +63,9 @@ function createHarness(
   });
   const releases = new ReleaseService(db);
   const envs = new EnvVarsService(db, apps, SecretBox.ephemeral());
+  const snapshots = new SnapshotsService(db, apps, dataDir, {
+    retention: options.snapshotRetention,
+  });
   const supervisor = new LocalSupervisor();
   const app = apps.create({
     name: "hello",
@@ -65,7 +73,7 @@ function createHarness(
     healthPath: "/",
   });
   const pipeline = new DeployPipeline(
-    { db, apps, releases, envs },
+    { db, apps, releases, envs, snapshots },
     {
       dataDir,
       bunPath: process.execPath,
@@ -82,6 +90,7 @@ function createHarness(
     apps,
     releases,
     envs,
+    snapshots,
     supervisor,
     pipeline,
     queue,
@@ -112,6 +121,41 @@ async function fetchApp(port: number): Promise<AppPayload> {
   const response = await fetch(`http://127.0.0.1:${port}/`);
   expect(response.status).toBe(200);
   return (await response.json()) as AppPayload;
+}
+
+interface SqlitePayload {
+  notes: string[];
+  releaseId: string | null;
+}
+
+async function fetchSqlite(port: number): Promise<SqlitePayload> {
+  const response = await fetch(`http://127.0.0.1:${port}/`);
+  expect(response.status).toBe(200);
+  return (await response.json()) as SqlitePayload;
+}
+
+async function addNote(port: number, text: string): Promise<void> {
+  const response = await fetch(
+    `http://127.0.0.1:${port}/notes?text=${encodeURIComponent(text)}`,
+    { method: "POST" },
+  );
+  expect(response.status).toBe(200);
+  await response.body?.cancel();
+}
+
+function snapshotNotes(harness: Harness, snapshotId: string): string[] {
+  const db = new Database(
+    join(harness.dataDir, "apps", "hello", "snapshots", snapshotId, "app.db"),
+    { readonly: true },
+  );
+  try {
+    const rows = db
+      .query("SELECT text FROM notes ORDER BY rowid ASC")
+      .all() as Array<{ text: string }>;
+    return rows.map((row) => row.text);
+  } finally {
+    db.close();
+  }
 }
 
 describe("DeployPipeline", () => {
@@ -380,6 +424,252 @@ describe("DeployPipeline", () => {
         harness.apps.findEnvironment(harness.app.id, "staging")?.releaseId,
       ).toBe(releaseId);
       expect(harness.releases.listByApp(harness.app.id)).toHaveLength(1);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("snapshots SQLite data before switching production", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const staging = harness.apps.findEnvironment(harness.app.id, "staging");
+      const production = harness.apps.findEnvironment(
+        harness.app.id,
+        "production",
+      );
+      if (!staging || !production) throw new Error("Expected environments");
+
+      const firstDeploy = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const firstLive = harness.queue.getDeployment(firstDeploy.id);
+      expect(firstLive?.status).toBe("live");
+      const firstReleaseId = firstLive?.releaseId;
+      if (!firstReleaseId) throw new Error("Expected a first release");
+      await addNote(staging.port, "before promote");
+      expect(harness.snapshots.list(harness.app.id)).toEqual([]);
+
+      const firstPromote = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "production",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "promote",
+        releaseId: firstReleaseId,
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const firstPromoted = harness.queue.getDeployment(firstPromote.id);
+      expect(firstPromoted?.status).toBe("live");
+      expect(firstPromoted?.releaseId).toBe(firstReleaseId);
+
+      const afterFirstPromote = harness.snapshots.list(harness.app.id);
+      expect(afterFirstPromote).toHaveLength(1);
+      const firstSnapshot = afterFirstPromote[0]!;
+      expect(firstSnapshot.reason).toBe("pre-production");
+      expect(firstSnapshot.releaseId).toBeNull();
+      expect(firstSnapshot.files.map((file) => file.path)).toEqual(["app.db"]);
+      expect(snapshotNotes(harness, firstSnapshot.id)).toEqual([
+        "before promote",
+      ]);
+      expect((await fetchSqlite(production.port)).notes).toEqual([
+        "before promote",
+      ]);
+
+      await addNote(production.port, "after promote");
+      expect((await fetchSqlite(production.port)).notes).toEqual([
+        "before promote",
+        "after promote",
+      ]);
+
+      const secondDeploy = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const secondLive = harness.queue.getDeployment(secondDeploy.id);
+      expect(secondLive?.status).toBe("live");
+      const secondReleaseId = secondLive?.releaseId;
+      if (!secondReleaseId) throw new Error("Expected a second release");
+      expect(secondReleaseId).not.toBe(firstReleaseId);
+
+      const secondPromote = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "production",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "promote",
+        releaseId: secondReleaseId,
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const secondPromoted = harness.queue.getDeployment(secondPromote.id);
+      expect(secondPromoted?.status).toBe("live");
+      expect(secondPromoted?.releaseId).toBe(secondReleaseId);
+
+      const afterSecondPromote = harness.snapshots.list(harness.app.id);
+      expect(afterSecondPromote).toHaveLength(2);
+      const secondSnapshot = afterSecondPromote[0]!;
+      expect(secondSnapshot.reason).toBe("pre-production");
+      expect(secondSnapshot.releaseId).toBe(firstReleaseId);
+      expect(snapshotNotes(harness, secondSnapshot.id)).toEqual([
+        "before promote",
+        "after promote",
+      ]);
+      expect(afterSecondPromote[1]?.id).toBe(firstSnapshot.id);
+      expect((await fetchSqlite(production.port)).releaseId).toBe(
+        secondReleaseId,
+      );
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("restores a snapshot, replacing SQLite data and restarting the app", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const staging = harness.apps.findEnvironment(harness.app.id, "staging");
+      if (!staging) throw new Error("Expected an environment");
+
+      const deploy = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deploy.id);
+      const releaseId = live?.releaseId;
+      if (!releaseId) throw new Error("Expected a release");
+
+      await addNote(staging.port, "kept");
+      const snapshot = harness.snapshots.create(harness.app.id, {
+        reason: "manual",
+      });
+      await addNote(staging.port, "dropped");
+      expect((await fetchSqlite(staging.port)).notes).toEqual([
+        "kept",
+        "dropped",
+      ]);
+
+      const result = await harness.pipeline.restoreSnapshot(
+        harness.app.id,
+        snapshot.id,
+      );
+      expect(result.snapshot.id).toBe(snapshot.id);
+      expect(result.restarted).toEqual(["staging"]);
+      expect(result.preRestoreSnapshot).not.toBeNull();
+      const preRestore = result.preRestoreSnapshot;
+      if (!preRestore) throw new Error("Expected a pre-restore snapshot");
+      expect(preRestore.reason).toBe("pre-restore");
+      expect(preRestore.releaseId).toBeNull();
+      expect(snapshotNotes(harness, preRestore.id)).toEqual([
+        "kept",
+        "dropped",
+      ]);
+
+      const after = await fetchSqlite(staging.port);
+      expect(after.notes).toEqual(["kept"]);
+      expect(after.releaseId).toBe(releaseId);
+      expect(
+        harness.apps.findEnvironment(harness.app.id, "staging")?.releaseId,
+      ).toBe(releaseId);
+      expect(harness.releases.listByApp(harness.app.id)).toHaveLength(1);
+
+      const undo = await harness.pipeline.restoreSnapshot(
+        harness.app.id,
+        preRestore.id,
+      );
+      expect(undo.restarted).toEqual(["staging"]);
+      expect((await fetchSqlite(staging.port)).notes).toEqual([
+        "kept",
+        "dropped",
+      ]);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("keeps production live when the pre-production snapshot fails", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const staging = harness.apps.findEnvironment(harness.app.id, "staging");
+      const production = harness.apps.findEnvironment(
+        harness.app.id,
+        "production",
+      );
+      if (!staging || !production) throw new Error("Expected environments");
+
+      const firstDeploy = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const firstReleaseId = harness.queue.getDeployment(
+        firstDeploy.id,
+      )?.releaseId;
+      if (!firstReleaseId) throw new Error("Expected a first release");
+
+      const firstPromote = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "production",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "promote",
+        releaseId: firstReleaseId,
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      expect(harness.queue.getDeployment(firstPromote.id)?.status).toBe("live");
+      expect(harness.snapshots.list(harness.app.id)).toHaveLength(1);
+
+      writeFileSync(
+        join(harness.dataDir, "apps", "hello", "data", "broken.db"),
+        "this is not a database",
+      );
+
+      const secondDeploy = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const secondReleaseId = harness.queue.getDeployment(
+        secondDeploy.id,
+      )?.releaseId;
+      if (!secondReleaseId) throw new Error("Expected a second release");
+
+      const secondPromote = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "production",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "promote",
+        releaseId: secondReleaseId,
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const failed = harness.queue.getDeployment(secondPromote.id);
+      expect(failed?.status).toBe("failed");
+      expect(failed?.error).toContain("broken.db");
+      expect(failed?.releaseId).toBe(secondReleaseId);
+
+      expect(
+        harness.apps.findEnvironment(harness.app.id, "production")?.releaseId,
+      ).toBe(firstReleaseId);
+      const payload = await fetchSqlite(production.port);
+      expect(payload.releaseId).toBe(firstReleaseId);
+      expect(harness.snapshots.list(harness.app.id)).toHaveLength(1);
     } finally {
       await disposeHarness(harness);
     }

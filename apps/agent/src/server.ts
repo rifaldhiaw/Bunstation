@@ -1,5 +1,9 @@
 import type { Database } from "bun:sqlite";
-import type { AppWithEnvironments, EnvironmentName } from "@bunstation/shared";
+import type {
+  AppWithEnvironments,
+  EnvironmentName,
+  SnapshotRestoreResult,
+} from "@bunstation/shared";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
@@ -23,6 +27,7 @@ import {
 import { LogService } from "./logs.ts";
 import { ReleaseService } from "./releases.ts";
 import { SecretBox } from "./secrets.ts";
+import { SnapshotsService } from "./snapshots.ts";
 import {
   asRecord,
   getString,
@@ -39,6 +44,7 @@ export interface AgentCore {
   tokens: DeployTokenService;
   logs: LogService;
   envs: EnvVarsService;
+  snapshots: SnapshotsService;
   cloudflare: CloudflareService;
   queue: DeployQueue;
   cleanupApp: ((app: AppWithEnvironments) => Promise<void>) | null;
@@ -46,6 +52,10 @@ export interface AgentCore {
     appId: string,
     environment: EnvironmentName,
   ) => Promise<boolean>;
+  restoreSnapshot: (
+    appId: string,
+    snapshotId: string,
+  ) => Promise<SnapshotRestoreResult>;
 }
 
 export interface CoreServices {
@@ -54,6 +64,7 @@ export interface CoreServices {
   tokens: DeployTokenService;
   logs: LogService;
   envs: EnvVarsService;
+  snapshots: SnapshotsService;
 }
 
 export interface AgentServers {
@@ -70,6 +81,8 @@ export function createCore(
     secrets?: SecretBox;
     cloudflare?: CloudflareServiceOptions;
     cleanupApp?: (app: AppWithEnvironments) => Promise<void>;
+    dataDir?: string;
+    snapshotRetention?: number;
   } = {},
 ): AgentCore {
   const apps = new AppService(db);
@@ -78,13 +91,23 @@ export function createCore(
   const logs = new LogService(db);
   const secrets = options.secrets ?? SecretBox.ephemeral();
   const envs = new EnvVarsService(db, apps, secrets);
+  const snapshots = new SnapshotsService(db, apps, options.dataDir ?? ".data", {
+    retention: options.snapshotRetention,
+  });
   const cloudflare = new CloudflareService(
     db,
     secrets,
     apps,
     options.cloudflare,
   );
-  const runner = createRunner({ apps, releases, tokens, logs, envs });
+  const runner = createRunner({
+    apps,
+    releases,
+    tokens,
+    logs,
+    envs,
+    snapshots,
+  });
   const queue = new DeployQueue(db, runner, {
     onLog: (deploymentId, line) => {
       try {
@@ -101,12 +124,23 @@ export function createCore(
     tokens,
     logs,
     envs,
+    snapshots,
     cloudflare,
     queue,
     cleanupApp: options.cleanupApp ?? null,
     applyEnvChange: async (appId, environment) => {
       if (!runner.applyEnvChange) return false;
       return runner.applyEnvChange(appId, environment);
+    },
+    restoreSnapshot: async (appId, snapshotId) => {
+      if (!runner.restoreSnapshot) {
+        throw new HttpError(
+          503,
+          "RESTORE_UNAVAILABLE",
+          "This agent cannot restore snapshots.",
+        );
+      }
+      return runner.restoreSnapshot(appId, snapshotId);
     },
   };
 }
@@ -270,6 +304,40 @@ function buildManagementRouter(config: AgentConfig, core: AgentCore): Router {
         );
       }
       return jsonResponse({ vars, applied });
+    },
+  );
+
+  router.add("GET", "/api/v1/apps/:appId/snapshots", (_request, params) => {
+    const app = core.apps.get(params.appId!);
+    return jsonResponse({ snapshots: core.snapshots.list(app.id) });
+  });
+
+  router.add("POST", "/api/v1/apps/:appId/snapshots", (_request, params) => {
+    const app = core.apps.get(params.appId!);
+    try {
+      const snapshot = core.snapshots.create(app.id, { reason: "manual" });
+      return jsonResponse({ snapshot }, 201);
+    } catch (error) {
+      throw new HttpError(500, "SNAPSHOT_FAILED", errorMessage(error));
+    }
+  });
+
+  router.add(
+    "POST",
+    "/api/v1/apps/:appId/snapshots/:snapshotId/restore",
+    async (_request, params) => {
+      const app = core.apps.get(params.appId!);
+      try {
+        const result = await core.restoreSnapshot(app.id, params.snapshotId!);
+        return jsonResponse(result);
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(
+          500,
+          "SNAPSHOT_RESTORE_FAILED",
+          errorMessage(error),
+        );
+      }
     },
   );
 
@@ -619,4 +687,8 @@ function verifyGitHubSignature(
     Buffer.from(expected, "hex"),
     Buffer.from(given, "hex"),
   );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

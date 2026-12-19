@@ -2,6 +2,7 @@ import type {
   DeploymentStatus,
   DeploymentTrigger,
   EnvironmentName,
+  SnapshotReason,
 } from "@bunstation/shared";
 
 export type StatusTone =
@@ -58,6 +59,23 @@ export function triggerLabel(trigger: DeploymentTrigger): string {
     default:
       return "Webhook";
   }
+}
+
+export function snapshotReasonLabel(reason: SnapshotReason): string {
+  switch (reason) {
+    case "pre-production":
+      return "Before production switch";
+    case "pre-restore":
+      return "Before restore";
+    default:
+      return "Manual";
+  }
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 export function defaultRef(

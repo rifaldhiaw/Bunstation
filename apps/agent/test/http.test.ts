@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import type {
   AppEnv,
   AppWithEnvironments,
@@ -7,6 +9,8 @@ import type {
   Deployment,
   DeployTokenMeta,
   EnvVar,
+  SnapshotInfo,
+  SnapshotRestoreResult,
   VersionInfo,
 } from "@bunstation/shared";
 import { openDatabase } from "../src/db.ts";
@@ -49,14 +53,27 @@ let servers: AgentServers;
 let managementBase: string;
 let deployBase: string;
 let appCounter = 0;
+let snapshotDataDir: string;
 
 beforeAll(() => {
+  snapshotDataDir = mkdtempSync(join(process.cwd(), ".data-test-"));
   db = openDatabase(":memory:");
-  core = createCore(db, () => ({
-    async run(deployment) {
-      return { releaseId: deployment.releaseId };
-    },
-  }));
+  core = createCore(
+    db,
+    () => ({
+      async run(deployment) {
+        return { releaseId: deployment.releaseId };
+      },
+      async restoreSnapshot(appId, snapshotId) {
+        return {
+          snapshot: core.snapshots.get(appId, snapshotId),
+          preRestoreSnapshot: null,
+          restarted: [],
+        };
+      },
+    }),
+    { dataDir: snapshotDataDir, snapshotRetention: 3 },
+  );
   servers = createServers(
     {
       hostname: "127.0.0.1",
@@ -74,6 +91,7 @@ beforeAll(() => {
 afterAll(async () => {
   await servers.stop();
   db.close();
+  rmSync(snapshotDataDir, { recursive: true, force: true });
 });
 
 function nextAppName(): string {
@@ -836,5 +854,80 @@ describe("Env API", () => {
     );
     expect(reserved.status).toBe(400);
     expect(reserved.body.error.code).toBe("RESERVED_ENV_KEY");
+  });
+});
+
+describe("Snapshots API", () => {
+  test("takes, lists and restores data snapshots", async () => {
+    const app = await createApp();
+
+    const empty = await request<{ snapshots: SnapshotInfo[] }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots`,
+    );
+    expect(empty.status).toBe(200);
+    expect(empty.body.snapshots).toEqual([]);
+
+    const dataDir = join(snapshotDataDir, "apps", app.name, "data");
+    mkdirSync(dataDir, { recursive: true });
+    const appDb = new Database(join(dataDir, "app.db"), { create: true });
+    appDb.run("PRAGMA journal_mode = WAL");
+    appDb.run("CREATE TABLE notes (text TEXT NOT NULL)");
+    appDb.run("INSERT INTO notes (text) VALUES ('first')");
+    appDb.close();
+
+    const created = await request<{ snapshot: SnapshotInfo }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots`,
+      { method: "POST" },
+    );
+    expect(created.status).toBe(201);
+    const snapshot = created.body.snapshot;
+    expect(snapshot.appId).toBe(app.id);
+    expect(snapshot.reason).toBe("manual");
+    expect(snapshot.releaseId).toBeNull();
+    expect(snapshot.files.map((file) => file.path)).toEqual(["app.db"]);
+    expect(snapshot.files[0]!.bytes).toBeGreaterThan(0);
+    expect(snapshot.totalBytes).toBe(snapshot.files[0]!.bytes);
+
+    const listed = await request<{ snapshots: SnapshotInfo[] }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots`,
+    );
+    expect(listed.status).toBe(200);
+    expect(listed.body.snapshots.map((item) => item.id)).toEqual([snapshot.id]);
+
+    const restored = await request<SnapshotRestoreResult>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots/${snapshot.id}/restore`,
+      { method: "POST" },
+    );
+    expect(restored.status).toBe(200);
+    expect(restored.body.snapshot.id).toBe(snapshot.id);
+    expect(restored.body.preRestoreSnapshot).toBeNull();
+    expect(restored.body.restarted).toEqual([]);
+
+    const missingSnapshot = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots/missing/restore`,
+      { method: "POST" },
+    );
+    expect(missingSnapshot.status).toBe(404);
+    expect(missingSnapshot.body.error.code).toBe("SNAPSHOT_NOT_FOUND");
+
+    const missingApp = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/apps/missing/snapshots",
+    );
+    expect(missingApp.status).toBe(404);
+    expect(missingApp.body.error.code).toBe("APP_NOT_FOUND");
+
+    const createMissing = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/apps/missing/snapshots",
+      { method: "POST" },
+    );
+    expect(createMissing.status).toBe(404);
+    expect(createMissing.body.error.code).toBe("APP_NOT_FOUND");
   });
 });

@@ -20,6 +20,7 @@ import {
   publicHostname,
   shortSha,
 } from "./format.ts";
+import { SnapshotsSection } from "./SnapshotsSection.tsx";
 import { TokensSection } from "./TokensSection.tsx";
 import { VersionsSection } from "./VersionsSection.tsx";
 
@@ -356,6 +357,8 @@ export function AppView({
 
           <EnvSection app={app} />
 
+          <SnapshotsSection app={app} />
+
           <TokensSection
             app={app}
             tokens={tokens}
@@ -382,8 +385,8 @@ export function AppView({
                 </h2>
                 <p className="section-note">
                   This removes the app, its environments, deploys and tokens
-                  from the control DB. Release files and app data under .data
-                  stay on disk.
+                  from the control DB. Release files, snapshots and app data
+                  under .data stay on disk.
                 </p>
               </div>
             </div>
@@ -391,8 +394,8 @@ export function AppView({
               <div>
                 <p className="danger-card__title">Delete {app.name}</p>
                 <p className="danger-card__body">
-                  The app leaves the dashboard for good. Its release files and
-                  data stay where they are on the VPS.
+                  The app leaves the dashboard for good. Its release files,
+                  snapshots and data stay where they are on the VPS.
                 </p>
               </div>
               <button
@@ -507,8 +510,8 @@ export function AppView({
             </h2>
             <p className="dialog-note">
               This removes the app, its environments, deploys and tokens from
-              the control DB. Release files and app data under .data stay on
-              disk.
+              the control DB. Release files, snapshots and app data under .data
+              stay on disk.
             </p>
           </header>
 

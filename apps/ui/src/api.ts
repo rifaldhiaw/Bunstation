@@ -6,6 +6,8 @@ import type {
   DeployTokenMeta,
   EnvironmentName,
   EnvVar,
+  SnapshotInfo,
+  SnapshotRestoreResult,
   VersionInfo,
 } from "@bunstation/shared";
 
@@ -54,6 +56,14 @@ export interface EnvResponse {
 export interface EnvSavedResponse {
   vars: EnvVar[];
   applied: boolean;
+}
+
+export interface SnapshotsResponse {
+  snapshots: SnapshotInfo[];
+}
+
+export interface SnapshotResponse {
+  snapshot: SnapshotInfo;
 }
 
 export interface TokenCreatedResponse {
@@ -200,6 +210,23 @@ export const api = {
         method: "PUT",
         body: JSON.stringify({ vars }),
       },
+    ),
+
+  snapshots: (appId: string) =>
+    request<SnapshotsResponse>(
+      `/api/v1/apps/${encodeURIComponent(appId)}/snapshots`,
+    ),
+
+  createSnapshot: (appId: string) =>
+    request<SnapshotResponse>(
+      `/api/v1/apps/${encodeURIComponent(appId)}/snapshots`,
+      { method: "POST" },
+    ),
+
+  restoreSnapshot: (appId: string, snapshotId: string) =>
+    request<SnapshotRestoreResult>(
+      `/api/v1/apps/${encodeURIComponent(appId)}/snapshots/${encodeURIComponent(snapshotId)}/restore`,
+      { method: "POST" },
     ),
 
   connectCloudflare: (apiToken: string, zoneName: string) =>

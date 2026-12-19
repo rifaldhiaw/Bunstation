@@ -93,6 +93,17 @@ const SCHEMA: string[] = [
     updated_at TEXT NOT NULL,
     PRIMARY KEY (app_id, environment, key)
   )`,
+  `CREATE TABLE IF NOT EXISTS snapshots (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL CHECK (reason IN ('manual', 'pre-production', 'pre-restore')),
+    release_id TEXT REFERENCES releases(id) ON DELETE SET NULL,
+    files_json TEXT NOT NULL,
+    total_bytes INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_snapshots_app
+    ON snapshots (app_id)`,
 ];
 
 export function openDatabase(path: string): Database {

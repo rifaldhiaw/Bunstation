@@ -53,6 +53,29 @@ export interface VersionInfo extends Release {
   productionCurrent: boolean;
 }
 
+export type SnapshotReason = "manual" | "pre-production" | "pre-restore";
+
+export interface SnapshotFile {
+  path: string;
+  bytes: number;
+}
+
+export interface SnapshotInfo {
+  id: string;
+  appId: string;
+  reason: SnapshotReason;
+  releaseId: string | null;
+  files: SnapshotFile[];
+  totalBytes: number;
+  createdAt: string;
+}
+
+export interface SnapshotRestoreResult {
+  snapshot: SnapshotInfo;
+  preRestoreSnapshot: SnapshotInfo | null;
+  restarted: EnvironmentName[];
+}
+
 export type DeploymentStatus =
   "queued" | "building" | "activating" | "live" | "failed" | "superseded";
 

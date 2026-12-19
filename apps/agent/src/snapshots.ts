@@ -1,0 +1,293 @@
+import { Database } from "bun:sqlite";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import type {
+  SnapshotFile,
+  SnapshotInfo,
+  SnapshotReason,
+} from "@bunstation/shared";
+import type { AppService } from "./apps.ts";
+import { notFound } from "./errors.ts";
+import { newId, nowIso } from "./ids.ts";
+import { appPaths } from "./paths.ts";
+
+const DEFAULT_RETENTION = 5;
+const SNAPSHOT_REASONS: readonly SnapshotReason[] = [
+  "manual",
+  "pre-production",
+  "pre-restore",
+];
+
+export interface SnapshotsServiceOptions {
+  retention?: number;
+}
+
+export interface CreateSnapshotOptions {
+  reason?: SnapshotReason;
+  /** Snapshot ids that must survive this call's pruning. */
+  keep?: readonly string[];
+}
+
+interface SnapshotRow {
+  id: string;
+  app_id: string;
+  reason: string;
+  release_id: string | null;
+  files_json: string;
+  total_bytes: number;
+  created_at: string;
+}
+
+const SELECT_COLUMNS = `id, app_id, reason, release_id, files_json,
+  total_bytes, created_at`;
+
+export class SnapshotsService {
+  private readonly retention: number;
+
+  constructor(
+    private readonly db: Database,
+    private readonly apps: AppService,
+    private readonly dataDir: string,
+    options: SnapshotsServiceOptions = {},
+  ) {
+    this.retention = options.retention ?? DEFAULT_RETENTION;
+    if (!Number.isInteger(this.retention) || this.retention < 1) {
+      throw new Error(
+        `Snapshot retention must be a positive integer: ${this.retention}`,
+      );
+    }
+  }
+
+  create(appId: string, options: CreateSnapshotOptions = {}): SnapshotInfo {
+    const app = this.apps.get(appId);
+    const reason = options.reason ?? "manual";
+    if (!SNAPSHOT_REASONS.includes(reason)) {
+      throw new Error(`Unknown snapshot reason: ${String(reason)}`);
+    }
+    const releaseId =
+      this.apps.findEnvironment(appId, "production")?.releaseId ?? null;
+    const paths = appPaths(this.dataDir, app.name);
+    const id = newId();
+    const createdAt = nowIso();
+    const snapshotDir = join(paths.snapshotsDir, id);
+    mkdirSync(snapshotDir, { recursive: true });
+
+    const files: SnapshotFile[] = [];
+    try {
+      for (const path of findDatabases(paths.dataDir)) {
+        const source = join(paths.dataDir, ...path.split("/"));
+        const target = join(snapshotDir, ...path.split("/"));
+        mkdirSync(dirname(target), { recursive: true });
+        vacuumInto(source, target, path);
+        files.push({ path, bytes: statSync(target).size });
+      }
+      const totalBytes = files.reduce((sum, file) => sum + file.bytes, 0);
+      writeFileSync(
+        join(snapshotDir, "manifest.json"),
+        `${JSON.stringify(
+          {
+            id,
+            app: app.name,
+            appId,
+            reason,
+            releaseId,
+            files,
+            totalBytes,
+            createdAt,
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      this.db
+        .query(
+          `INSERT INTO snapshots
+            (id, app_id, reason, release_id, files_json, total_bytes, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          appId,
+          reason,
+          releaseId,
+          JSON.stringify(files),
+          totalBytes,
+          createdAt,
+        );
+    } catch (error) {
+      rmSync(snapshotDir, { recursive: true, force: true });
+      throw error;
+    }
+
+    this.prune(appId, paths.snapshotsDir, options.keep ?? []);
+    return {
+      id,
+      appId,
+      reason,
+      releaseId,
+      files,
+      totalBytes: files.reduce((sum, file) => sum + file.bytes, 0),
+      createdAt,
+    };
+  }
+
+  list(appId: string): SnapshotInfo[] {
+    this.apps.get(appId);
+    const rows = this.db
+      .query(
+        `SELECT ${SELECT_COLUMNS} FROM snapshots
+         WHERE app_id = ? ORDER BY rowid DESC`,
+      )
+      .all(appId) as SnapshotRow[];
+    return rows.map(mapSnapshot);
+  }
+
+  get(appId: string, snapshotId: string): SnapshotInfo {
+    const row = this.db
+      .query(`SELECT ${SELECT_COLUMNS} FROM snapshots WHERE id = ?`)
+      .get(snapshotId) as SnapshotRow | null;
+    if (!row || row.app_id !== appId) {
+      throw notFound("Snapshot not found", "SNAPSHOT_NOT_FOUND");
+    }
+    return mapSnapshot(row);
+  }
+
+  restoreData(snapshot: SnapshotInfo): void {
+    const app = this.apps.findById(snapshot.appId);
+    if (!app) throw new Error(`App not found: ${snapshot.appId}`);
+    const paths = appPaths(this.dataDir, app.name);
+    const snapshotDir = join(paths.snapshotsDir, snapshot.id);
+
+    const entries = snapshot.files.map((file) => {
+      const path = safeRelativePath(file.path);
+      const source = join(snapshotDir, ...path.split("/"));
+      if (!existsSync(source) || !statSync(source).isFile()) {
+        throw new Error(`Snapshot ${snapshot.id} is missing ${file.path}`);
+      }
+      const target = join(paths.dataDir, ...path.split("/"));
+      return { path, source, target, temp: `${target}.restore.tmp` };
+    });
+
+    mkdirSync(paths.dataDir, { recursive: true });
+    try {
+      for (const entry of entries) {
+        mkdirSync(dirname(entry.target), { recursive: true });
+        copyFileSync(entry.source, entry.temp);
+      }
+
+      const keep = new Set(entries.map((entry) => entry.path));
+      for (const path of findDatabases(paths.dataDir)) {
+        if (keep.has(path)) continue;
+        removeDatabase(join(paths.dataDir, ...path.split("/")));
+      }
+
+      for (const entry of entries) {
+        renameSync(entry.temp, entry.target);
+        removeSidecars(entry.target);
+      }
+    } finally {
+      for (const entry of entries) {
+        rmSync(entry.temp, { force: true });
+      }
+    }
+  }
+
+  private prune(
+    appId: string,
+    snapshotsDir: string,
+    keep: readonly string[],
+  ): void {
+    const protectedIds = new Set(keep);
+    const rows = this.db
+      .query("SELECT id FROM snapshots WHERE app_id = ? ORDER BY rowid DESC")
+      .all(appId) as Array<{ id: string }>;
+    const stale = rows
+      .filter((row) => !protectedIds.has(row.id))
+      .slice(this.retention);
+    for (const row of stale) {
+      this.db.query("DELETE FROM snapshots WHERE id = ?").run(row.id);
+      rmSync(join(snapshotsDir, row.id), { recursive: true, force: true });
+    }
+  }
+}
+
+function vacuumInto(source: string, target: string, label: string): void {
+  let db: Database | null = null;
+  try {
+    db = new Database(source);
+    db.run("PRAGMA busy_timeout = 5000");
+    db.query("VACUUM INTO ?").run(target);
+  } catch (error) {
+    throw new Error(
+      `Could not snapshot ${label}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      { cause: error },
+    );
+  } finally {
+    db?.close();
+  }
+}
+
+function findDatabases(dataDir: string): string[] {
+  if (!existsSync(dataDir) || !statSync(dataDir).isDirectory()) return [];
+  const found: string[] = [];
+  walk(dataDir, "", found);
+  return found.sort();
+}
+
+function walk(dir: string, prefix: string, found: string[]): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      walk(join(dir, entry.name), path, found);
+    } else if (entry.isFile() && entry.name.endsWith(".db")) {
+      found.push(path);
+    }
+  }
+}
+
+function removeDatabase(target: string): void {
+  rmSync(target, { force: true });
+  removeSidecars(target);
+}
+
+function removeSidecars(target: string): void {
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    rmSync(`${target}${suffix}`, { force: true });
+  }
+}
+
+function safeRelativePath(path: string): string {
+  const normalized = path.replace(/\\/g, "/");
+  const parts = normalized.split("/");
+  if (
+    normalized === "" ||
+    normalized.startsWith("/") ||
+    parts.some((part) => part === "" || part === "." || part === "..")
+  ) {
+    throw new Error(`Invalid snapshot file path: ${path}`);
+  }
+  return normalized;
+}
+
+function mapSnapshot(row: SnapshotRow): SnapshotInfo {
+  return {
+    id: row.id,
+    appId: row.app_id,
+    reason: row.reason as SnapshotReason,
+    releaseId: row.release_id,
+    files: JSON.parse(row.files_json) as SnapshotFile[],
+    totalBytes: row.total_bytes,
+    createdAt: row.created_at,
+  };
+}

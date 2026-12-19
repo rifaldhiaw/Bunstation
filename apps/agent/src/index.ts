@@ -39,6 +39,10 @@ const commandTimeoutMs = readPositiveNumber(
   "BUNSTATION_COMMAND_TIMEOUT_MS",
   300000,
 );
+const snapshotRetention = readPositiveNumber(
+  "BUNSTATION_SNAPSHOT_RETENTION",
+  5,
+);
 
 const supervisor: Supervisor = systemdEnabled
   ? new SystemdSupervisor({ dataDir: config.dataDir })
@@ -66,9 +70,9 @@ const cloudflareOptions: CloudflareServiceOptions = systemdEnabled
 
 const core = createCore(
   db,
-  ({ apps, releases, envs }) =>
+  ({ apps, releases, envs, snapshots }) =>
     new DeployPipeline(
-      { db, apps, releases, envs },
+      { db, apps, releases, envs, snapshots },
       {
         dataDir: config.dataDir,
         bunPath,
@@ -83,6 +87,8 @@ const core = createCore(
     secrets,
     cloudflare: cloudflareOptions,
     cleanupApp: (app) => supervisor.cleanupApp(app),
+    dataDir: config.dataDir,
+    snapshotRetention,
     onLog: (deploymentId, line) => {
       console.log(`[deploy ${deploymentId}] ${line}`);
     },

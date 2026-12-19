@@ -13,6 +13,8 @@ import type {
   Environment,
   EnvironmentName,
   Release,
+  SnapshotInfo,
+  SnapshotRestoreResult,
 } from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
 import { resolveEntry } from "./build-config.ts";
@@ -26,6 +28,7 @@ import type { EnvVarsService } from "./env-vars.ts";
 import { newId, nowIso } from "./ids.ts";
 import { appPaths, type AppPaths } from "./paths.ts";
 import type { ReleaseService } from "./releases.ts";
+import type { SnapshotsService } from "./snapshots.ts";
 import type { SourceFetcher } from "./source.ts";
 import type { RunSpec, Supervisor } from "./supervisor.ts";
 
@@ -34,6 +37,7 @@ export interface DeployPipelineDeps {
   apps: AppService;
   releases: ReleaseService;
   envs?: EnvVarsService;
+  snapshots: SnapshotsService;
 }
 
 export interface DeployPipelineOptions {
@@ -233,16 +237,7 @@ export class DeployPipeline implements DeployRunner {
     };
     const signal = new AbortController().signal;
     await this.options.supervisor.start(
-      {
-        app,
-        environment: env,
-        release,
-        port: env.port,
-        dataDir: paths.dataDir,
-        envDir: paths.envDir,
-        bunPath: this.options.bunPath,
-        extraEnv: this.extraEnvFor(app.id, environment),
-      },
+      this.runSpec(app, env, release, paths),
       { log, signal },
     );
     await waitForHealth({
@@ -256,6 +251,120 @@ export class DeployPipeline implements DeployRunner {
       `restarted release ${release.id} with updated env on 127.0.0.1:${env.port}${app.healthPath}`,
     );
     return true;
+  }
+
+  async restoreSnapshot(
+    appId: string,
+    snapshotId: string,
+  ): Promise<SnapshotRestoreResult> {
+    const app = this.deps.apps.get(appId);
+    const snapshots = this.deps.snapshots;
+    const snapshot = snapshots.get(app.id, snapshotId);
+    const paths = appPaths(this.options.dataDir, app.name);
+    const log = (line: string): void => {
+      console.log(`[restore ${app.name}] ${line}`);
+    };
+    log(`restoring snapshot ${snapshot.id} (${describeSnapshot(snapshot)})`);
+
+    let preRestoreSnapshot: SnapshotInfo | null = null;
+    try {
+      preRestoreSnapshot = snapshots.create(app.id, {
+        reason: "pre-restore",
+        keep: [snapshot.id],
+      });
+      log(`saved current data as snapshot ${preRestoreSnapshot.id}`);
+    } catch (error) {
+      log(`could not snapshot current data first: ${errorMessage(error)}`);
+    }
+
+    const running: Array<{ environment: Environment; release: Release }> = [];
+    for (const environment of app.environments) {
+      if (environment.releaseId === null) continue;
+      const release = this.deps.releases.get(environment.releaseId);
+      if (!release) {
+        log(
+          `release ${environment.releaseId} for ${environment.name} not found; skipping it`,
+        );
+        continue;
+      }
+      running.push({ environment, release });
+    }
+
+    for (const { environment } of running) {
+      await this.options.supervisor.stop(app.id, environment.name);
+      log(`stopped ${environment.name}`);
+    }
+
+    let restoreError: string | null = null;
+    try {
+      snapshots.restoreData(snapshot);
+      log(`replaced SQLite files with snapshot ${snapshot.id}`);
+    } catch (error) {
+      restoreError = errorMessage(error);
+      log(`restore failed: ${restoreError}`);
+    }
+
+    const restarted: EnvironmentName[] = [];
+    const failures: string[] = [];
+    const signal = new AbortController().signal;
+    for (const { environment, release } of running) {
+      try {
+        await this.options.supervisor.start(
+          this.runSpec(app, environment, release, paths),
+          { log, signal },
+        );
+        await waitForHealth({
+          port: environment.port,
+          path: app.healthPath,
+          timeoutMs: this.healthTimeoutMs,
+          pollMs: this.healthPollMs,
+          signal,
+        });
+        restarted.push(environment.name);
+        log(`started ${environment.name} on release ${release.id}`);
+      } catch (error) {
+        const message = errorMessage(error);
+        log(`starting ${environment.name} failed: ${message}`);
+        failures.push(`${environment.name}: ${message}`);
+        await this.options.supervisor
+          .stop(app.id, environment.name)
+          .catch(() => {});
+      }
+    }
+
+    if (restoreError !== null) {
+      throw new Error(
+        `Restore of snapshot ${snapshot.id} failed: ${restoreError}`,
+      );
+    }
+    if (failures.length > 0) {
+      const undo =
+        preRestoreSnapshot === null
+          ? ""
+          : ` The data before the restore is saved as snapshot ${preRestoreSnapshot.id}.`;
+      throw new Error(
+        `Data restored, but restarting failed (${failures.join("; ")}).${undo}`,
+      );
+    }
+    return { snapshot, preRestoreSnapshot, restarted };
+  }
+
+  private runSpec(
+    app: App,
+    environment: Environment,
+    release: Release,
+    paths: AppPaths,
+  ): RunSpec {
+    return {
+      app,
+      environment,
+      release,
+      port: environment.port,
+      dataDir: paths.dataDir,
+      envDir: paths.envDir,
+      bunPath: this.options.bunPath,
+      extraEnv: this.extraEnvFor(app.id, environment.name),
+    };
   }
 
   private extraEnvFor(
@@ -313,16 +422,24 @@ export class DeployPipeline implements DeployRunner {
       environment.releaseId === null
         ? null
         : this.deps.releases.get(environment.releaseId);
-    const specFor = (candidate: Release): RunSpec => ({
-      app,
-      environment,
-      release: candidate,
-      port: environment.port,
-      dataDir: paths.dataDir,
-      envDir: paths.envDir,
-      bunPath: this.options.bunPath,
-      extraEnv: this.extraEnvFor(app.id, environment.name),
-    });
+    const specFor = (candidate: Release): RunSpec =>
+      this.runSpec(app, environment, candidate, paths);
+
+    if (environment.name === "production") {
+      context.log("snapshotting SQLite data before switching production");
+      let snapshot: SnapshotInfo;
+      try {
+        snapshot = this.deps.snapshots.create(app.id, {
+          reason: "pre-production",
+        });
+      } catch (error) {
+        context.log(`snapshot failed: ${errorMessage(error)}`);
+        throw error;
+      }
+      context.log(
+        `snapshot ${snapshot.id} taken: ${describeSnapshot(snapshot)}`,
+      );
+    }
 
     try {
       await this.options.supervisor.start(specFor(release), {
@@ -495,4 +612,10 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function describeSnapshot(snapshot: SnapshotInfo): string {
+  if (snapshot.files.length === 0) return "no SQLite databases in DATA_DIR";
+  const count = snapshot.files.length;
+  return `${count} SQLite file${count === 1 ? "" : "s"}, ${formatBytes(snapshot.totalBytes)}`;
 }

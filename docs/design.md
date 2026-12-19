@@ -113,6 +113,7 @@ app: "api"
 /var/lib/bunstation/bunstation.db            control DB (bun:sqlite, WAL)
 /var/lib/bunstation/secrets.key               0600, encrypts stored secrets
 /var/lib/bunstation/apps/<app>/releases/<id>/ app.aot, assets, manifest.json
+/var/lib/bunstation/apps/<app>/snapshots/<id>/ SQLite snapshots (VACUUM INTO) + manifest
 /var/lib/bunstation/apps/<app>/env/staging.env       0600, systemd reads it as root
 /var/lib/bunstation/apps/<app>/env/production.env
 /var/lib/bunstation/apps/<app>/data/         persistent data, owned by app-<name>
@@ -496,10 +497,15 @@ hostname routing come later, once the tunnel path is solid.
   `busy_timeout`, and `PRAGMA optimize`).
 - Before a prod release switch, snapshot every `*.db` in `DATA_DIR` with
   `VACUUM INTO '<backup>'` (consistent while the app is running, WAL
-  included) and keep the last few. Uploading snapshots to object
-  storage is a post-MVP option.
+  included) and keep the last few (built: last 5 per app,
+  `BUNSTATION_SNAPSHOT_RETENTION`; a failed snapshot fails the switch
+  before production is touched). Settings takes snapshots on demand and
+  restores one: stop the running environments → save the current files
+  as a `pre-restore` snapshot → replace the `*.db` files (removing
+  databases created since) → start the app on its current release.
+  Uploading snapshots to object storage is a post-MVP option.
 - `Bun.cron()` inside the agent drives scheduled snapshots, release
-  pruning and cleanup. Restore is: stop app → replace DB → start app.
+  pruning and cleanup (scheduled snapshots are not built yet).
 - Back up the agent's own DB and
   `/var/lib/bunstation/apps/<app>/env/*.env` (encrypted at rest) the same
   way.
@@ -554,10 +560,12 @@ hostname routing come later, once the tunnel path is solid.
    private repo download.
 4. **M3 tunnel + domains.** Cloudflare Tunnel API mode is built (connect
    with token + zone, per-app hostnames, `hooks.<zone>`, systemd
-   `bunstation-cloudflared.service` on a VPS), and the per-environment
-   env vars editor is built (encrypted at rest, injected, restart with
-   rollback on failed health); token mode, custom domains, SQLite
-   snapshots/restore remain.
+   `bunstation-cloudflared.service` on a VPS), the per-environment env
+   vars editor is built (encrypted at rest, injected, restart with
+   rollback on failed health), and SQLite data snapshots are built
+   (`VACUUM INTO` before a production release switch, manual snapshots
+   and restore from Settings, last 5 kept per app); token mode, custom
+   domains and scheduled snapshots remain.
 5. **M4 polish.** Runtime upgrade rollout, retention/GC, notifications,
    then blue-green prod deploys as the first post-MVP feature.
 

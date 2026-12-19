@@ -59,8 +59,12 @@ page to reach env vars or tokens.
   actions, the staging deploy form when open, the Versions table with
   promote and rollback, and the Deploys table with an expanding log.
 - **Settings** is configuration: the app spec card (root, entry, health
-  path, staging branch), Env vars, Deploy tokens and the Delete app
-  card at the end, away from the daily controls.
+  path, staging branch), Env vars, Data snapshots, Deploy tokens and the
+  Delete app card at the end, away from the daily controls. Data
+  snapshots lists what Bunstation kept (time, why, SQLite files and size)
+  with a quiet **Take snapshot** action in the section head and a
+  **Restore** action per row; restoring asks in a confirm dialog and
+  reads back as a status line after the restart.
 
 Changing apps resets to Overview. Error banners stay above the active
 panel.

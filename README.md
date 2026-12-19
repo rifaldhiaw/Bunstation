@@ -48,8 +48,8 @@ Working today:
   and write access only to its data directory. Apps and the tunnel keep
   running when the agent restarts and come back after a reboot. Deleting
   an app stops and disables its units and removes their unit and env
-  files; release files and app data stay on disk. Dev machines use local
-  child processes instead.
+  files; release files, snapshots and app data stay on disk. Dev machines
+  use local child processes instead.
 - **Env vars:** per app and environment (`staging` / `production`) in
   the dashboard. Values are encrypted at rest with `secrets.key`,
   injected into the systemd env file (0600) or local child process, and
@@ -59,14 +59,23 @@ Working today:
   environment rewrites its env file and restarts the release; if the
   health check fails, the previous env is restored and the environment
   restarts with it.
+- **SQLite data snapshots:** `VACUUM INTO` copies of every `*.db` in
+  an app's `DATA_DIR`, kept per app (the last 5 by default,
+  `BUNSTATION_SNAPSHOT_RETENTION`). Bunstation takes one
+  automatically before production switches releases, and Settings can
+  take one on demand or restore any snapshot. Restoring stops the
+  running environments, saves the current SQLite files as a
+  `pre-restore` snapshot, replaces them with the snapshot (removing
+  databases created since) and starts the app again on its current
+  releases.
 - **Installer, CI and releases:** `scripts/install.sh` installs pinned
   Bun 1.5.0, cloudflared, the release AOT program file and
   `bunstation.service` on a systemd Linux VPS. GitHub Actions runs checks
   and tests, publishes `linux-x64` and `linux-arm64` AOT assets on `v*`
   tags, and deploys the landing page and installer to GitHub Pages.
 - SQLite control DB (`bun:sqlite`, WAL) with apps, environments,
-  releases, deployments, deploy logs, deploy tokens and the Cloudflare
-  connection.
+  releases, deployments, deploy logs, deploy tokens, data snapshots and
+  the Cloudflare connection.
 - App CRUD; each new app gets `staging` and `production` environments
   with unique loopback ports assigned from `20000–29999`.
 - Deploy tokens scoped to one app and a ref prefix; they deploy to
@@ -92,7 +101,8 @@ Not yet built: SSH tunnel helper, Cloudflare token mode and custom
 domains, runtime upgrades, separate per-env secret files, blue-green
 deploys, release pruning, automatic GitHub webhook creation (add the
 webhook by hand for now), builder user separation (builds run as root in
-the prototype), and live log streaming (polling for now).
+the prototype), scheduled snapshots (Bun.cron) and backups of the agent's
+own DB and env files, and live log streaming (polling for now).
 
 ## Requirements
 
@@ -192,6 +202,7 @@ GitHub webhook is configured. `bun run build` measured 3.4 MB and about
 | `BUNSTATION_CLOUDFLARED`        | `cloudflared`      | cloudflared path; resolved with `Bun.which`, or `/usr/local/bin/cloudflared` in systemd mode     |
 | `BUNSTATION_HEALTH_TIMEOUT_MS`  | `15000`            | how long to wait for `healthPath` after starting a release                                       |
 | `BUNSTATION_COMMAND_TIMEOUT_MS` | `300000`           | timeout for `bun install` and `bun compile`                                                      |
+| `BUNSTATION_SNAPSHOT_RETENTION` | `5`                | SQLite data snapshots kept per app; older ones are pruned                                        |
 
 Do not bind the management port to a public interface; the SSH tunnel is
 its authentication. On a Linux VPS with systemd the agent generates and
@@ -335,6 +346,15 @@ Trust dashboard), custom domains and wildcard hostnames come later.
   the runtime env. Build workspaces are removed when the deploy finishes,
   whether it succeeds or fails. Promoting does not create a new release
   or touch the build workspace.
+- Every `*.db` file under `DATA_DIR` is treated as SQLite: Bunstation
+  snapshots them with `VACUUM INTO` (consistent while the app writes,
+  WAL included) and stores each snapshot under
+  `<BUNSTATION_DATA_DIR>/apps/<app>/snapshots/<snapshotId>/` with a
+  `manifest.json`. Snapshots are taken before a production release
+  switch, from Settings, and before a restore; restoring replaces those
+  `*.db` files in `DATA_DIR` (removing databases created since) and
+  leaves other files alone. Deleting an app leaves releases, snapshots
+  and data on disk.
 
 ## API
 
@@ -356,6 +376,9 @@ also serves the built dashboard for non-`/api/` GETs when
 | `GET`    | `/api/v1/apps/:appId/deploy-tokens`                 | list tokens (no secrets)                                                                                                    |
 | `GET`    | `/api/v1/apps/:appId/env`                           | env vars for staging and production (values decrypted over loopback)                                                        |
 | `PUT`    | `/api/v1/apps/:appId/environments/:env/env`         | replace env vars for one environment (`vars`: `[{ key, value }]`); restarts a live release, rolls back env on failed health |
+| `GET`    | `/api/v1/apps/:appId/snapshots`                     | SQLite data snapshots, newest first (paths and sizes, no file contents)                                                     |
+| `POST`   | `/api/v1/apps/:appId/snapshots`                     | take a manual snapshot of every `*.db` in `DATA_DIR`                                                                        |
+| `POST`   | `/api/v1/apps/:appId/snapshots/:snapshotId/restore` | stop running environments, replace SQLite files with the snapshot and start them again                                      |
 | `DELETE` | `/api/v1/deploy-tokens/:tokenId`                    | revoke token                                                                                                                |
 | `GET`    | `/api/v1/apps/:appId/deployments`                   | list deployments (`?environment=` optional)                                                                                 |
 | `POST`   | `/api/v1/apps/:appId/environments/:env/deployments` | manual deploy from a commit (`ref`, `sha`)                                                                                  |
@@ -407,7 +430,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 60 tests across 13 files, including real compile/run/promote/rollback/env-change, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
+bun test    # 69 tests across 14 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run ui:build       # dev static UI into apps/ui/dist (ui:watch uses this)
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
@@ -438,16 +461,19 @@ build fails.
 .github/workflows/     CI checks/tests, release builds (v* tags), Pages
 apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       deploy tokens, deploy queue, release service, logs,
-                      env vars service, real pipeline, local and systemd
-                      supervisors, GitHub/directory source, GitHub webhook,
-                      static dashboard serving, Cloudflare tunnel service,
-                      local and systemd cloudflared, secrets encryption
+                      env vars service, SQLite data snapshots, real
+                      pipeline, local and systemd supervisors,
+                      GitHub/directory source, GitHub webhook, static
+                      dashboard serving, Cloudflare tunnel service, local
+                      and systemd cloudflared, secrets encryption
 apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       source fetchers, webhook, static UI, versions and
                       promote/rollback, real compile/run/promote/env
-                      apply, secrets, cloudflared, Cloudflare sync, systemd
+                      apply, snapshots and restore, secrets, cloudflared,
+                      Cloudflare sync, systemd
 apps/ui/src/          React 19 dashboard, custom CSS, self-hosted fonts,
-                      Cloudflare connection view, env vars editor
+                      Cloudflare connection view, env vars editor,
+                      snapshots section with restore
 apps/ui/DESIGN.md     dashboard design direction and tokens
 scripts/install.sh    VPS installer: Bun 1.5.0, cloudflared, agent AOT,
                       systemd agent unit, env file
