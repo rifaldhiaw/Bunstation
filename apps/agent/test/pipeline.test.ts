@@ -9,6 +9,7 @@ import { DeployQueue } from "../src/deploy-queue.ts";
 import { EnvVarsService } from "../src/env-vars.ts";
 import { DeployPipeline } from "../src/pipeline.ts";
 import { ReleaseService } from "../src/releases.ts";
+import type { Builder } from "../src/builder.ts";
 import type { RuntimesService } from "../src/runtimes.ts";
 import { SecretBox } from "../src/secrets.ts";
 import { SnapshotsService } from "../src/snapshots.ts";
@@ -62,6 +63,7 @@ function createHarness(
     snapshotRetention?: number;
     releaseRetention?: number;
     runtimes?: RuntimesService;
+    builder?: Builder;
   } = {},
 ): Harness {
   const dataDir = mkdtempSync(join(process.cwd(), ".data-test-"));
@@ -93,6 +95,7 @@ function createHarness(
       commandTimeoutMs: 30000,
       releaseRetention: options.releaseRetention,
       runtimes: options.runtimes,
+      builder: options.builder,
     },
   );
   const queue = new DeployQueue(db, pipeline);
@@ -274,6 +277,49 @@ describe("DeployPipeline", () => {
       const payload = await fetchApp(environment.port);
       expect(payload.releaseId).toBe(releaseId);
       expect(payload.bunVersion).toBe(process.versions.bun);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("runs build commands through the builder and hands the release back to root", async () => {
+    const events: string[] = [];
+    const builder: Builder = {
+      prepareWorkspace: (dir) => {
+        events.push(
+          `workspace:${dir.endsWith("/builds/" + dir.split("/").at(-1))}`,
+        );
+      },
+      prepareReleaseDir: () => {
+        events.push("prepare-release");
+      },
+      finishReleaseDir: () => {
+        events.push("finish-release");
+      },
+      wrap: (command) => {
+        events.push(`wrap:${command[1] ?? ""}`);
+        return ["env", "BUILDER_MARK=1", ...command];
+      },
+      env: () => ({ BUILDER_HOME: "/tmp/builder-home" }),
+      describe: () => "fake builder",
+    };
+    const harness = createHarness(new ByShaSourceFetcher(), { builder });
+    try {
+      const deployment = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: VALID_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      expect(harness.queue.getDeployment(deployment.id)?.status).toBe("live");
+      expect(events).toEqual([
+        "workspace:true",
+        "prepare-release",
+        "wrap:compile",
+        "finish-release",
+      ]);
     } finally {
       await disposeHarness(harness);
     }

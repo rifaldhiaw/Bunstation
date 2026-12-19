@@ -212,8 +212,9 @@ would have to reimplement.
    needed for private repos) and extract with `Bun.Archive`; no `git`
    needed on the VPS. The extracted source goes in a per-deploy temp
    dir; monorepos use the app's `rootDirectory`.
-4. **Install + build.** Run with the pinned Bun binary (as root in the
-   prototype; a separate builder user comes later):
+4. **Install + build.** Run with the pinned Bun binary (as the `builder`
+   user in a capped transient systemd scope on a VPS; the agent user on
+   local dev):
    - `bun install --frozen-lockfile` (global Bun cache, `bun pm cache` is
      shared across apps); skipped when there is no `package.json`.
    - The build command. Zero-config default for a plain Bun server:
@@ -228,6 +229,17 @@ would have to reimplement.
      the deploy gate for free; surface the type error in the deploy log.
    - A build that writes no `app.aot` fails the deploy; the previous
      environment is untouched.
+   - **Builder user (built).** On a systemd VPS, `bun install` and
+     `bun compile` run as a separate `builder` user in a transient
+     systemd scope: `systemd-run --scope --quiet -p MemoryMax=512M -p
+CPUQuota=50% -- setpriv --reuid=<uid> --regid=<gid> --init-groups
+--no-new-privs -- <command>` (`builder.ts`). The agent creates the
+     user on first use, chowns the workspace and release dir to it, and
+     gives the commands a builder HOME/TMPDIR/Bun cache
+     (`<dataDir>/builder` by default); after compile it chowns the
+     release dir back to root so the app cannot write it. Local dev
+     machines build as the agent user; `BUNSTATION_BUILDER_USER=off`
+     disables it.
 5. **Release.** Move `app.aot`, assets and `manifest.json` into
    `/var/lib/bunstation/apps/<app>/releases/<id>/`; record it in the
    control DB. The release directory is root-owned and read-only to the
@@ -574,11 +586,14 @@ routing come later, once the tunnel path is solid.
   secret from the dashboard connection, are encrypted at rest with the
   agent's `secrets.key` (AES-256-GCM, 0600) and never returned by the
   API.
-- Builds run as root in the prototype (a separate `builder` user is not
-  built yet); each app runs as its own unprivileged `app-<name>` user in
-  a systemd unit with `ProtectSystem=strict`, `ProtectHome=yes`,
-  `NoNewPrivileges=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, write
-  access only to its `DATA_DIR`, and cgroup memory/CPU caps.
+- Builds run as the separate `builder` user in a transient systemd
+  scope with `MemoryMax=512M` and `CPUQuota=50%` on a systemd VPS (the
+  agent user on dev machines), so they cannot starve running apps and
+  release dirs go back to root ownership; each app runs as its own
+  unprivileged `app-<name>` user in a systemd unit with
+  `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`,
+  `PrivateTmp=yes`, `PrivateDevices=yes`, write access only to its
+  `DATA_DIR`, and cgroup memory/CPU caps.
 - Env files are 0600 root-owned; systemd reads them before dropping
   privileges. App env values are encrypted in the control DB with
   `secrets.key` and returned only through the loopback management API.
@@ -626,8 +641,8 @@ routing come later, once the tunnel path is solid.
    scheduled snapshots and cleanup are built (`Bun.cron`,
    `BUNSTATION_SNAPSHOT_CRON` / `BUNSTATION_CLEANUP_CRON`).
 5. **M4 polish.** Agent DB backups remain; notifications, runtime
-   upgrade rollout, scheduled snapshots/cleanup and blue-green prod
-   deploys are built. Release pruning is built (last 5 per app,
+   upgrade rollout, scheduled snapshots/cleanup, builder user
+   separation and blue-green prod deploys are built. Release pruning is built (last 5 per app,
    `BUNSTATION_RELEASE_RETENTION`; live and in-flight releases kept).
 
 Leave out of v1: container runtimes, managed database addons, direct

@@ -73,6 +73,16 @@ Working today:
   Cloudflare account can be pointed at an app's staging or production
   environment; the tunnel routes the hostname and the CNAME is created
   in that zone.
+- **Builder user separation:** on a systemd VPS, builds run as a
+  separate `builder` user in a transient systemd scope with
+  `MemoryMax=512M` and `CPUQuota=50%` (`setpriv` drops privileges and
+  sets no-new-privs). The agent creates the user on first build, gives
+  the build workspace and release dir to `builder` while `bun install`
+  and `bun compile` run with its own home and Bun cache, then hands the
+  release dir back to root so it is read-only to the app. Local dev
+  machines build as the agent user; `BUNSTATION_BUILDER_USER=off` turns
+  it off on a VPS, and `BUNSTATION_BUILDER_HOME` moves the builder home
+  (default `<dataDir>/builder`).
 - **Runtime upgrades:** **Runtime** in the dashboard lists the Bun
   versions installed for builds. Installing a version downloads
   `bun-<os>-<arch>.zip` and `SHASUMS256.txt` from the Bun GitHub
@@ -164,8 +174,7 @@ Working today:
   returns the stored lines; deployment status still polls while a deploy
   runs.
 
-Not yet built: SSH tunnel helper, separate per-env secret files,
-builder user separation (builds run as root in the prototype) and
+Not yet built: SSH tunnel helper, separate per-env secret files and
 backups of the agent's own DB and env files.
 
 ## Requirements
@@ -270,6 +279,8 @@ oRPC contract and handlers included.
 | `BUNSTATION_CLEANUP_CRON`       | `30 3 * * *`                                                | `Bun.cron` schedule for pruning old snapshots and orphaned snapshot dirs; `off` disables it                                     |
 | `BUNSTATION_RELEASE_RETENTION`  | `5`                                                         | releases kept per app; older ones are pruned unless live or in flight                                                           |
 | `BUNSTATION_BUN_VERSIONS_DIR`   | `/opt/bun/versions` (`systemd`) or `<dataDir>/bun/versions` | where installed Bun runtimes live; each version is `<dir>/<version>/bun                                                         |
+| `BUNSTATION_BUILDER_USER`       | `builder` (`systemd` only)                                  | run builds as this user in a capped transient systemd scope; `off` builds as the agent user                                     |
+| `BUNSTATION_BUILDER_HOME`       | `<dataDir>/builder`                                         | builder user's HOME, TMPDIR and Bun cache directory                                                                             |
 
 Do not bind the management port to a public interface; the SSH tunnel is
 its authentication. On a Linux VPS with systemd the agent generates and
@@ -540,7 +551,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 106 tests across 21 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, Bun runtime installs/rebuilds and removal checks with fake downloads, failed deploy notifications with a fake webhook, and systemd unit generation with a fake runner
+bun test    # 109 tests across 22 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, Bun runtime installs/rebuilds and removal checks with fake downloads, failed deploy notifications with a fake webhook, the systemd builder wrapper, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
@@ -574,7 +585,8 @@ apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       pipeline, in-agent front door for blue-green
                       production, Bun.cron snapshot/cleanup schedules,
                       Bun runtime installs and rebuilds, failed deploy
-                      notifications, local and systemd supervisors,
+                      notifications, systemd builder user sandbox, local
+                      and systemd supervisors,
                       GitHub/directory source, GitHub webhook, static
                       dashboard serving, oRPC OpenAPI handlers for the
                       management and deploy APIs, GitHub webhook service,
@@ -584,7 +596,8 @@ apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       source fetchers, webhook, static UI, versions,
                       promote/rollback and release pruning, blue-green
                       flips and the front door, scheduled snapshots,
-                      runtime installs, notifications, real
+                      runtime installs, notifications, builder wrapper,
+                      real
                       compile/run/promote/env apply, snapshots and
                       restore, secrets, cloudflared, Cloudflare sync,
                       GitHub webhook sync (fake GitHub API), systemd

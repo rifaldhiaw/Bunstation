@@ -74,6 +74,13 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       (`BUNSTATION_CLEANUP_CRON`, default `30 3 * * *`); either can be
       set to `off`, failures are logged, and the snapshots table CHECK
       migrates existing DBs (`schedules.ts`, `snapshots.ts` `cleanup`).
+- [x] Builder user separation: on a systemd VPS, `bun install` and
+      `bun compile` run as a separate `builder` user in a transient
+      systemd scope with `MemoryMax`/`CPUQuota` (`systemd-run --scope` + `setpriv`), with its own HOME/TMPDIR/Bun cache; the agent
+      creates the user on first build, chowns the workspace and release
+      dir to it, and hands the release dir back to root after compile.
+      Local dev builds as the agent user; `BUNSTATION_BUILDER_USER=off`
+      disables it (`builder.ts`).
 - [x] Runtime upgrades: install Bun versions under
       `<versionsDir>/<version>/bun` (`/opt/bun/versions` on systemd,
       `<dataDir>/bun/versions` on dev) from the GitHub release zip after
@@ -167,10 +174,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Roadmap leftovers
 
-- [ ] Builder user separation: builds run as root in the prototype; run
-      `bun install` and `bun compile` as a separate `builder` user in a
-      transient systemd scope with memory/CPU caps (design "Deploy
-      pipeline", "Security model").
 - [ ] SSH tunnel helper / local CLI that opens the tunnel or talks JSON
       to the agent (design "Dashboard and first-run DX").
 - [ ] Backups of the agent's own DB and
