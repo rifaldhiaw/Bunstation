@@ -65,7 +65,7 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
   }
 
   return (
-    <Dialog open={open} onClose={onClose} labelledBy="new-app-title">
+    <Dialog open={open} onClose={onClose} labelledBy="new-app-title" wide>
       <form
         className="dialog-form"
         onSubmit={(event) => void handleSubmit(event)}
@@ -82,44 +82,44 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
         </header>
 
         <div className="dialog-body">
-          <label className="field">
-            <span className="field__label">App name</span>
-            <input
-              className="field__input"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="api"
-              autoFocus
-              required
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-            />
-            <span className="field__hint">
-              Lowercase letters, digits and dashes. Used for folders and process
-              names.
-            </span>
-          </label>
+          <div className="dialog-grid">
+            <label className="field">
+              <span className="field__label">App name</span>
+              <input
+                className="field__input"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="api"
+                autoFocus
+                required
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <span className="field__hint">
+                Lowercase letters, digits and dashes. Used for folders and
+                process names.
+              </span>
+            </label>
 
-          <label className="field">
-            <span className="field__label">Repo URL</span>
-            <input
-              className="field__input"
-              value={repoUrl}
-              onChange={(event) => setRepoUrl(event.target.value)}
-              placeholder="https://github.com/owner/repo"
-              required
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-            />
-            <span className="field__hint">
-              Public repos work without a token. Set BUNSTATION_GITHUB_TOKEN on
-              the agent for private repos.
-            </span>
-          </label>
+            <label className="field">
+              <span className="field__label">Repo URL</span>
+              <input
+                className="field__input"
+                value={repoUrl}
+                onChange={(event) => setRepoUrl(event.target.value)}
+                placeholder="https://github.com/owner/repo"
+                required
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <span className="field__hint">
+                Public repos work without a token. Set BUNSTATION_GITHUB_TOKEN
+                on the agent for private repos.
+              </span>
+            </label>
 
-          <div className="field-row">
             <label className="field">
               <span className="field__label">Root directory</span>
               <input
@@ -135,6 +135,7 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
                 Optional folder inside the repo to build from.
               </span>
             </label>
+
             <label className="field">
               <span className="field__label">Entry file</span>
               <input
@@ -150,40 +151,40 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
                 Optional. Empty detects package.json or a common entry.
               </span>
             </label>
+
+            <label className="field">
+              <span className="field__label">Health path</span>
+              <input
+                className="field__input mono"
+                value={healthPath}
+                onChange={(event) => setHealthPath(event.target.value)}
+                placeholder="/"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <span className="field__hint">
+                The path that must return 2xx before a deploy goes live.
+              </span>
+            </label>
+
+            <label className="field">
+              <span className="field__label">Staging branch</span>
+              <input
+                className="field__input"
+                value={stagingBranch}
+                onChange={(event) => setStagingBranch(event.target.value)}
+                placeholder="main"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <span className="field__hint">
+                GitHub pushes to this branch deploy to staging. Production is
+                promoted in the dashboard.
+              </span>
+            </label>
           </div>
-
-          <label className="field">
-            <span className="field__label">Health path</span>
-            <input
-              className="field__input mono"
-              value={healthPath}
-              onChange={(event) => setHealthPath(event.target.value)}
-              placeholder="/"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-            />
-            <span className="field__hint">
-              The path that must return 2xx before a deploy goes live.
-            </span>
-          </label>
-
-          <label className="field">
-            <span className="field__label">Staging branch</span>
-            <input
-              className="field__input"
-              value={stagingBranch}
-              onChange={(event) => setStagingBranch(event.target.value)}
-              placeholder="main"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-            />
-            <span className="field__hint">
-              GitHub pushes to this branch deploy to staging. Production is
-              promoted in the dashboard.
-            </span>
-          </label>
 
           {error ? (
             <p className="form-error" role="alert">

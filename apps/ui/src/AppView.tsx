@@ -54,6 +54,7 @@ export function AppView({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [tab, setTab] = useState<"overview" | "settings">("overview");
 
   const appId = app.id;
 
@@ -86,6 +87,7 @@ export function AppView({
     setDeleteOpen(false);
     setDeleteError(null);
     setDeleting(false);
+    setTab("overview");
     void load();
   }, [load]);
 
@@ -181,154 +183,232 @@ export function AppView({
           <h1 className="app-title">{app.name}</h1>
           <p className="app-repo">{app.repoUrl}</p>
         </div>
-        <button
-          type="button"
-          className="btn btn--quiet btn--danger-text"
-          onClick={() => {
-            setDeleteError(null);
-            setDeleteOpen(true);
-          }}
-        >
-          Delete app
-        </button>
       </header>
 
-      <dl className="app-spec">
-        <SpecItem
-          label="Root"
-          value={app.rootDirectory ?? "Repository root"}
-          mono={app.rootDirectory !== null}
-        />
-        <SpecItem
-          label="Entry"
-          value={app.entry ?? "Auto-detected"}
-          mono={app.entry !== null}
-        />
-        <SpecItem label="Health path" value={app.healthPath} mono />
-        <SpecItem label="Staging branch" value={app.stagingBranch} mono />
-      </dl>
+      <div className="app-tabs" role="group" aria-label="App sections">
+        <button
+          type="button"
+          className="app-tab"
+          data-active={tab === "overview"}
+          aria-pressed={tab === "overview"}
+          onClick={() => setTab("overview")}
+        >
+          Overview
+        </button>
+        <button
+          type="button"
+          className="app-tab"
+          data-active={tab === "settings"}
+          aria-pressed={tab === "settings"}
+          onClick={() => setTab("settings")}
+        >
+          Settings
+        </button>
+      </div>
 
       {error ? (
         <ErrorBanner message={error} onRetry={() => void load()} />
       ) : null}
 
-      <section className="env-section" aria-label="Environments">
-        <div className="env-grid">
-          {stagingEnvironment ? (
-            <EnvironmentStrip
-              environment={stagingEnvironment}
-              latestDeployment={
-                deployments?.find(
-                  (deployment) => deployment.environment === "staging",
-                ) ?? null
-              }
-              hostname={
-                zoneName !== null
-                  ? publicHostname(app.name, "staging", zoneName)
-                  : null
-              }
-              actionLabel={
-                deployOpen ? "Close staging deploy form" : "Deploy to staging"
-              }
-              actionExpanded={deployOpen}
-              onAction={() => setDeployOpen((current) => !current)}
-            />
-          ) : null}
-          {productionEnvironment ? (
-            <EnvironmentStrip
-              environment={productionEnvironment}
-              latestDeployment={
-                deployments?.find(
-                  (deployment) => deployment.environment === "production",
-                ) ?? null
-              }
-              hostname={
-                zoneName !== null
-                  ? publicHostname(app.name, "production", zoneName)
-                  : null
-              }
-              actionLabel={productionActionLabel(
-                versions,
-                promoteCandidate,
-                stagingEnvironment,
-              )}
-              actionDisabled={promoteCandidate === null}
-              onAction={() => {
-                if (promoteCandidate === null) return;
-                setPromotionError(null);
-                setPendingPromotion({
-                  version: promoteCandidate,
-                  action: "promote",
-                });
-              }}
-            />
-          ) : null}
-        </div>
+      {tab === "overview" ? (
+        <div className="app-panel" role="region" aria-label="Overview">
+          <section className="env-section" aria-labelledby="env-section-title">
+            <div className="section-head">
+              <div>
+                <h2 id="env-section-title" className="section-title">
+                  Environments
+                </h2>
+                <p className="section-note">
+                  Staging is your preview: push to main and it builds there.
+                  Production is public, and only moves when you promote a
+                  release that is live on staging.
+                </p>
+              </div>
+            </div>
+            <div className="env-grid">
+              {stagingEnvironment ? (
+                <EnvironmentStrip
+                  environment={stagingEnvironment}
+                  latestDeployment={
+                    deployments?.find(
+                      (deployment) => deployment.environment === "staging",
+                    ) ?? null
+                  }
+                  hostname={
+                    zoneName !== null
+                      ? publicHostname(app.name, "staging", zoneName)
+                      : null
+                  }
+                  actionLabel={
+                    deployOpen
+                      ? "Close staging deploy form"
+                      : "Deploy to staging"
+                  }
+                  actionExpanded={deployOpen}
+                  onAction={() => setDeployOpen((current) => !current)}
+                />
+              ) : null}
+              {productionEnvironment ? (
+                <EnvironmentStrip
+                  environment={productionEnvironment}
+                  latestDeployment={
+                    deployments?.find(
+                      (deployment) => deployment.environment === "production",
+                    ) ?? null
+                  }
+                  hostname={
+                    zoneName !== null
+                      ? publicHostname(app.name, "production", zoneName)
+                      : null
+                  }
+                  actionLabel={productionActionLabel(
+                    versions,
+                    promoteCandidate,
+                    stagingEnvironment,
+                  )}
+                  actionDisabled={promoteCandidate === null}
+                  onAction={() => {
+                    if (promoteCandidate === null) return;
+                    setPromotionError(null);
+                    setPendingPromotion({
+                      version: promoteCandidate,
+                      action: "promote",
+                    });
+                  }}
+                />
+              ) : null}
+            </div>
 
-        {deployOpen && stagingEnvironment ? (
-          <DeployForm
-            key="staging"
-            app={app}
-            environment={stagingEnvironment}
-            initialSha={stagingSha}
-            onCancel={() => setDeployOpen(false)}
-            onQueued={handleQueued}
+            {deployOpen && stagingEnvironment ? (
+              <DeployForm
+                key="staging"
+                app={app}
+                environment={stagingEnvironment}
+                initialSha={stagingSha}
+                onCancel={() => setDeployOpen(false)}
+                onQueued={handleQueued}
+              />
+            ) : null}
+          </section>
+
+          <VersionsSection
+            versions={versions}
+            onAction={(version, action) => {
+              setPromotionError(null);
+              setPendingPromotion({ version, action });
+            }}
           />
-        ) : null}
-      </section>
 
-      <EnvSection app={app} />
+          <section className="sheet-section">
+            <div className="section-head">
+              <div>
+                <h2 className="section-title">Deploys</h2>
+                <p className="section-note">
+                  Newest first. Open a row to read its log.
+                </p>
+              </div>
+            </div>
 
-      <VersionsSection
-        versions={versions}
-        onAction={(version, action) => {
-          setPromotionError(null);
-          setPendingPromotion({ version, action });
-        }}
-      />
-
-      <section className="sheet-section">
-        <div className="section-head">
-          <div>
-            <h2 className="section-title">Deploys</h2>
-            <p className="section-note">
-              Newest first. Open a row to read its log.
-            </p>
-          </div>
+            {deployments === null ? (
+              <p className="loading-note">Reading deploys...</p>
+            ) : (
+              <DeploymentsTable
+                deployments={deployments}
+                expandedId={expandedId}
+                onToggle={(deploymentId) =>
+                  setExpandedId((current) =>
+                    current === deploymentId ? null : deploymentId,
+                  )
+                }
+              />
+            )}
+          </section>
         </div>
+      ) : (
+        <div className="app-panel" role="region" aria-label="Settings">
+          <section className="sheet-section" aria-labelledby="settings-title">
+            <div className="section-head">
+              <div>
+                <h2 id="settings-title" className="section-title">
+                  App settings
+                </h2>
+                <p className="section-note">
+                  How Bunstation builds {app.name} and checks that it is
+                  healthy.
+                </p>
+              </div>
+            </div>
+            <dl className="app-spec">
+              <SpecItem
+                label="Root"
+                value={app.rootDirectory ?? "Repository root"}
+                mono={app.rootDirectory !== null}
+              />
+              <SpecItem
+                label="Entry"
+                value={app.entry ?? "Auto-detected"}
+                mono={app.entry !== null}
+              />
+              <SpecItem label="Health path" value={app.healthPath} mono />
+              <SpecItem label="Staging branch" value={app.stagingBranch} mono />
+            </dl>
+          </section>
 
-        {deployments === null ? (
-          <p className="loading-note">Reading deploys...</p>
-        ) : (
-          <DeploymentsTable
-            deployments={deployments}
-            expandedId={expandedId}
-            onToggle={(deploymentId) =>
-              setExpandedId((current) =>
-                current === deploymentId ? null : deploymentId,
+          <EnvSection app={app} />
+
+          <TokensSection
+            app={app}
+            tokens={tokens}
+            onTokenCreated={(token) =>
+              setTokens((current) => [
+                token,
+                ...(current ?? []).filter((item) => item.id !== token.id),
+              ])
+            }
+            onTokenRevoked={(token) =>
+              setTokens((current) =>
+                (current ?? []).map((item) =>
+                  item.id === token.id ? token : item,
+                ),
               )
             }
           />
-        )}
-      </section>
 
-      <TokensSection
-        app={app}
-        tokens={tokens}
-        onTokenCreated={(token) =>
-          setTokens((current) => [
-            token,
-            ...(current ?? []).filter((item) => item.id !== token.id),
-          ])
-        }
-        onTokenRevoked={(token) =>
-          setTokens((current) =>
-            (current ?? []).map((item) =>
-              item.id === token.id ? token : item,
-            ),
-          )
-        }
-      />
+          <section className="sheet-section" aria-labelledby="danger-title">
+            <div className="section-head">
+              <div>
+                <h2 id="danger-title" className="section-title">
+                  Delete app
+                </h2>
+                <p className="section-note">
+                  This removes the app, its environments, deploys and tokens
+                  from the control DB. Release files and app data under .data
+                  stay on disk.
+                </p>
+              </div>
+            </div>
+            <div className="danger-card">
+              <div>
+                <p className="danger-card__title">Delete {app.name}</p>
+                <p className="danger-card__body">
+                  The app leaves the dashboard for good. Its release files and
+                  data stay where they are on the VPS.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn--danger"
+                onClick={() => {
+                  setDeleteError(null);
+                  setDeleteOpen(true);
+                }}
+              >
+                Delete app
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
       <Dialog
         open={pendingPromotion !== null}

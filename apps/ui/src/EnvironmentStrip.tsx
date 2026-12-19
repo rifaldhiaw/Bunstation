@@ -5,6 +5,7 @@ import {
   shortId,
   shortSha,
 } from "./format.ts";
+import { EyeIcon, GlobeIcon } from "./icons.tsx";
 
 interface EnvironmentStripProps {
   environment: Environment;
@@ -30,56 +31,70 @@ export function EnvironmentStrip({
       (environment.releaseId !== null ? "live" : null),
   );
   const title = environmentTitle(environment.name);
+  const staging = environment.name === "staging";
+  const actionClass =
+    !staging && !actionDisabled
+      ? "btn btn--primary env-strip__action"
+      : "btn btn--quiet env-strip__action";
 
   return (
     <article className="env-strip" data-env={environment.name}>
-      <div className="env-strip__stub">
-        <span className="env-strip__platform">{title}</span>
-        <div className="env-strip__state">
+      <header className="env-strip__head">
+        <div className="env-strip__heading">
+          <h3 className="env-strip__platform">{title}</h3>
+          {staging ? (
+            <span className="env-sign env-sign--preview">
+              <EyeIcon />
+              Preview
+            </span>
+          ) : (
+            <span className="env-sign env-sign--public">
+              <GlobeIcon />
+              Public
+            </span>
+          )}
+        </div>
+        <span className="env-strip__state">
           <span className="lamp" data-tone={status.tone} aria-hidden="true" />
-          <span className="env-strip__status" data-tone={status.tone}>
+          <span className="status-text" data-tone={status.tone}>
             {status.label}
           </span>
-        </div>
+        </span>
+      </header>
+
+      <div className="env-strip__facts">
+        {hostname ? (
+          <p className="env-strip__hostname">{hostname}</p>
+        ) : null}
+        <p className="env-strip__meta mono">
+          <span>127.0.0.1:{environment.port}</span>
+          <span>
+            {environment.releaseId !== null ? (
+              <>
+                release <strong>{shortId(environment.releaseId)}</strong>
+              </>
+            ) : (
+              "no release yet"
+            )}
+          </span>
+        </p>
+        {latestDeployment ? (
+          <p className="env-strip__latest">
+            Deploy <span className="mono">{shortId(latestDeployment.id)}</span>{" "}
+            at <span className="mono">{shortSha(latestDeployment.sha)}</span>
+          </p>
+        ) : null}
       </div>
 
-      <div className="env-strip__body">
-        <div className="env-strip__top">
-          <div className="env-strip__facts">
-            {hostname ? (
-              <p className="env-strip__hostname">{hostname}</p>
-            ) : null}
-            <p className="env-strip__port">127.0.0.1:{environment.port}</p>
-            <p className="env-strip__release">
-              {environment.releaseId !== null ? (
-                <>
-                  Release{" "}
-                  <span className="mono">{shortId(environment.releaseId)}</span>
-                </>
-              ) : (
-                "No release yet"
-              )}
-            </p>
-          </div>
-          {latestDeployment ? (
-            <p className="env-strip__latest">
-              Deploy{" "}
-              <span className="mono">{shortId(latestDeployment.id)}</span> at{" "}
-              <span className="mono">{shortSha(latestDeployment.sha)}</span>
-            </p>
-          ) : null}
-        </div>
-
-        <button
-          type="button"
-          className="btn btn--quiet env-strip__action"
-          onClick={onAction}
-          disabled={actionDisabled}
-          aria-expanded={actionExpanded}
-        >
-          {actionLabel}
-        </button>
-      </div>
+      <button
+        type="button"
+        className={actionClass}
+        onClick={onAction}
+        disabled={actionDisabled}
+        aria-expanded={actionExpanded}
+      >
+        {actionLabel}
+      </button>
     </article>
   );
 }

@@ -8,7 +8,7 @@ import { CloudflareView } from "./CloudflareView.tsx";
 import { errorMessage } from "./format.ts";
 import { StationMark } from "./icons.tsx";
 import { NewAppDialog } from "./NewAppDialog.tsx";
-import { Rail } from "./Rail.tsx";
+import { TopBar } from "./TopBar.tsx";
 
 type View = "apps" | "activity" | "cloudflare";
 
@@ -118,7 +118,7 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <Rail
+      <TopBar
         meta={meta}
         apps={apps}
         selectedAppId={selectedAppId}
@@ -209,7 +209,8 @@ function EmptyStation({ onNewApp }: { onNewApp: () => void }) {
       <h1 className="empty-station__title">No apps on this station</h1>
       <p className="empty-station__body">
         Add a GitHub repo and Bunstation builds it with Bun 1.5, then runs it on
-        this VPS. Push to main for staging, or push a tag for production.
+        this VPS. Push to main for staging, then promote it to production when
+        staging looks right.
       </p>
       <button type="button" className="btn btn--primary" onClick={onNewApp}>
         Add your first app

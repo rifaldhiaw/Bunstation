@@ -5,10 +5,17 @@ interface DialogProps {
   open: boolean;
   onClose: () => void;
   labelledBy: string;
+  wide?: boolean;
   children: ReactNode;
 }
 
-export function Dialog({ open, onClose, labelledBy, children }: DialogProps) {
+export function Dialog({
+  open,
+  onClose,
+  labelledBy,
+  wide = false,
+  children,
+}: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -21,7 +28,7 @@ export function Dialog({ open, onClose, labelledBy, children }: DialogProps) {
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className={wide ? "modal modal--wide" : "modal"}
       aria-labelledby={labelledBy}
       onClose={onClose}
       onMouseDown={(event) => {

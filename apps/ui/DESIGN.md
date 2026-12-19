@@ -1,103 +1,160 @@
 # Bunstation dashboard design
 
-The dashboard is the signal box for a small deployment station: apps sit
-on platforms (staging and production), each deploy is an arrival or
-departure, and the ports, refs and logs are the timetable.
+The dashboard and the landing page in `site/` share one identity: the
+one-person studio. The dashboard is the working side of the same tool, so
+it uses the same paper, ink, tangerine signal and rounded forms as the
+page, not a separate admin look.
 
 ## Who it is for and what it must do
 
 A solo developer running several Bun apps on one VPS. The job: see what
-is live on which port, deploy a commit to staging or production, read the
-build log, manage deploy tokens, and recover quickly when a deploy fails.
-It is used through an SSH tunnel, so it is a focused control desk, not a
-marketing page.
+is live on which port, deploy a commit to staging, promote that release
+to production, read the build log, manage env vars and deploy tokens, and
+recover quickly when a deploy fails. It is used through an SSH tunnel,
+so it is a focused control desk, not a marketing page.
 
-## Direction: signal-box timetable, not a SaaS card grid
+## Direction: top bar, paper sheet, clear sides
 
-The brief is Bun-only and VPS-only, so the visual language comes from
-railway signal boxes and printed timetable tickets rather than containers
-or cloud dashboards.
+- **Ground:** paper `#f3f4ef`, flat, with the working sheet on white
+  rounded cards. No dot grid, no cream, no gradient washes.
+- **Top bar:** a slim sticky bar on paper with a hairline below it, max
+  1240px and aligned with the sheet. The ink and tangerine mark and the
+  wordmark sit at the left; the app switcher pill next to them shows the
+  current app, the two release dots (gray for staging, green for
+  production) and a chevron. On the right are **Activity**,
+  **Cloudflare** with its connection dot, and the orange **New app**
+  pill. There is no permanent side column, so the sheet gets the full
+  width.
+- **Switcher menu:** opening the pill drops a white rounded popover with
+  the app list (the active row in paper), **New app**, a Station section
+  with **Activity** and **Cloudflare**, and the station plate (Bun,
+  control port, deploy API port). It closes on a click outside, on
+  Escape (which returns focus to the trigger), or when a choice is made.
+  On narrow screens it becomes a fixed sheet under the bar and is the
+  way to reach the station links.
+- **Signals:** orange is reserved for actions that move something (New
+  app, promote, deploy, create, save) and for focus rings. Green marks
+  health: live lamps, the production edge and the Public sign. Amber is
+  for building, red for failed, gray for queued, superseded and never.
+- **Environments are the one bold pair:** staging is a dashed gray card
+  with an outlined **Preview** sign (eye); production is a green-edged
+  card with a green left marker and a solid green **Public** sign
+  (globe). Each card shows the hostname when Cloudflare is connected,
+  the loopback port and release, the latest deploy, and a full-width
+  action: **Deploy to staging** is quiet, **Promote staging release**
+  turns orange when a staging release can move to production.
+- **Quiet everywhere else:** tables, white cards with hairline rules and
+  pill controls do the work. Logs and the revealed token value are the
+  only dark blocks, like the log in the landing page demo.
 
-- **Ground:** cool blue-grey board `#eaf0f0` with a faint dot grid; it
-  reads like drafting paper without turning the whole page cream.
-- **Structure:** a dark ink rail for the station and apps, a light working
-  sheet for the app. The environment strips are the one bold element:
-  rectangular tickets with a stub, a dashed perforation, a platform name
-  in Barlow Condensed and a status lamp. Staging is a pale amber stub;
-  production is an ink stub.
-- **Quiet everywhere else:** tables, rules and small controls do the
-  work. No gradient washes, no uniform rounded cards, no soft card
-  shadow, no all-caps eyebrow labels, no `A · B · C` meta strings.
+## App page: two tabs, nothing buried
+
+The app header is the name and repo. Under it, **Overview** and
+**Settings** sit as pill tabs in a sticky bar just below the top bar,
+with a blurred paper backdrop, so they stay reachable while a long log
+or token table scrolls. There is no need to scroll to the bottom of the
+page to reach env vars or tokens.
+
+- **Overview** is the daily screen: the two environment cards and their
+  actions, the staging deploy form when open, the Versions table with
+  promote and rollback, and the Deploys table with an expanding log.
+- **Settings** is configuration: the app spec card (root, entry, health
+  path, staging branch), Env vars, Deploy tokens and the Delete app
+  card at the end, away from the daily controls.
+
+Changing apps resets to Overview. Error banners stay above the active
+panel.
+
+## Dialogs
+
+Dialogs are native `<dialog>` elements with a blurred backdrop and one
+scroll region: the dialog clips its overflow and the body scrolls. The
+**Add an app** dialog is wide (`860px`) and lays its six fields out in
+two columns on wide screens (name and repo first, then root and entry,
+then health path and staging branch), so it fits without scrolling; on
+narrow screens it becomes one column and only the body scrolls. Confirm
+dialogs (promote, delete, disconnect) stay `560px`.
 
 ## Tokens
 
-| Token            | Value     | Use                                       |
-| ---------------- | --------- | ----------------------------------------- |
-| `--ink`          | `#13252e` | text, borders, primary buttons            |
-| `--ink-strong`   | `#0b1a21` | rail edge and primary hover               |
-| `--ink-soft`     | `#4b5f69` | secondary text                            |
-| `--board`        | `#eaf0f0` | page ground                               |
-| `--sheet`        | `#fbfcfb` | working sheet, strips, dialogs            |
-| `--rail`         | `#11232c` | rail, production stub, logs               |
-| `--line`         | `#cfd9db` | soft dividers                             |
-| `--line-strong`  | `#9db0b5` | controls and table header rules           |
-| `--signal`       | `#e4572e` | focus ring, active app marker, brand lamp |
-| `--staging-stub` | `#f2e3c3` | staging ticket stub                       |
-| `--live`         | `#19735b` | live status                               |
-| `--building`     | `#c2541e` | building and activating lamps             |
-| `--building-ink` | `#9e4018` | building text on light                    |
-| `--failed`       | `#ad342a` | failed status and errors                  |
-| `--queued`       | `#4a6170` | queued status                             |
-| `--danger`       | `#a8332a` | destructive actions                       |
+| Token             | Value     | Use                                        |
+| ----------------- | --------- | ------------------------------------------ |
+| `--paper`         | `#f3f4ef` | page ground, active app row               |
+| `--white`         | `#ffffff` | top bar menu, cards, tables, inputs        |
+| `--ink`           | `#12130f` | text, headings, active pills               |
+| `--ink-2`         | `#55594f` | secondary text                             |
+| `--ink-3`         | `#6e7267` | hints, table heads, labels, station plate  |
+| `--line`          | `#e0e3d9` | soft dividers inside cards                 |
+| `--line-2`        | `#c6cabb` | control borders, staging dashed edge       |
+| `--signal`        | `#ff5a2a` | primary actions, focus ring, brand mark    |
+| `--signal-deep`   | `#e84313` | link hovers and underlines on light        |
+| `--night`         | `#10140f` | logs and the revealed token value          |
+| `--cream`         | `#eef0e6` | text on night, inverted pills              |
+| `--cream-2`       | `#9aa294` | secondary text on night                    |
+| `--live`          | `#1a7f52` | live status, production edge, Public sign  |
+| `--live-bright`   | `#7fe3ab` | live lamps and dots on night               |
+| `--building`      | `#d97706` | building lamps                             |
+| `--building-ink`  | `#b4530a` | building text on light                     |
+| `--queued`        | `#6b7280` | queued status                              |
+| `--failed`        | `#c3352b` | failed status and errors                   |
+| `--danger`        | `#c3352b` | destructive buttons                        |
+| `--superseded`    | `#6e7267` | superseded and never statuses on light     |
+| `--never`         | `#8d9185` | never-deployed lamp                        |
 
 Type:
 
-- **Barlow Condensed** 600/700 for app names, section titles, status
-  words, dialog titles and the wordmark. It is signage type, not a
-  neutral body face.
-- **Barlow** 400/500/600 for body, labels, buttons and hints.
+- **Bricolage Grotesque** 200–800 for the wordmark, app and view titles,
+  section titles, environment names, dialog titles and the brand mark.
+  It is the voice of the product, not a neutral admin face.
+- **Instrument Sans** 400–700 for body, labels, buttons, table cells and
+  hints.
 - **JetBrains Mono** 400/500 for ports, refs, SHAs, tokens, release IDs
   and logs.
-- Self-hosted Latin WOFF2 files in `src/fonts` (Barlow and JetBrains Mono
-  are SIL Open Font License); no external font requests, so the dashboard
-  works offline through an SSH tunnel.
+- Self-hosted Latin WOFF2 files in `src/fonts` with their SIL Open Font
+  License texts; no external font requests, so the dashboard works
+  offline through an SSH tunnel.
 
 ## Layout
 
-Desktop is a 264px rail plus a working sheet, max 1240px wide. The rail
-holds the wordmark and tagline, **New app**, the app list with staging
-and production release markers, **Activity**, and the station plate with
-Bun and port versions. The sheet holds the app header and spec, the two
-environment strips (staging deploy, promotion to production), the
-staging deploy form, the Versions list with promote and rollback, the
-deploys table with an expanding log, and the deploy tokens section with
-a reveal ticket. **Activity** is a global newest-first deploy table; app
-names open the app.
+The window is one column: a sticky top bar over a working sheet, max
+1240px wide, sharing the same gutter. The bar holds the mark and
+wordmark, the app switcher and its popover, then Activity, Cloudflare
+and New app. The sheet holds the app header, the sticky
+Overview/Settings tabs and the active panel. **Activity** is a global
+newest-first deploy table; **Cloudflare** holds the connect form or the
+zone plate, hostnames table and deploy ingress.
 
-Below 900px the rail becomes a top strip: brand and **New app** in one
-row, apps as a horizontal chip row, **Activity** and the station plate
-in the footer. Strips, specs, deploy fields and token fields stack;
-below 520px the strip stub becomes a horizontal header. Nothing relies
-on hover.
+Below 1020px the environment cards stack. Below 900px the bar is 56px
+and the gutter 16px. Below 720px Activity and Cloudflare fold into the
+switcher menu, the switcher takes the remaining width, its menu becomes
+a fixed sheet 12px from each side under the bar, and New app becomes a
+36px icon button; below 380px the wordmark hides to keep the switcher
+room. Tables scroll inside their rounded card; forms go single column;
+dialogs fit the viewport.
 
 ## Motion, focus and voice
 
 - The only repeating motion is the lamp pulse while a deploy is building
-  or queued. It stops under `prefers-reduced-motion`.
-- The dialog is a native `<dialog>`: focus is trapped, Escape closes,
-  the first field is focused. Buttons and inputs share the signal-orange
-  focus ring.
+  or queued. It stops under `prefers-reduced-motion`, along with button,
+  tab, switcher and bar transitions.
+- The dialog is a native `<dialog>` with a blurred backdrop: focus is
+  trapped, Escape closes, the first field is focused. Focus rings are
+  signal orange throughout.
+- The switcher menu closes on a click outside or Escape, which returns
+  focus to its trigger; choosing an app, view or New app closes it too.
 - Copy is plain and specific: errors say what failed; empty states point
   to the next action; buttons name the action they perform.
-- The token reveal is the one warm ticket (`#f4f0df`) on the page, and
-  it is shown once, with the copy button focused.
+- The token reveal is the one orange-edged card in the sheet: a white
+  card with a night value block, shown once, with the copy button
+  focused.
 
 ## Why not the defaults
 
-It avoids the usual generated-dashboard kit: no cream and terracotta with
-a serif display, no near-black page with an acid accent, no broadsheet
-columns or numbered markers, no identical rounded cards with soft
-shadows, no all-caps eyebrows or middle-dot metadata, no arrow suffixes
-on buttons. The station metaphor comes from the product's name and its
-actual units (apps, environments, ports, refs, releases, logs), not from
-a generic admin template.
+It avoids the usual generated-dashboard kit: no dark full-height sidebar,
+no drafting-paper dot grid, no ticket stubs or condensed signage, no
+uniform card grid with a soft shadow under everything, no all-caps
+eyebrows or middle-dot metadata, no arrow suffixes on buttons. The two
+environment signs carry meaning (Preview vs Public), and the green
+production edge says healthy rather than warning. The studio vocabulary
+comes from the product's actual units (apps, environments, ports, refs,
+releases, logs).

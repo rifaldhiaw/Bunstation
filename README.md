@@ -16,9 +16,10 @@ Working today:
   dashboard on `127.0.0.1:7777`, deploy API and GitHub webhook on
   `127.0.0.1:7778`.
 - **Dashboard** at the management port (open it through your SSH tunnel on
-  a VPS): app rail, environment strips, versions list with promote and
-  rollback, manual staging deploys with logs, deploy tokens, global
-  activity, Cloudflare connection view, and the add/delete app forms. The
+  a VPS): a top bar with an app switcher, staging and production cards,
+  versions list with promote and rollback, manual staging deploys with
+  logs, deploy tokens, global activity, Cloudflare connection view, and
+  the add/delete app forms. The
   dashboard is embedded in the agent's program file; a static directory is
   only a development override.
 - **Push-to-deploy to staging:** `POST /github` accepts GitHub push
@@ -263,7 +264,7 @@ repos need `BUNSTATION_GITHUB_TOKEN`.
 ## Cloudflare Tunnel
 
 The prototype integrates one Cloudflare zone directly. In the dashboard,
-open **Cloudflare** in the rail and connect the zone:
+open **Cloudflare** in the top bar and connect the zone:
 
 1. In Cloudflare, create an API token with **Account → Cloudflare
    Tunnel: Edit**, **Zone → DNS: Edit** and **Zone → Zone: Read**. The
