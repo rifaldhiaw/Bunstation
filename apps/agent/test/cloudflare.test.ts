@@ -247,6 +247,7 @@ describe("CloudflareService", () => {
       zoneName: "example.com",
     });
     expect(connected.connected).toBe(true);
+    expect(connected.mode).toBe("api");
     expect(connected.zoneName).toBe("example.com");
     expect(connected.tunnelId).toBe("tunnel-1");
     expect(connected.tunnelName).toBe("bunstation-example.com");
@@ -393,6 +394,61 @@ describe("CloudflareService", () => {
         zoneName: "example.com",
       }),
     ).rejects.toThrow("Invalid API Token");
+  });
+
+  test("connects in tunnel token mode without calling the Cloudflare API", async () => {
+    const { db, apps, box, fake, service } = createHarness();
+    apps.create({ name: "api", repoUrl: "https://github.com/acme/api" });
+
+    const connected = await service.connect({
+      mode: "token",
+      tunnelToken: "my-tunnel-token",
+    });
+    expect(connected.connected).toBe(true);
+    expect(connected.mode).toBe("token");
+    expect(connected.zoneName).toBeNull();
+    expect(connected.zoneId).toBeNull();
+    expect(connected.accountId).toBeNull();
+    expect(connected.tunnelId).toBeNull();
+    expect(connected.tunnelName).toBeNull();
+    expect(connected.hostnames).toEqual([]);
+    expect(connected.cloudflaredRunning).toBe(true);
+    expect(connected.lastSyncError).toBeNull();
+    expect(connected.lastSyncAt).not.toBeNull();
+    expect(fake.records).toHaveLength(0);
+    expect(fake.tunnels).toHaveLength(0);
+    expect(fake.ingress).toHaveLength(0);
+
+    const row = db
+      .query(
+        "SELECT mode, zone_name, tunnel_token_encrypted, api_token_encrypted FROM cloudflare WHERE id = 1",
+      )
+      .get() as {
+      mode: string;
+      zone_name: string;
+      tunnel_token_encrypted: string;
+      api_token_encrypted: string;
+    };
+    expect(row.mode).toBe("token");
+    expect(row.zone_name).toBe("");
+    expect(row.tunnel_token_encrypted).not.toContain("my-tunnel-token");
+    expect(box.decrypt(row.tunnel_token_encrypted)).toBe("my-tunnel-token");
+
+    await service.sync();
+    expect(service.status().lastSyncError).toBeNull();
+    expect(fake.tunnels).toHaveLength(0);
+
+    const disconnected = await service.disconnect();
+    expect(disconnected.connected).toBe(false);
+    expect(disconnected.mode).toBeNull();
+    expect(disconnected.cloudflaredRunning).toBe(false);
+
+    await expect(
+      service.connect({ mode: "token", tunnelToken: "   " }),
+    ).rejects.toMatchObject({ code: "INVALID_TUNNEL_TOKEN", status: 400 });
+    await expect(
+      service.connect({ mode: "weird", tunnelToken: "my-tunnel-token" }),
+    ).rejects.toMatchObject({ code: "INVALID_CLOUDFLARE_MODE", status: 400 });
   });
 
   test("shutdown leaves an injected cloudflared runner alone and stop stops it", async () => {

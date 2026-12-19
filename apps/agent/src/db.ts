@@ -140,5 +140,21 @@ export function openDatabase(path: string): Database {
     db.run(statement);
   }
 
+  ensureColumn(db, "cloudflare", "mode", "TEXT NOT NULL DEFAULT 'api'");
+
   return db;
+}
+
+function ensureColumn(
+  db: Database,
+  table: string,
+  column: string,
+  definition: string,
+): void {
+  const columns = db.query(`PRAGMA table_info(${table})`).all() as Array<{
+    name: string;
+  }>;
+  if (!columns.some((entry) => entry.name === column)) {
+    db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
 }

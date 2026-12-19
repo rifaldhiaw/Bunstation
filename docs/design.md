@@ -474,10 +474,11 @@ only mode built so far:
   forgets the stored tokens; the tunnel and DNS records stay in
   Cloudflare. The agent leaves the tunnel and app units running when it
   restarts.
-- **Token mode (later).** The dev creates a tunnel in the Cloudflare Zero
-  Trust dashboard and pastes its token; the wrapper runs
-  `cloudflared tunnel run --token …`, and hostname rules then live in
-  Cloudflare, not in the wrapper.
+- **Token mode (built).** The dev creates a tunnel in the Cloudflare Zero
+  Trust dashboard and pastes its token; the wrapper stores it encrypted
+  and runs `cloudflared` with it. Hostname rules then live in Cloudflare,
+  not in the wrapper; status reports `mode: "token"` and no managed
+  hostnames.
 
 No reverse proxy is needed: `cloudflared` dials each app's loopback port
 directly. The tunnel is the only public ingress in the MVP; the VPS

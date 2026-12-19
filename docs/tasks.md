@@ -69,6 +69,12 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       create/reuse the tunnel, run `cloudflared`, push ingress and DNS
       for `<app>.<zone>`, `<app>-staging.<zone>` and `hooks.<zone>`,
       sync and disconnect (`cloudflare.ts`, `cloudflared.ts`).
+- [x] Cloudflare Tunnel token mode: connect with a tunnel token from the
+      Zero Trust dashboard (`mode: "token"`, `tunnelToken`); BunStation
+      stores it encrypted, runs cloudflared with it and leaves public
+      hostname rules and DNS in Cloudflare. Status reports `mode` and no
+      managed hostnames; sync restarts the connector; disconnect stops it
+      and forgets the token (`cloudflare.mode` column migration).
 - [x] Management API and dashboard on loopback `7777`; deploy API and
       webhook on loopback `7778` (`server.ts`).
 - [x] Automatic GitHub webhooks: connect a GitHub token in the dashboard
@@ -125,9 +131,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Roadmap leftovers
 
-- [ ] Cloudflare Tunnel token mode: paste a tunnel token created in the
-      Zero Trust dashboard; hostname rules live in Cloudflare (design
-      "Domains and Cloudflare Tunnel", M3 remaining).
 - [ ] Scheduled snapshots with `Bun.cron` and cleanup jobs (design
       "SQLite, data and backups").
 - [ ] Runtime upgrades: install a new Bun under

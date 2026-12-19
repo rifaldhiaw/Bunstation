@@ -30,6 +30,7 @@ export interface CloudflareServiceOptions {
 
 interface CloudflareRow {
   id: number;
+  mode: string;
   account_id: string;
   zone_id: string;
   zone_name: string;
@@ -73,9 +74,9 @@ interface DesiredHostname extends CloudflareHostname {
   port: number;
 }
 
-const SELECT_COLUMNS = `id, account_id, zone_id, zone_name, tunnel_id, tunnel_name,
-  tunnel_token_encrypted, api_token_encrypted, created_at, updated_at,
-  last_sync_at, last_sync_error`;
+const SELECT_COLUMNS = `id, mode, account_id, zone_id, zone_name, tunnel_id,
+  tunnel_name, tunnel_token_encrypted, api_token_encrypted, created_at,
+  updated_at, last_sync_at, last_sync_error`;
 
 export class CloudflareService {
   private readonly fetchImpl: CloudflareFetch;
@@ -107,6 +108,7 @@ export class CloudflareService {
     if (!row) {
       return {
         connected: false,
+        mode: null,
         zoneName: null,
         zoneId: null,
         accountId: null,
@@ -120,8 +122,26 @@ export class CloudflareService {
       };
     }
 
+    if (row.mode === "token") {
+      return {
+        connected: true,
+        mode: "token",
+        zoneName: null,
+        zoneId: null,
+        accountId: null,
+        tunnelId: null,
+        tunnelName: null,
+        cloudflaredRunning: this.cloudflared.running,
+        cloudflaredError: this.cloudflared.error,
+        hostnames: [],
+        lastSyncAt: row.last_sync_at,
+        lastSyncError: row.last_sync_error,
+      };
+    }
+
     return {
       connected: true,
+      mode: "api",
       zoneName: row.zone_name,
       zoneId: row.zone_id,
       accountId: row.account_id,
@@ -161,6 +181,21 @@ export class CloudflareService {
 
   async connect(input: unknown): Promise<CloudflareStatus> {
     const record = asRecord(input);
+    const modeField = getString(record, "mode");
+    if (modeField !== null && modeField !== "api" && modeField !== "token") {
+      throw badRequest(
+        "mode must be 'api' or 'token'",
+        "INVALID_CLOUDFLARE_MODE",
+      );
+    }
+    const tunnelTokenRaw = getString(record, "tunnelToken");
+    if (
+      modeField === "token" ||
+      (modeField === null && tunnelTokenRaw !== null)
+    ) {
+      return this.connectToken(tunnelTokenRaw ?? "");
+    }
+
     const apiToken = getString(record, "apiToken", {
       required: true,
     })!.trim();
@@ -268,11 +303,12 @@ export class CloudflareService {
     this.db
       .query(
         `INSERT INTO cloudflare
-          (id, account_id, zone_id, zone_name, tunnel_id, tunnel_name,
+          (id, mode, account_id, zone_id, zone_name, tunnel_id, tunnel_name,
            tunnel_token_encrypted, api_token_encrypted, created_at, updated_at,
            last_sync_at, last_sync_error)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+         VALUES (1, 'api', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
          ON CONFLICT(id) DO UPDATE SET
+           mode = excluded.mode,
            account_id = excluded.account_id,
            zone_id = excluded.zone_id,
            zone_name = excluded.zone_name,
@@ -296,6 +332,38 @@ export class CloudflareService {
         now,
       );
 
+    this.cloudflared.start(tunnelToken);
+    await this.trySync();
+    return this.status();
+  }
+
+  private async connectToken(rawToken: string): Promise<CloudflareStatus> {
+    const tunnelToken = rawToken.trim();
+    if (tunnelToken === "" || /\s/.test(tunnelToken)) {
+      throw badRequest("tunnelToken is required", "INVALID_TUNNEL_TOKEN");
+    }
+    const now = nowIso();
+    this.db
+      .query(
+        `INSERT INTO cloudflare
+          (id, mode, account_id, zone_id, zone_name, tunnel_id, tunnel_name,
+           tunnel_token_encrypted, api_token_encrypted, created_at, updated_at,
+           last_sync_at, last_sync_error)
+         VALUES (1, 'token', '', '', '', '', '', ?, '', ?, ?, NULL, NULL)
+         ON CONFLICT(id) DO UPDATE SET
+           mode = excluded.mode,
+           account_id = excluded.account_id,
+           zone_id = excluded.zone_id,
+           zone_name = excluded.zone_name,
+           tunnel_id = excluded.tunnel_id,
+           tunnel_name = excluded.tunnel_name,
+           tunnel_token_encrypted = excluded.tunnel_token_encrypted,
+           api_token_encrypted = excluded.api_token_encrypted,
+           updated_at = excluded.updated_at,
+           last_sync_at = NULL,
+           last_sync_error = NULL`,
+      )
+      .run(this.secrets.encrypt(tunnelToken), now, now);
     this.cloudflared.start(tunnelToken);
     await this.trySync();
     return this.status();
@@ -332,6 +400,10 @@ export class CloudflareService {
   async afterAppDeleted(app: App): Promise<void> {
     const row = this.getRow();
     if (!row) return;
+    if (row.mode === "token") {
+      await this.trySync();
+      return;
+    }
 
     try {
       const apiToken = this.secrets.decrypt(row.api_token_encrypted);
@@ -368,11 +440,16 @@ export class CloudflareService {
 
   private async syncRow(row: CloudflareRow): Promise<void> {
     try {
-      const apiToken = this.secrets.decrypt(row.api_token_encrypted);
-      const tunnelToken = this.secrets.decrypt(row.tunnel_token_encrypted);
-      this.cloudflared.start(tunnelToken);
-      await this.pushIngress(row, apiToken);
-      await this.reconcileDns(row, apiToken);
+      if (row.mode === "token") {
+        const tunnelToken = this.secrets.decrypt(row.tunnel_token_encrypted);
+        this.cloudflared.start(tunnelToken);
+      } else {
+        const apiToken = this.secrets.decrypt(row.api_token_encrypted);
+        const tunnelToken = this.secrets.decrypt(row.tunnel_token_encrypted);
+        this.cloudflared.start(tunnelToken);
+        await this.pushIngress(row, apiToken);
+        await this.reconcileDns(row, apiToken);
+      }
       const now = nowIso();
       this.db
         .query(

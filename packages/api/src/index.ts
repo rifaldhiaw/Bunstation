@@ -149,8 +149,10 @@ interface CloudflareOutput {
 }
 
 interface ConnectCloudflareInput {
-  apiToken: string;
-  zoneName: string;
+  mode?: "api" | "token";
+  apiToken?: string;
+  zoneName?: string;
+  tunnelToken?: string;
 }
 
 interface GitHubOutput {

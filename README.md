@@ -50,16 +50,16 @@ Working today:
   Promoting starts the same artifact on production without rebuilding;
   production only moves to a release that has been live on staging.
   Rolling back picks an older release that was live in production.
-- **Cloudflare Tunnel (prototype):** connect one Cloudflare zone with an
-  API token; Bunstation creates/reuses the `bunstation-<zone>` tunnel,
-  runs `cloudflared` (a local child process on dev machines, or
-  `bunstation-cloudflared.service` with systemd on a VPS), pushes tunnel
-  ingress and keeps a proxied CNAME per app environment
-  (`<app>.<zone>` and `<app>-staging.<zone>`) plus `hooks.<zone>` for the
-  webhook and deploy API, all pointed at
-  `<tunnelId>.cfargotunnel.com`. Connection tokens are encrypted at rest,
-  app add/delete resyncs automatically, and the dashboard can sync or
-  disconnect.
+- **Cloudflare Tunnel:** connect in either mode: one Cloudflare zone
+  with an API token (Bunstation creates/reuses the `bunstation-<zone>`
+  tunnel, pushes ingress and keeps a proxied CNAME per app environment
+  `<app>.<zone>` / `<app>-staging.<zone>` plus `hooks.<zone>`, all pointed
+  at `<tunnelId>.cfargotunnel.com`), or a tunnel token pasted from the
+  Zero Trust dashboard (Bunstation runs `cloudflared` with it; public
+  hostname rules and DNS stay in Cloudflare). `cloudflared` runs as a
+  local child process on dev machines or `bunstation-cloudflared.service`
+  with systemd on a VPS. Tokens are encrypted at rest, app add/delete
+  resyncs in API mode, and the dashboard can sync or disconnect.
 - **systemd supervisor on a VPS:** `bunstation.service` runs the agent;
   each app environment is a generated
   `bunstation-app-<name>-<env>.service` running as `app-<name>` with
@@ -125,11 +125,10 @@ Working today:
   returns the stored lines; deployment status still polls while a deploy
   runs.
 
-Not yet built: SSH tunnel helper, Cloudflare token mode and custom
-domains, runtime upgrades, separate per-env secret files, blue-green
-deploys, builder user separation (builds run as root in the prototype),
-scheduled snapshots (Bun.cron) and backups of the agent's own DB and env
-files.
+Not yet built: SSH tunnel helper, custom domains, runtime upgrades,
+separate per-env secret files, blue-green deploys, builder user
+separation (builds run as root in the prototype), scheduled snapshots
+(Bun.cron) and backups of the agent's own DB and env files.
 
 ## Requirements
 
@@ -349,8 +348,12 @@ through Cloudflare.
 
 On a systemd VPS the tunnel is `bunstation-cloudflared.service`, enabled
 at boot and owned by systemd; the agent leaves it (and app units) running
-when it restarts. Token mode (paste a tunnel token created in the Zero
-Trust dashboard), custom domains and wildcard hostnames come later.
+when it restarts. In **token mode** (paste a tunnel token from Zero Trust
+→ Networks → Tunnels → Configure → Token, or send `mode: "token"` with
+`tunnelToken`), Bunstation only stores the token encrypted, runs
+cloudflared, and reports `mode: "token"` with no managed hostnames; add
+public hostname rules in Cloudflare pointing at each app environment's
+`127.0.0.1:<port>`. Custom domains and wildcard hostnames come later.
 
 ## App build contract
 
@@ -428,7 +431,7 @@ unchanged from the hand-written router.
 | `GET`    | `/api/v1/deployments/:id/logs`                      | last 2000 deploy log lines                                                                                                  |
 | `GET`    | `/api/v1/deployments/:id/logs/stream`               | live deploy logs over SSE (`text/event-stream`); catch-up then follow until terminal, resume with `Last-Event-ID`           |
 | `GET`    | `/api/v1/cloudflare`                                | Cloudflare connection status, hostnames, connector state, last sync                                                         |
-| `POST`   | `/api/v1/cloudflare/connect`                        | connect a zone (`apiToken`, `zoneName`): verify token, create/reuse tunnel, start cloudflared, sync                         |
+| `POST`   | `/api/v1/cloudflare/connect`                        | connect with `apiToken` + `zoneName`, or `mode: "token"` + `tunnelToken`: store encrypted, start cloudflared, sync          |
 | `POST`   | `/api/v1/cloudflare/sync`                           | re-apply tunnel ingress and DNS records                                                                                     |
 | `DELETE` | `/api/v1/cloudflare`                                | stop cloudflared and forget the connection (leaves the tunnel and DNS in Cloudflare)                                        |
 | `GET`    | `/api/v1/github`                                    | GitHub connection status and managed app webhooks                                                                           |
@@ -476,7 +479,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 85 tests across 17 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
+bun test    # 86 tests across 17 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check

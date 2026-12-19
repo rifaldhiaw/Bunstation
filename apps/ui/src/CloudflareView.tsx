@@ -18,8 +18,10 @@ interface CloudflareViewProps {
 }
 
 export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
+  const [connectMode, setConnectMode] = useState<"api" | "token">("api");
   const [apiToken, setApiToken] = useState("");
   const [zoneName, setZoneName] = useState("");
+  const [tunnelToken, setTunnelToken] = useState("");
   const [busy, setBusy] = useState<"connect" | "sync" | "disconnect" | null>(
     null,
   );
@@ -35,12 +37,13 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
     setBusy("connect");
     setActionError(null);
     try {
-      const result = await api.connectCloudflare(
-        apiToken.trim(),
-        zoneName.trim(),
-      );
+      const result =
+        connectMode === "token"
+          ? await api.connectCloudflareToken(tunnelToken.trim())
+          : await api.connectCloudflare(apiToken.trim(), zoneName.trim());
       onStatus(result.cloudflare);
       setApiToken("");
+      setTunnelToken("");
     } catch (caught) {
       setActionError(errorMessage(caught));
     } finally {
@@ -108,53 +111,114 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
         >
           <div className="connect-panel__head">
             <div>
-              <h2 className="section-title">Connect a zone</h2>
+              <h2 className="section-title">
+                {connectMode === "token"
+                  ? "Connect a tunnel token"
+                  : "Connect a zone"}
+              </h2>
               <p className="section-note">
-                Create a Cloudflare API token with Account → Cloudflare Tunnel:
-                Edit, Zone → DNS: Edit and Zone → Zone: Read. The domain's
-                nameservers must already point at Cloudflare.
+                {connectMode === "token"
+                  ? "Paste the token of a tunnel created in Cloudflare Zero Trust. BunStation runs cloudflared; public hostname rules and DNS stay in Cloudflare."
+                  : "Create a Cloudflare API token with Account → Cloudflare Tunnel: Edit, Zone → DNS: Edit and Zone → Zone: Read. The domain's nameservers must already point at Cloudflare."}
               </p>
             </div>
           </div>
 
-          <div className="connect-panel__fields">
-            <label className="field">
-              <span className="field__label">Cloudflare API token</span>
-              <input
-                className="field__input"
-                type="password"
-                value={apiToken}
-                onChange={(event) => setApiToken(event.target.value)}
-                placeholder="Paste the API token"
-                autoComplete="off"
-                required
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-              <span className="field__hint">
-                Stored encrypted on the agent and never shown again.
-              </span>
-            </label>
+          <div
+            className="env-tabs"
+            role="tablist"
+            aria-label="Cloudflare connection mode"
+          >
+            <button
+              type="button"
+              role="tab"
+              className="env-tab"
+              data-active={connectMode === "api"}
+              aria-selected={connectMode === "api"}
+              onClick={() => {
+                setConnectMode("api");
+                setActionError(null);
+              }}
+            >
+              Zone and API token
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="env-tab"
+              data-active={connectMode === "token"}
+              aria-selected={connectMode === "token"}
+              onClick={() => {
+                setConnectMode("token");
+                setActionError(null);
+              }}
+            >
+              Tunnel token
+            </button>
+          </div>
 
-            <label className="field">
-              <span className="field__label">Zone name</span>
-              <input
-                className="field__input mono"
-                value={zoneName}
-                onChange={(event) => setZoneName(event.target.value)}
-                placeholder="example.com"
-                required
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-              <span className="field__hint">
-                App <span className="mono">api</span> becomes{" "}
-                <span className="mono">api.example.com</span> and{" "}
-                <span className="mono">api-staging.example.com</span>.
-              </span>
-            </label>
+          <div className="connect-panel__fields">
+            {connectMode === "token" ? (
+              <label className="field">
+                <span className="field__label">Tunnel token</span>
+                <input
+                  className="field__input"
+                  type="password"
+                  value={tunnelToken}
+                  onChange={(event) => setTunnelToken(event.target.value)}
+                  placeholder="eyJhIjoi..."
+                  autoComplete="off"
+                  required
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                />
+                <span className="field__hint">
+                  Zero Trust → Networks → Tunnels → Configure → Token. Stored
+                  encrypted on the agent and never shown again.
+                </span>
+              </label>
+            ) : (
+              <>
+                <label className="field">
+                  <span className="field__label">Cloudflare API token</span>
+                  <input
+                    className="field__input"
+                    type="password"
+                    value={apiToken}
+                    onChange={(event) => setApiToken(event.target.value)}
+                    placeholder="Paste the API token"
+                    autoComplete="off"
+                    required
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                  <span className="field__hint">
+                    Stored encrypted on the agent and never shown again.
+                  </span>
+                </label>
+
+                <label className="field">
+                  <span className="field__label">Zone name</span>
+                  <input
+                    className="field__input mono"
+                    value={zoneName}
+                    onChange={(event) => setZoneName(event.target.value)}
+                    placeholder="example.com"
+                    required
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                  <span className="field__hint">
+                    App <span className="mono">api</span> becomes{" "}
+                    <span className="mono">api.example.com</span> and{" "}
+                    <span className="mono">api-staging.example.com</span>.
+                  </span>
+                </label>
+              </>
+            )}
           </div>
 
           <div className="connect-panel__actions">
@@ -163,15 +227,21 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
               className="btn btn--primary"
               disabled={busy !== null}
             >
-              {busy === "connect" ? "Connecting..." : "Connect Cloudflare"}
+              {busy === "connect"
+                ? "Connecting..."
+                : connectMode === "token"
+                  ? "Connect tunnel"
+                  : "Connect Cloudflare"}
             </button>
           </div>
         </form>
 
         <p className="connect-footnote">
-          Hostnames stay one level under the zone so Cloudflare's Universal SSL
-          covers them. The management dashboard is not exposed; it stays on your
-          SSH tunnel.
+          In API mode hostnames stay one level under the zone so Cloudflare's
+          Universal SSL covers them. In token mode you add public hostnames on
+          the tunnel in Cloudflare, pointing at each app environment's{" "}
+          <span className="mono">127.0.0.1:&lt;port&gt;</span>. The management
+          dashboard is not exposed; it stays on your SSH tunnel.
         </p>
       </div>
     );
@@ -190,8 +260,17 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
       <header className="view-head">
         <h1 className="app-title">Cloudflare</h1>
         <p className="view-sub">
-          Apps are routed through the BunStation tunnel in{" "}
-          <span className="mono">{status.zoneName}</span>.
+          {status.mode === "token" ? (
+            <>
+              The tunnel runs from a Cloudflare tunnel token; public hostnames
+              and DNS live in Cloudflare.
+            </>
+          ) : (
+            <>
+              Apps are routed through the BunStation tunnel in{" "}
+              <span className="mono">{status.zoneName}</span>.
+            </>
+          )}
         </p>
       </header>
 
@@ -206,11 +285,15 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
       <dl className="cloudflare-plate">
         <div>
           <dt>Zone</dt>
-          <dd className="mono">{status.zoneName}</dd>
+          <dd className={status.mode === "token" ? "cell-soft" : "mono"}>
+            {status.mode === "token" ? "Token mode" : status.zoneName}
+          </dd>
         </div>
         <div>
           <dt>Tunnel</dt>
-          <dd className="mono">{status.tunnelName}</dd>
+          <dd className={status.mode === "token" ? "cell-soft" : "mono"}>
+            {status.mode === "token" ? "Cloudflare-managed" : status.tunnelName}
+          </dd>
         </div>
         <div>
           <dt>Connector</dt>
@@ -271,15 +354,18 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
           <div>
             <h2 className="section-title">Hostnames</h2>
             <p className="section-note">
-              Created and kept in sync by BunStation. One hostname per app
-              environment, one level under the zone.
+              {status.mode === "token"
+                ? "Public hostname rules live on the tunnel in Cloudflare in token mode. Point them at each app environment's 127.0.0.1 port."
+                : "Created and kept in sync by BunStation. One hostname per app environment, one level under the zone."}
             </p>
           </div>
         </div>
 
         {status.hostnames.length === 0 ? (
           <p className="empty-note">
-            Add an app to get its staging and production hostnames.
+            {status.mode === "token"
+              ? "Hostname rules are managed in Cloudflare's tunnel configuration in token mode."
+              : "Add an app to get its staging and production hostnames."}
           </p>
         ) : (
           <div className="table-wrap">
@@ -382,8 +468,8 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
               Disconnect Cloudflare?
             </h2>
             <p className="dialog-note">
-              BunStation stops cloudflared and forgets the API token. The tunnel
-              and DNS records stay in Cloudflare.
+              BunStation stops cloudflared and forgets the stored credentials.
+              The tunnel and DNS records stay in Cloudflare.
             </p>
           </header>
 

@@ -137,6 +137,7 @@ export interface AppEnv {
 
 export interface CloudflareStatus {
   connected: boolean;
+  mode: "api" | "token" | null;
   zoneName: string | null;
   zoneId: string | null;
   accountId: string | null;

@@ -145,7 +145,10 @@ export const api = {
     call(() => client.apps.snapshots.restore({ appId, snapshotId })),
 
   connectCloudflare: (apiToken: string, zoneName: string) =>
-    call(() => client.cloudflare.connect({ apiToken, zoneName })),
+    call(() => client.cloudflare.connect({ mode: "api", apiToken, zoneName })),
+
+  connectCloudflareToken: (tunnelToken: string) =>
+    call(() => client.cloudflare.connect({ mode: "token", tunnelToken })),
 
   syncCloudflare: () => call(() => client.cloudflare.sync()),
 
