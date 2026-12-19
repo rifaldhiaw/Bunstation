@@ -50,6 +50,15 @@ Working today:
   Promoting starts the same artifact on production without rebuilding;
   production only moves to a release that has been live on staging.
   Rolling back picks an older release that was live in production.
+- **Blue-green production:** production runs behind an in-agent front
+  door on its environment port (the port Cloudflare Tunnel points at).
+  Two units and ports (`-blue` = port + 10000, `-green` = port + 20000)
+  take turns: a deploy, promote, rollback or env change starts the idle
+  colour, waits for its health check, flips the front door to it, then
+  stops the old colour, so production keeps serving through the switch.
+  On a failed health check the new colour stops and the old one keeps
+  the traffic. Staging stays restart-based on its own port. The front
+  door comes back after an agent restart for every production release.
 - **Cloudflare Tunnel:** connect in either mode: one Cloudflare zone
   with an API token (Bunstation creates/reuses the `bunstation-<zone>`
   tunnel, pushes ingress and keeps a proxied CNAME per app environment
@@ -130,9 +139,9 @@ Working today:
   runs.
 
 Not yet built: SSH tunnel helper, runtime upgrades, separate per-env
-secret files, blue-green deploys, builder user separation (builds run as
-root in the prototype), scheduled snapshots (Bun.cron) and backups of the
-agent's own DB and env files.
+secret files, builder user separation (builds run as root in the
+prototype), scheduled snapshots (Bun.cron) and backups of the agent's
+own DB and env files.
 
 ## Requirements
 
@@ -496,7 +505,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 88 tests across 17 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, and systemd unit generation with a fake runner
+bun test    # 94 tests across 18 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
@@ -527,7 +536,8 @@ build fails.
 apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       deploy tokens, deploy queue, release service, logs,
                       env vars service, SQLite data snapshots, real
-                      pipeline, local and systemd supervisors,
+                      pipeline, in-agent front door for blue-green
+                      production, local and systemd supervisors,
                       GitHub/directory source, GitHub webhook, static
                       dashboard serving, oRPC OpenAPI handlers for the
                       management and deploy APIs, GitHub webhook service,
@@ -535,7 +545,8 @@ apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       cloudflared, secrets encryption
 apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       source fetchers, webhook, static UI, versions,
-                      promote/rollback and release pruning, real
+                      promote/rollback and release pruning, blue-green
+                      flips and the front door, real
                       compile/run/promote/env apply, snapshots and
                       restore, secrets, cloudflared, Cloudflare sync,
                       GitHub webhook sync (fake GitHub API), systemd

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type {
+  AppWithEnvironments,
   Deployment,
   DeploymentStatus,
   DeploymentTrigger,
@@ -27,6 +28,8 @@ export interface DeployRunner {
     appId: string,
     snapshotId: string,
   ): Promise<SnapshotRestoreResult>;
+  restoreFrontDoors?(): void;
+  afterAppDeleted?(app: AppWithEnvironments): Promise<void>;
 }
 
 export interface EnqueueDeployInput {

@@ -8,7 +8,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AppWithEnvironments, EnvironmentName } from "@bunstation/shared";
+import type {
+  AppWithEnvironments,
+  ColorSlot,
+  EnvironmentName,
+} from "@bunstation/shared";
 import type { Cloudflared } from "./cloudflared.ts";
 import {
   buildAppEnv,
@@ -71,9 +75,16 @@ export class SystemdSupervisor implements Supervisor {
   async start(spec: RunSpec, context: SupervisorContext): Promise<void> {
     const log = context.log;
     const user = appUserName(spec.app.name);
-    const unitName = appUnitName(spec.app.name, spec.environment.name);
+    const unitName = appUnitName(
+      spec.app.name,
+      spec.environment.name,
+      spec.slot,
+    );
     const unitPath = join(this.unitDir, unitName);
-    const envFile = join(spec.envDir, `${spec.environment.name}.env`);
+    const envFile = join(
+      spec.envDir,
+      appEnvFileName(spec.environment.name, spec.slot),
+    );
 
     mkdirSync(spec.dataDir, { recursive: true });
     mkdirSync(spec.envDir, { recursive: true });
@@ -104,7 +115,10 @@ export class SystemdSupervisor implements Supervisor {
 
     writeFileAtomic(envFile, formatEnvFile(buildAppEnv(spec)), 0o600);
     writeFileAtomic(unitPath, buildAppUnit(spec, user, envFile), 0o644);
-    this.units.set(keyOf(spec.app.id, spec.environment.name), unitName);
+    this.units.set(
+      keyOf(spec.app.id, spec.environment.name, spec.slot),
+      unitName,
+    );
 
     runOrThrow(
       this.run,
@@ -121,13 +135,18 @@ export class SystemdSupervisor implements Supervisor {
       ["systemctl", "restart", unitName],
       `systemctl restart ${unitName}`,
     );
+    const slotLabel = spec.slot === undefined ? "" : ` (${spec.slot})`;
     log(
-      `SYSTEMD SUPERVISOR: started ${spec.app.name}/${spec.environment.name} release ${spec.release.id} on 127.0.0.1:${spec.port} as ${unitName}`,
+      `SYSTEMD SUPERVISOR: started ${spec.app.name}/${spec.environment.name}${slotLabel} release ${spec.release.id} on 127.0.0.1:${spec.port} as ${unitName}`,
     );
   }
 
-  async stop(appId: string, environment: EnvironmentName): Promise<void> {
-    const key = keyOf(appId, environment);
+  async stop(
+    appId: string,
+    environment: EnvironmentName,
+    slot?: ColorSlot,
+  ): Promise<void> {
+    const key = keyOf(appId, environment, slot);
     const unitName = this.units.get(key);
     if (unitName === undefined) return;
     this.units.delete(key);
@@ -140,27 +159,30 @@ export class SystemdSupervisor implements Supervisor {
 
   async cleanupApp(app: AppWithEnvironments): Promise<void> {
     let changed = false;
+    const slots: Array<ColorSlot | undefined> = [undefined, "blue", "green"];
     for (const environment of app.environments) {
-      const unitName = appUnitName(app.name, environment.name);
-      this.units.delete(keyOf(app.id, environment.name));
-      this.run(["systemctl", "disable", "--now", unitName], {
-        timeoutMs: 30000,
-      });
-      const unitPath = join(this.unitDir, unitName);
-      const envFile = join(
-        this.dataDir,
-        "apps",
-        app.name,
-        "env",
-        `${environment.name}.env`,
-      );
-      if (existsSync(unitPath)) {
-        rmSync(unitPath, { force: true });
-        changed = true;
-      }
-      if (existsSync(envFile)) {
-        rmSync(envFile, { force: true });
-        changed = true;
+      for (const slot of slots) {
+        const unitName = appUnitName(app.name, environment.name, slot);
+        this.units.delete(keyOf(app.id, environment.name, slot));
+        this.run(["systemctl", "disable", "--now", unitName], {
+          timeoutMs: 30000,
+        });
+        const unitPath = join(this.unitDir, unitName);
+        const envFile = join(
+          this.dataDir,
+          "apps",
+          app.name,
+          "env",
+          appEnvFileName(environment.name, slot),
+        );
+        if (existsSync(unitPath)) {
+          rmSync(unitPath, { force: true });
+          changed = true;
+        }
+        if (existsSync(envFile)) {
+          rmSync(envFile, { force: true });
+          changed = true;
+        }
       }
     }
     if (changed) {
@@ -280,8 +302,18 @@ export function appUserName(appName: string): string {
 export function appUnitName(
   appName: string,
   environment: EnvironmentName,
+  slot?: ColorSlot,
 ): string {
-  return `bunstation-app-${appName}-${environment}.service`;
+  const suffix = slot === undefined ? "" : `-${slot}`;
+  return `bunstation-app-${appName}-${environment}${suffix}.service`;
+}
+
+export function appEnvFileName(
+  environment: EnvironmentName,
+  slot?: ColorSlot,
+): string {
+  const suffix = slot === undefined ? "" : `-${slot}`;
+  return `${environment}${suffix}.env`;
 }
 
 function buildAppUnit(spec: RunSpec, user: string, envFile: string): string {
@@ -371,8 +403,14 @@ function runOrThrow(
   return result;
 }
 
-function keyOf(appId: string, environment: EnvironmentName): string {
-  return `${appId}:${environment}`;
+function keyOf(
+  appId: string,
+  environment: EnvironmentName,
+  slot?: ColorSlot,
+): string {
+  return slot === undefined
+    ? `${appId}:${environment}`
+    : `${appId}:${environment}:${slot}`;
 }
 
 function errorMessage(error: unknown): string {

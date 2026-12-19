@@ -28,6 +28,16 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 - [x] Production is a promotion: promote the staging-live release or
       roll back to a production-live release without rebuilding
       (`server.ts` `/promote`, `releases.ts`).
+- [x] Blue-green production deploys: the environment's port is a stable
+      in-agent front door (`frontdoor.ts`) proxying to the active colour
+      on port + 10000 (`-blue`) or + 20000 (`-green`); deploy, promote,
+      rollback and env change start the idle colour, wait for health,
+      flip the front door, record the active colour and per-colour
+      release, then stop the old colour; a failed health check stops
+      the new colour and keeps the old one serving; production units
+      and env files are per colour, staging stays restart-based, and
+      `restoreFrontDoors()` resumes the front door after an agent
+      restart (`pipeline.ts`, `supervisor.ts`, `systemd.ts`).
 - [x] Deploy API and deploy tokens scoped to one app, a ref prefix,
       staging only, stored hashed (`deploy-tokens.ts`, `/api/v1/deploy`).
 - [x] Deploy logs stored in SQLite and shown in the dashboard, streamed
@@ -130,12 +140,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       push to `main`.
 
 ## Not built yet
-
-### Next on the bench (landing page order)
-
-- [ ] Blue-green production deploys: two units and ports per
-      environment, an in-agent front door that flips between them, the
-      first post-MVP feature (design "Zero-downtime").
 
 ### Roadmap leftovers
 

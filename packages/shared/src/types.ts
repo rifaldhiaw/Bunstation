@@ -21,12 +21,17 @@ export interface App {
   createdAt: string;
 }
 
+export type ColorSlot = "blue" | "green";
+
 export interface Environment {
   id: string;
   appId: string;
   name: EnvironmentName;
   port: number;
   releaseId: string | null;
+  activeColor: ColorSlot;
+  blueReleaseId: string | null;
+  greenReleaseId: string | null;
   createdAt: string;
   updatedAt: string;
 }

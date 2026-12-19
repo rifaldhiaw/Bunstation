@@ -23,6 +23,7 @@ const VALID_SHA = "a".repeat(40);
 const BROKEN_SHA = "b".repeat(40);
 const TYPE_ERROR_SHA = "c".repeat(40);
 const SQLITE_SHA = "d".repeat(40);
+const PROD_BROKEN_SHA = "e".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -33,7 +34,9 @@ class ByShaSourceFetcher implements SourceFetcher {
           ? join(FIXTURES, "type-error")
           : input.sha === SQLITE_SHA
             ? join(FIXTURES, "sqlite")
-            : join(FIXTURES, "hello");
+            : input.sha === PROD_BROKEN_SHA
+              ? join(FIXTURES, "broken-prod")
+              : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -105,6 +108,7 @@ function createHarness(
 }
 
 async function disposeHarness(harness: Harness): Promise<void> {
+  await harness.pipeline.shutdown();
   await harness.supervisor.stopAll();
   harness.db.close();
   rmSync(harness.dataDir, { recursive: true, force: true });
@@ -382,7 +386,16 @@ describe("DeployPipeline", () => {
       const productionPayload = await fetchApp(productionEnvironment.port);
       expect(productionPayload.env).toBe("production");
       expect(productionPayload.releaseId).toBe(releaseId);
-      expect(productionPayload.port).toBe(String(productionEnvironment.port));
+      expect(productionPayload.port).toBe(
+        String(productionEnvironment.port + 20000),
+      );
+      const afterPromote = harness.apps.findEnvironment(
+        harness.app.id,
+        "production",
+      );
+      expect(afterPromote?.activeColor).toBe("green");
+      expect(afterPromote?.greenReleaseId).toBe(releaseId);
+      expect(afterPromote?.blueReleaseId).toBeNull();
     } finally {
       await disposeHarness(harness);
     }
@@ -675,6 +688,213 @@ describe("DeployPipeline", () => {
       const payload = await fetchSqlite(production.port);
       expect(payload.releaseId).toBe(firstReleaseId);
       expect(harness.snapshots.list(harness.app.id)).toHaveLength(1);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("flips production between blue and green, rolls back and restores the front door", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const staging = harness.apps.findEnvironment(harness.app.id, "staging");
+      const production = harness.apps.findEnvironment(
+        harness.app.id,
+        "production",
+      );
+      if (!staging || !production) throw new Error("Expected environments");
+
+      async function deployStaging(sha: string): Promise<string> {
+        const deployment = harness.queue.enqueue({
+          appId: harness.app.id,
+          environment: "staging",
+          ref: "refs/heads/main",
+          sha,
+          trigger: "dashboard",
+        });
+        expect(await harness.queue.processNext()).toBe(true);
+        const live = harness.queue.getDeployment(deployment.id);
+        expect(live?.status).toBe("live");
+        const releaseId = live?.releaseId;
+        if (!releaseId) throw new Error("Expected a release");
+        return releaseId;
+      }
+
+      async function promote(
+        releaseId: string,
+        trigger: "promote" | "rollback",
+      ): Promise<string> {
+        const deployment = harness.queue.enqueue({
+          appId: harness.app.id,
+          environment: "production",
+          ref: "refs/heads/main",
+          sha: VALID_SHA,
+          trigger,
+          releaseId,
+        });
+        expect(await harness.queue.processNext()).toBe(true);
+        const live = harness.queue.getDeployment(deployment.id);
+        expect(live?.status).toBe("live");
+        return releaseId;
+      }
+
+      const first = await deployStaging(VALID_SHA);
+      await promote(first, "promote");
+      expect((await fetchApp(production.port)).releaseId).toBe(first);
+      expect((await fetchApp(production.port)).port).toBe(
+        String(production.port + 20000),
+      );
+      let row = harness.apps.findEnvironment(harness.app.id, "production");
+      expect(row?.activeColor).toBe("green");
+      expect(row?.releaseId).toBe(first);
+      expect(row?.greenReleaseId).toBe(first);
+      expect(row?.blueReleaseId).toBeNull();
+
+      const second = await deployStaging(VALID_SHA);
+      await promote(second, "promote");
+      const secondPayload = await fetchApp(production.port);
+      expect(secondPayload.releaseId).toBe(second);
+      expect(secondPayload.port).toBe(String(production.port + 10000));
+      row = harness.apps.findEnvironment(harness.app.id, "production");
+      expect(row?.activeColor).toBe("blue");
+      expect(row?.releaseId).toBe(second);
+      expect(row?.blueReleaseId).toBe(second);
+      expect(row?.greenReleaseId).toBeNull();
+
+      await promote(first, "rollback");
+      const rollbackPayload = await fetchApp(production.port);
+      expect(rollbackPayload.releaseId).toBe(first);
+      expect(rollbackPayload.port).toBe(String(production.port + 20000));
+      row = harness.apps.findEnvironment(harness.app.id, "production");
+      expect(row?.activeColor).toBe("green");
+
+      await harness.pipeline.shutdown();
+      await expect(fetchApp(production.port)).rejects.toThrow();
+      harness.pipeline.restoreFrontDoors();
+      const restored = await fetchApp(production.port);
+      expect(restored.releaseId).toBe(first);
+      expect(restored.env).toBe("production");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("restarts production with updated env on the idle colour and swaps over", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const production = harness.apps.findEnvironment(
+        harness.app.id,
+        "production",
+      );
+      if (!production) throw new Error("Expected an environment");
+
+      const staging = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: VALID_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const releaseId = harness.queue.getDeployment(staging.id)?.releaseId;
+      if (!releaseId) throw new Error("Expected a release");
+      harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "production",
+        ref: "refs/heads/main",
+        sha: VALID_SHA,
+        trigger: "promote",
+        releaseId,
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      expect((await fetchApp(production.port)).custom).toBeNull();
+
+      harness.envs.replace(harness.app.id, "production", {
+        vars: [{ key: "CUSTOM_KEY", value: "prod-env" }],
+      });
+      expect(
+        await harness.pipeline.applyEnvChange(harness.app.id, "production"),
+      ).toBe(true);
+
+      const payload = await fetchApp(production.port);
+      expect(payload.custom).toBe("prod-env");
+      expect(payload.releaseId).toBe(releaseId);
+      expect(payload.port).toBe(String(production.port + 10000));
+      const row = harness.apps.findEnvironment(harness.app.id, "production");
+      expect(row?.activeColor).toBe("blue");
+      expect(row?.blueReleaseId).toBe(releaseId);
+      expect(row?.greenReleaseId).toBeNull();
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("keeps the old colour serving when the new production colour fails health", async () => {
+    const harness = createHarness(new ByShaSourceFetcher(), {
+      healthTimeoutMs: 700,
+    });
+    try {
+      const production = harness.apps.findEnvironment(
+        harness.app.id,
+        "production",
+      );
+      if (!production) throw new Error("Expected an environment");
+
+      const firstStaging = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: VALID_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const firstReleaseId = harness.queue.getDeployment(
+        firstStaging.id,
+      )?.releaseId;
+      if (!firstReleaseId) throw new Error("Expected a release");
+      harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "production",
+        ref: "refs/heads/main",
+        sha: VALID_SHA,
+        trigger: "promote",
+        releaseId: firstReleaseId,
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+
+      const secondStaging = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: PROD_BROKEN_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const failedReleaseId = harness.queue.getDeployment(
+        secondStaging.id,
+      )?.releaseId;
+      if (!failedReleaseId) throw new Error("Expected a release");
+
+      const secondPromote = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "production",
+        ref: "refs/heads/main",
+        sha: PROD_BROKEN_SHA,
+        trigger: "promote",
+        releaseId: failedReleaseId,
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const failed = harness.queue.getDeployment(secondPromote.id);
+      expect(failed?.status).toBe("failed");
+      expect(failed?.error).toContain("Health check");
+
+      const row = harness.apps.findEnvironment(harness.app.id, "production");
+      expect(row?.activeColor).toBe("green");
+      expect(row?.releaseId).toBe(firstReleaseId);
+      expect(row?.blueReleaseId).toBeNull();
+      const payload = await fetchApp(production.port);
+      expect(payload.releaseId).toBe(firstReleaseId);
+      expect(payload.gitSha).toBe(VALID_SHA);
+      await expect(fetchApp(production.port + 10000)).rejects.toThrow();
     } finally {
       await disposeHarness(harness);
     }

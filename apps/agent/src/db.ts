@@ -151,6 +151,14 @@ export function openDatabase(path: string): Database {
   }
 
   ensureColumn(db, "cloudflare", "mode", "TEXT NOT NULL DEFAULT 'api'");
+  ensureColumn(
+    db,
+    "environments",
+    "active_color",
+    "TEXT NOT NULL DEFAULT 'blue'",
+  );
+  ensureColumn(db, "environments", "blue_release_id", "TEXT");
+  ensureColumn(db, "environments", "green_release_id", "TEXT");
 
   return db;
 }

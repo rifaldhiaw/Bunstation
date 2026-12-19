@@ -163,6 +163,7 @@ export function buildManagementApiHandler(
             console.error(`[agent] failed to clean up app ${app.name}`, error);
           }
         }
+        await core.afterAppDeleted(app);
         await core.github.afterAppDeleted(app);
         await core.cloudflare.beforeAppDeleted(app);
         core.apps.delete(app.id);

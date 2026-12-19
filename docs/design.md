@@ -65,7 +65,8 @@ Out of MVP (later, once the core is boring):
 
 - Managed Postgres/Redis or any addon catalog.
 - Direct domains with automatic HTTPS; MVP is tunnel-only.
-- Blue-green/zero-downtime prod deploys; MVP restarts the unit.
+- Staging belongs to v1 as restart-based; blue-green is built for
+  production (see "Zero-downtime").
 - Offsite backups, PR preview environments, teams, non-Bun builds,
   container runtimes anywhere.
 
@@ -244,11 +245,18 @@ would have to reimplement.
      brief gap (~100–500 ms) while the old process exits and the new one
      binds. On failure or timeout, write the unit back to the previous
      release, restart, and report the failed deploy.
-   - **Blue-green (optional, post-MVP).** Each environment has two units
-     and two ports (`-blue`, `-green`). Start the idle colour on the new
-     release, wait for health, flip the route (an in-agent loopback Bun
-     router) to the new port, then stop the old colour. On failure, stop
-     the new colour and flip back.
+   - **Blue-green (built for production).** Production has two units and
+     two ports (`-blue` = environment port + 10000, `-green` = +20000)
+     and stays restart-based only in staging. The environment's `port`
+     is a stable in-agent front door (`frontdoor.ts`, a loopback
+     `Bun.serve` proxy); a deploy, promote, rollback or env change
+     starts the idle colour on the new release and env, waits for
+     health, flips the front door to the new port, records the active
+     colour and per-colour release in `environments`, then stops the old
+     colour. On failure, stop the new colour and keep the old one
+     serving. Production units are `-production-blue` / `-production-green`
+     with matching env files; the agent calls `restoreFrontDoors()` on
+     startup so the front door resumes for running releases.
 7. **Finish.** Keep the last N releases per app (default 5,
    `BUNSTATION_RELEASE_RETENTION`; built: old release rows and
    directories are pruned after a deploy finishes, never one an
@@ -495,11 +503,12 @@ routing come later, once the tunnel path is solid.
   release in one unit; expect a ~100–500 ms gap while the new process
   binds and warms up. Acceptable for staging and small internal apps;
   Cloudflare may briefly return 502.
-- **Later (post-MVP): blue-green for prod.** Each environment has two
-  units/ports (`-blue`, `-green`). Start the idle colour on the new
-  release, wait for `/health`, flip the route to the new port, stop the
-  old colour. Rollback is the reverse flip. That needs a stable local
-  front door (an in-agent Bun router) or a direct proxy; out of MVP.
+- **Built: blue-green for prod.** Production has two units/ports
+  (`-blue` = port + 10000, `-green` = port + 20000) and the agent's
+  `port` is a stable in-agent front door proxy. Start the idle colour
+  on the new release, wait for `/health`, flip the route to the new
+  port, stop the old colour; rollback is the reverse flip. Staging
+  stays restart-based.
 
 ## SQLite, data and backups
 
@@ -581,11 +590,13 @@ routing come later, once the tunnel path is solid.
    and restore from Settings, last 5 kept per app); token mode and
    custom domains are built (custom domains need API mode: a hostname in
    any zone of the same Cloudflare account gets a CNAME in its own zone
-   and an ingress rule, removed with the domain or the app); scheduled
-   snapshots remain.
+   and an ingress rule, removed with the domain or the app); blue-green
+   production deploys are built (in-agent front door, two units/ports
+   per production environment, flip after health, rollback as a flip);
+   scheduled snapshots remain.
 5. **M4 polish.** Runtime upgrade rollout, scheduled snapshots and agent
-   DB backups, notifications, then blue-green prod deploys as the first
-   post-MVP feature. Release pruning is built (last 5 per app,
+   DB backups, notifications; blue-green prod deploys are built (the
+   first post-MVP feature). Release pruning is built (last 5 per app,
    `BUNSTATION_RELEASE_RETENTION`; live and in-flight releases kept).
 
 Leave out of v1: container runtimes, managed database addons, direct

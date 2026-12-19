@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import type {
   App,
   AppWithEnvironments,
+  ColorSlot,
   Environment,
   EnvironmentName,
   Release,
@@ -17,6 +18,7 @@ export interface RunSpec {
   envDir: string;
   bunPath: string;
   extraEnv?: Record<string, string>;
+  slot?: ColorSlot;
 }
 
 export interface SupervisorContext {
@@ -26,7 +28,11 @@ export interface SupervisorContext {
 
 export interface Supervisor {
   start(spec: RunSpec, context: SupervisorContext): Promise<void>;
-  stop(appId: string, environment: EnvironmentName): Promise<void>;
+  stop(
+    appId: string,
+    environment: EnvironmentName,
+    slot?: ColorSlot,
+  ): Promise<void>;
   stopAll(): Promise<void>;
   cleanupApp(app: AppWithEnvironments): Promise<void>;
 }
@@ -40,7 +46,7 @@ export class LocalSupervisor implements Supervisor {
   >();
 
   async start(spec: RunSpec, context: SupervisorContext): Promise<void> {
-    await this.stop(spec.app.id, spec.environment.name);
+    await this.stop(spec.app.id, spec.environment.name, spec.slot);
     mkdirSync(spec.dataDir, { recursive: true });
 
     const proc = Bun.spawn({
@@ -51,10 +57,11 @@ export class LocalSupervisor implements Supervisor {
       stderr: "pipe",
     });
 
-    const key = keyOf(spec.app.id, spec.environment.name);
+    const key = keyOf(spec.app.id, spec.environment.name, spec.slot);
     this.processes.set(key, { proc, releaseId: spec.release.id });
+    const slotLabel = spec.slot === undefined ? "" : ` ${spec.slot}`;
     context.log(
-      `LOCAL SUPERVISOR: started ${spec.app.name}/${spec.environment.name} release ${spec.release.id} on 127.0.0.1:${spec.port} (pid ${proc.pid})`,
+      `LOCAL SUPERVISOR: started ${spec.app.name}/${spec.environment.name}${slotLabel} release ${spec.release.id} on 127.0.0.1:${spec.port} (pid ${proc.pid})`,
     );
 
     void streamLines(proc.stdout, context.log).catch(() => {});
@@ -65,7 +72,7 @@ export class LocalSupervisor implements Supervisor {
         if (current?.proc === proc) {
           this.processes.delete(key);
           context.log(
-            `LOCAL SUPERVISOR: ${spec.app.name}/${spec.environment.name} exited with code ${code}`,
+            `LOCAL SUPERVISOR: ${spec.app.name}/${spec.environment.name}${slotLabel} exited with code ${code}`,
           );
         }
       },
@@ -78,8 +85,12 @@ export class LocalSupervisor implements Supervisor {
     );
   }
 
-  async stop(appId: string, environment: EnvironmentName): Promise<void> {
-    const key = keyOf(appId, environment);
+  async stop(
+    appId: string,
+    environment: EnvironmentName,
+    slot?: ColorSlot,
+  ): Promise<void> {
+    const key = keyOf(appId, environment, slot);
     const entry = this.processes.get(key);
     if (!entry) return;
     this.processes.delete(key);
@@ -95,12 +106,20 @@ export class LocalSupervisor implements Supervisor {
   async cleanupApp(app: AppWithEnvironments): Promise<void> {
     for (const environment of app.environments) {
       await this.stop(app.id, environment.name);
+      await this.stop(app.id, environment.name, "blue");
+      await this.stop(app.id, environment.name, "green");
     }
   }
 }
 
-function keyOf(appId: string, environment: EnvironmentName): string {
-  return `${appId}:${environment}`;
+function keyOf(
+  appId: string,
+  environment: EnvironmentName,
+  slot?: ColorSlot,
+): string {
+  return slot === undefined
+    ? `${appId}:${environment}`
+    : `${appId}:${environment}:${slot}`;
 }
 
 export function buildAppEnv(spec: RunSpec): Record<string, string> {

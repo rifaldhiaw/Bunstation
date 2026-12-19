@@ -475,6 +475,10 @@ open http://127.0.0.1:7777/</code></pre>
                 <li>
                   Promote the staging release to production without a rebuild.
                 </li>
+                <li>
+                  Blue-green production deploys that flip after health, with the
+                  old colour kept on failure.
+                </li>
                 <li>Roll back to any release that was live in production.</li>
                 <li>Env vars per app and environment, encrypted at rest.</li>
                 <li>Deploy tokens scoped to one app, staging only.</li>
@@ -507,7 +511,8 @@ open http://127.0.0.1:7777/</code></pre>
                 Next on the bench
               </h3>
               <ul>
-                <li>Blue-green production deploys.</li>
+                <li>Scheduled snapshots and runtime upgrades.</li>
+                <li>Deploy notifications and a separate build user.</li>
               </ul>
             </div>
           </div>

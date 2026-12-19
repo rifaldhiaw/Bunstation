@@ -49,6 +49,8 @@ export interface AgentCore {
     appId: string,
     snapshotId: string,
   ) => Promise<SnapshotRestoreResult>;
+  afterAppDeleted: (app: AppWithEnvironments) => Promise<void>;
+  restoreFrontDoors: () => void;
 }
 
 export interface CoreServices {
@@ -112,6 +114,7 @@ export function createCore(
     envs,
     snapshots,
   });
+  runner.restoreFrontDoors?.();
   const queue = new DeployQueue(db, runner, {
     onLog: (deploymentId, line) => {
       try {
@@ -146,6 +149,12 @@ export function createCore(
         );
       }
       return runner.restoreSnapshot(appId, snapshotId);
+    },
+    afterAppDeleted: async (app) => {
+      if (runner.afterAppDeleted) await runner.afterAppDeleted(app);
+    },
+    restoreFrontDoors: () => {
+      runner.restoreFrontDoors?.();
     },
   };
 }

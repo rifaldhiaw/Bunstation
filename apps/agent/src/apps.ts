@@ -4,6 +4,7 @@ import {
   isEnvironmentName,
   type App,
   type AppWithEnvironments,
+  type ColorSlot,
   type Environment,
   type EnvironmentName,
 } from "@bunstation/shared";
@@ -17,7 +18,8 @@ const GITHUB_REPO_RE =
 const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 const APP_COLUMNS = `id, name, repo_url, root_directory, entry, health_path,
   staging_branch, tag_pattern, created_at`;
-const ENVIRONMENT_COLUMNS = `id, app_id, name, port, release_id, created_at, updated_at`;
+const ENVIRONMENT_COLUMNS = `id, app_id, name, port, release_id, active_color,
+  blue_release_id, green_release_id, created_at, updated_at`;
 
 interface AppRow {
   id: string;
@@ -37,6 +39,9 @@ interface EnvironmentRow {
   name: string;
   port: number;
   release_id: string | null;
+  active_color: string;
+  blue_release_id: string | null;
+  green_release_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -60,11 +65,12 @@ export class AppService {
       !Number.isInteger(this.portStart) ||
       !Number.isInteger(this.portEnd) ||
       this.portStart < 1 ||
-      this.portEnd > 65535 ||
-      this.portStart > this.portEnd
+      this.portEnd > 45535 ||
+      this.portStart > this.portEnd ||
+      this.portEnd - this.portStart >= 10000
     ) {
       throw new Error(
-        `Invalid app port range: ${this.portStart}-${this.portEnd}`,
+        `Invalid app port range: ${this.portStart}-${this.portEnd} (leave room for blue/green ports +10000 and +20000)`,
       );
     }
   }
@@ -166,6 +172,9 @@ export class AppService {
         name: environmentName,
         port: ports[index]!,
         releaseId: null,
+        activeColor: "blue",
+        blueReleaseId: null,
+        greenReleaseId: null,
         createdAt: now,
         updatedAt: now,
       })),
@@ -261,6 +270,32 @@ export class AppService {
     this.db.query("DELETE FROM apps WHERE id = ?").run(appId);
   }
 
+  recordProductionColor(
+    appId: string,
+    input: {
+      activeColor: ColorSlot;
+      releaseId: string | null;
+      blueReleaseId: string | null;
+      greenReleaseId: string | null;
+    },
+  ): void {
+    this.db
+      .query(
+        `UPDATE environments
+         SET release_id = ?, active_color = ?, blue_release_id = ?,
+             green_release_id = ?, updated_at = ?
+         WHERE app_id = ? AND name = 'production'`,
+      )
+      .run(
+        input.releaseId,
+        input.activeColor,
+        input.blueReleaseId,
+        input.greenReleaseId,
+        nowIso(),
+        appId,
+      );
+  }
+
   private allocatePorts(count: number): number[] {
     const taken = new Set(
       (
@@ -345,6 +380,9 @@ function mapEnvironment(row: EnvironmentRow): Environment {
     name,
     port: row.port,
     releaseId: row.release_id,
+    activeColor: row.active_color === "green" ? "green" : "blue",
+    blueReleaseId: row.blue_release_id,
+    greenReleaseId: row.green_release_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

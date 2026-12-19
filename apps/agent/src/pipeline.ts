@@ -9,6 +9,8 @@ import {
 import { join, relative, resolve, sep } from "node:path";
 import type {
   App,
+  AppWithEnvironments,
+  ColorSlot,
   Deployment,
   Environment,
   EnvironmentName,
@@ -25,6 +27,7 @@ import type {
   DeployRunner,
 } from "./deploy-queue.ts";
 import type { EnvVarsService } from "./env-vars.ts";
+import { colorPort, FrontDoor } from "./frontdoor.ts";
 import { newId, nowIso } from "./ids.ts";
 import { appPaths, type AppPaths } from "./paths.ts";
 import type { ReleaseService } from "./releases.ts";
@@ -49,6 +52,7 @@ export interface DeployPipelineOptions {
   healthPollMs?: number;
   commandTimeoutMs?: number;
   releaseRetention?: number;
+  frontDoor?: FrontDoor;
 }
 
 export class DeployPipeline implements DeployRunner {
@@ -56,6 +60,7 @@ export class DeployPipeline implements DeployRunner {
   private readonly healthPollMs: number;
   private readonly commandTimeoutMs: number;
   private readonly releaseRetention: number;
+  private readonly frontDoor: FrontDoor;
 
   constructor(
     private readonly deps: DeployPipelineDeps,
@@ -65,6 +70,7 @@ export class DeployPipeline implements DeployRunner {
     this.healthPollMs = options.healthPollMs ?? 200;
     this.commandTimeoutMs = options.commandTimeoutMs ?? 300000;
     this.releaseRetention = options.releaseRetention ?? 5;
+    this.frontDoor = options.frontDoor ?? new FrontDoor();
     if (!Number.isInteger(this.releaseRetention) || this.releaseRetention < 1) {
       throw new Error(
         `Release retention must be a positive integer: ${this.releaseRetention}`,
@@ -246,6 +252,67 @@ export class DeployPipeline implements DeployRunner {
       console.log(`[env ${app.name}/${environment}] ${line}`);
     };
     const signal = new AbortController().signal;
+    if (environment === "production") {
+      const previousColor = env.activeColor;
+      const targetColor: ColorSlot =
+        previousColor === "blue" ? "green" : "blue";
+      const targetPort = colorPort(env.port, targetColor);
+      log(
+        `blue-green: restarting release ${release.id} with updated env on ${targetColor} (127.0.0.1:${targetPort}) while ${previousColor} keeps serving`,
+      );
+      try {
+        await this.options.supervisor.start(
+          this.runSpec(app, env, release, paths, {
+            port: targetPort,
+            slot: targetColor,
+          }),
+          { log, signal },
+        );
+        await waitForHealth({
+          port: targetPort,
+          path: app.healthPath,
+          timeoutMs: this.healthTimeoutMs,
+          pollMs: this.healthPollMs,
+          signal,
+        });
+      } catch (error) {
+        log(`env restart failed: ${errorMessage(error)}`);
+        await this.options.supervisor
+          .stop(app.id, env.name, targetColor)
+          .catch(() => {});
+        const previousPort = colorPort(env.port, previousColor);
+        this.frontDoor.route({
+          appId: app.id,
+          appName: app.name,
+          environment: "production",
+          port: env.port,
+          targetPort: previousPort,
+        });
+        throw error;
+      }
+      this.frontDoor.route({
+        appId: app.id,
+        appName: app.name,
+        environment: "production",
+        port: env.port,
+        targetPort,
+      });
+      this.deps.apps.recordProductionColor(app.id, {
+        activeColor: targetColor,
+        releaseId: release.id,
+        blueReleaseId: targetColor === "blue" ? release.id : null,
+        greenReleaseId: targetColor === "green" ? release.id : null,
+      });
+      await this.options.supervisor
+        .stop(app.id, env.name, previousColor)
+        .catch((stopError: unknown) => {
+          log(`failed to stop ${previousColor}: ${errorMessage(stopError)}`);
+        });
+      log(
+        `restarted release ${release.id} with updated env on ${targetColor}; production is on 127.0.0.1:${env.port}${app.healthPath}`,
+      );
+      return true;
+    }
     await this.options.supervisor.start(
       this.runSpec(app, env, release, paths),
       { log, signal },
@@ -301,7 +368,9 @@ export class DeployPipeline implements DeployRunner {
     }
 
     for (const { environment } of running) {
-      await this.options.supervisor.stop(app.id, environment.name);
+      const slot =
+        environment.name === "production" ? environment.activeColor : undefined;
+      await this.options.supervisor.stop(app.id, environment.name, slot);
       log(`stopped ${environment.name}`);
     }
 
@@ -318,18 +387,33 @@ export class DeployPipeline implements DeployRunner {
     const failures: string[] = [];
     const signal = new AbortController().signal;
     for (const { environment, release } of running) {
+      const slot =
+        environment.name === "production" ? environment.activeColor : undefined;
+      const port =
+        environment.name === "production"
+          ? colorPort(environment.port, environment.activeColor)
+          : environment.port;
       try {
         await this.options.supervisor.start(
-          this.runSpec(app, environment, release, paths),
+          this.runSpec(app, environment, release, paths, { port, slot }),
           { log, signal },
         );
         await waitForHealth({
-          port: environment.port,
+          port,
           path: app.healthPath,
           timeoutMs: this.healthTimeoutMs,
           pollMs: this.healthPollMs,
           signal,
         });
+        if (environment.name === "production") {
+          this.frontDoor.route({
+            appId: app.id,
+            appName: app.name,
+            environment: "production",
+            port: environment.port,
+            targetPort: port,
+          });
+        }
         restarted.push(environment.name);
         log(`started ${environment.name} on release ${release.id}`);
       } catch (error) {
@@ -337,7 +421,7 @@ export class DeployPipeline implements DeployRunner {
         log(`starting ${environment.name} failed: ${message}`);
         failures.push(`${environment.name}: ${message}`);
         await this.options.supervisor
-          .stop(app.id, environment.name)
+          .stop(app.id, environment.name, slot)
           .catch(() => {});
       }
     }
@@ -357,6 +441,113 @@ export class DeployPipeline implements DeployRunner {
       );
     }
     return { snapshot, preRestoreSnapshot, restarted };
+  }
+
+  private async activateProduction(
+    app: App,
+    environment: Environment,
+    release: Release,
+    paths: AppPaths,
+    context: DeployContext,
+  ): Promise<void> {
+    context.log("snapshotting SQLite data before switching production");
+    let snapshot: SnapshotInfo;
+    try {
+      snapshot = this.deps.snapshots.create(app.id, {
+        reason: "pre-production",
+      });
+    } catch (error) {
+      context.log(`snapshot failed: ${errorMessage(error)}`);
+      throw error;
+    }
+    context.log(`snapshot ${snapshot.id} taken: ${describeSnapshot(snapshot)}`);
+
+    const previousColor = environment.activeColor;
+    const previousReleaseId = environment.releaseId;
+    const targetColor: ColorSlot = previousColor === "blue" ? "green" : "blue";
+    const targetPort = colorPort(environment.port, targetColor);
+    context.log(
+      previousReleaseId !== null
+        ? `blue-green: starting release ${release.id} on ${targetColor} (127.0.0.1:${targetPort}) while ${previousColor} keeps serving`
+        : `blue-green: starting release ${release.id} on ${targetColor} (127.0.0.1:${targetPort})`,
+    );
+
+    try {
+      await this.options.supervisor.start(
+        this.runSpec(app, environment, release, paths, {
+          port: targetPort,
+          slot: targetColor,
+        }),
+        { log: context.log, signal: context.signal },
+      );
+      await waitForHealth({
+        port: targetPort,
+        path: app.healthPath,
+        timeoutMs: this.healthTimeoutMs,
+        pollMs: this.healthPollMs,
+        signal: context.signal,
+      });
+    } catch (error) {
+      context.log(`activation failed: ${errorMessage(error)}`);
+      await this.options.supervisor
+        .stop(app.id, environment.name, targetColor)
+        .catch((stopError: unknown) => {
+          context.log(
+            `failed to stop release ${release.id} on ${targetColor}: ${errorMessage(stopError)}`,
+          );
+        });
+      if (previousReleaseId !== null) {
+        this.frontDoor.route({
+          appId: app.id,
+          appName: app.name,
+          environment: "production",
+          port: environment.port,
+          targetPort: colorPort(environment.port, previousColor),
+        });
+        context.log(
+          `kept release ${previousReleaseId} on ${previousColor} (127.0.0.1:${environment.port})`,
+        );
+      } else {
+        await this.frontDoor
+          .close(app.id, "production")
+          .catch((closeError: unknown) => {
+            context.log(
+              `failed to close front door: ${errorMessage(closeError)}`,
+            );
+          });
+      }
+      throw error;
+    }
+
+    this.frontDoor.route({
+      appId: app.id,
+      appName: app.name,
+      environment: "production",
+      port: environment.port,
+      targetPort,
+    });
+    this.deps.apps.recordProductionColor(app.id, {
+      activeColor: targetColor,
+      releaseId: release.id,
+      blueReleaseId: targetColor === "blue" ? release.id : null,
+      greenReleaseId: targetColor === "green" ? release.id : null,
+    });
+    if (previousReleaseId !== null) {
+      await this.options.supervisor
+        .stop(app.id, environment.name, previousColor)
+        .catch((stopError: unknown) => {
+          context.log(
+            `failed to stop ${previousColor}: ${errorMessage(stopError)}`,
+          );
+        });
+      context.log(
+        `blue-green: flipped production to ${targetColor} (127.0.0.1:${environment.port} -> 127.0.0.1:${targetPort}); stopped ${previousColor}`,
+      );
+    } else {
+      context.log(
+        `blue-green: flipped production to ${targetColor} (127.0.0.1:${environment.port} -> 127.0.0.1:${targetPort})`,
+      );
+    }
   }
 
   private pruneReleases(
@@ -393,17 +584,49 @@ export class DeployPipeline implements DeployRunner {
     environment: Environment,
     release: Release,
     paths: AppPaths,
+    overrides: { port?: number; slot?: ColorSlot } = {},
   ): RunSpec {
     return {
       app,
       environment,
       release,
-      port: environment.port,
+      port: overrides.port ?? environment.port,
       dataDir: paths.dataDir,
       envDir: paths.envDir,
       bunPath: this.options.bunPath,
       extraEnv: this.extraEnvFor(app.id, environment.name),
+      slot: overrides.slot,
     };
+  }
+
+  restoreFrontDoors(): void {
+    for (const app of this.deps.apps.list()) {
+      const environment = app.environments.find(
+        (item) => item.name === "production",
+      );
+      if (!environment || environment.releaseId === null) continue;
+      try {
+        this.frontDoor.route({
+          appId: app.id,
+          appName: app.name,
+          environment: "production",
+          port: environment.port,
+          targetPort: colorPort(environment.port, environment.activeColor),
+        });
+      } catch (error) {
+        console.error(
+          `[frontdoor] failed to restore ${app.name}/production: ${errorMessage(error)}`,
+        );
+      }
+    }
+  }
+
+  async afterAppDeleted(app: AppWithEnvironments): Promise<void> {
+    await this.frontDoor.closeApp(app.id);
+  }
+
+  async shutdown(): Promise<void> {
+    await this.frontDoor.closeAll();
   }
 
   private extraEnvFor(
@@ -457,28 +680,16 @@ export class DeployPipeline implements DeployRunner {
     paths: AppPaths,
     context: DeployContext,
   ): Promise<void> {
+    if (environment.name === "production") {
+      await this.activateProduction(app, environment, release, paths, context);
+      return;
+    }
     const previous =
       environment.releaseId === null
         ? null
         : this.deps.releases.get(environment.releaseId);
     const specFor = (candidate: Release): RunSpec =>
       this.runSpec(app, environment, candidate, paths);
-
-    if (environment.name === "production") {
-      context.log("snapshotting SQLite data before switching production");
-      let snapshot: SnapshotInfo;
-      try {
-        snapshot = this.deps.snapshots.create(app.id, {
-          reason: "pre-production",
-        });
-      } catch (error) {
-        context.log(`snapshot failed: ${errorMessage(error)}`);
-        throw error;
-      }
-      context.log(
-        `snapshot ${snapshot.id} taken: ${describeSnapshot(snapshot)}`,
-      );
-    }
 
     try {
       await this.options.supervisor.start(specFor(release), {

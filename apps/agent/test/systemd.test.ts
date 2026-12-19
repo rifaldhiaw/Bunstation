@@ -202,6 +202,69 @@ describe("SystemdSupervisor", () => {
     expect(appUserName("a".repeat(40)).length).toBeLessThanOrEqual(32);
   });
 
+  test("writes -blue and -green units and env files for production slots", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
+    dirs.push(dir);
+    const fake = new FakeSystem();
+    const supervisor = new SystemdSupervisor({
+      unitDir: join(dir, "systemd"),
+      dataDir: dir,
+      run: fake.run,
+    });
+    const { spec, app } = createRunSpec(dir);
+    const production = app.environments.find(
+      (environment) => environment.name === "production",
+    )!;
+
+    await supervisor.start(
+      {
+        ...spec,
+        environment: production,
+        port: production.port + 20000,
+        slot: "green",
+      },
+      { log: () => {}, signal: new AbortController().signal },
+    );
+    const greenUnit = join(
+      dir,
+      "systemd",
+      "bunstation-app-api-production-green.service",
+    );
+    const greenEnv = join(dir, "apps", "api", "env", "production-green.env");
+    expect(existsSync(greenUnit)).toBe(true);
+    expect(existsSync(greenEnv)).toBe(true);
+    expect(readFileSync(greenUnit, "utf8")).toContain(
+      `EnvironmentFile=${greenEnv}`,
+    );
+    expect(readFileSync(greenEnv, "utf8")).toContain(
+      `PORT=${production.port + 20000}`,
+    );
+    expect(fake.calls).toContainEqual([
+      "systemctl",
+      "restart",
+      "bunstation-app-api-production-green.service",
+    ]);
+
+    await supervisor.stop(app.id, "production", "green");
+    expect(fake.calls.at(-1)).toEqual([
+      "systemctl",
+      "disable",
+      "--now",
+      "bunstation-app-api-production-green.service",
+    ]);
+
+    await supervisor.cleanupApp(app);
+    expect(existsSync(greenUnit)).toBe(false);
+    expect(existsSync(greenEnv)).toBe(false);
+    expect(
+      fake.calls.some(
+        (call) =>
+          call[0] === "systemctl" &&
+          call[3] === "bunstation-app-api-production-blue.service",
+      ),
+    ).toBe(true);
+  });
+
   test("fails clearly when systemctl restart fails", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
     dirs.push(dir);
