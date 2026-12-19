@@ -1,0 +1,133 @@
+# Bunstation task tracker
+
+What is built and what is left, against [design.md](design.md), the
+README and the landing page (`site/index.html`). Tick an item in the
+same change that builds it, and keep the landing page's "Works today" /
+"Next on the bench" lists in step when a change alters what users see.
+
+Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
+
+## Built
+
+### Agent, build and deploy
+
+- [x] SQLite control DB (`bun:sqlite`, WAL) with apps, environments,
+      releases, deployments, deploy logs, deploy tokens, data snapshots
+      and the Cloudflare connection (`apps/agent/src/db.ts`).
+- [x] App CRUD; each app gets `staging` and `production` environments
+      with loopback ports from `20000–29999` (`apps.ts`).
+- [x] Build pipeline: fetch source, `bun install`, `bun compile
+      --no-compile-runtime`, release manifest, start on the shared Bun
+      runtime, health check, roll back on failure (`pipeline.ts`,
+      `source.ts`, `build-config.ts`).
+- [x] Deploy queue: one active deploy per app-environment, a newer
+      queued deploy supersedes the pending one, failures recorded,
+      interrupted deploys failed on startup (`deploy-queue.ts`).
+- [x] Push-to-deploy to staging from the GitHub push webhook with
+      HMAC-SHA-256 verification (`server.ts` `/github`).
+- [x] Production is a promotion: promote the staging-live release or
+      roll back to a production-live release without rebuilding
+      (`server.ts` `/promote`, `releases.ts`).
+- [x] Deploy API and deploy tokens scoped to one app, a ref prefix,
+      staging only, stored hashed (`deploy-tokens.ts`, `/api/v1/deploy`).
+- [x] Deploy logs stored in SQLite and shown in the dashboard.
+
+### Data and config
+
+- [x] Env vars per app and environment, encrypted at rest with
+      `secrets.key`, injected into the unit env file or child process,
+      restart on save with env rollback on failed health (`env-vars.ts`).
+- [x] SQLite data snapshots: `VACUUM INTO` of every `*.db` in
+      `DATA_DIR` before a production release switch, manual snapshots,
+      restore (with a `pre-restore` snapshot) and per-app retention
+      (`snapshots.ts`, `BUNSTATION_SNAPSHOT_RETENTION`).
+
+### Networking
+
+- [x] Cloudflare Tunnel API mode: connect one zone with an API token,
+      create/reuse the tunnel, run `cloudflared`, push ingress and DNS
+      for `<app>.<zone>`, `<app>-staging.<zone>` and `hooks.<zone>`,
+      sync and disconnect (`cloudflare.ts`, `cloudflared.ts`).
+- [x] Management API and dashboard on loopback `7777`; deploy API and
+      webhook on loopback `7778` (`server.ts`).
+
+### Supervisor and installer
+
+- [x] systemd supervisor on a VPS: `bunstation.service`, one
+      `bunstation-app-<name>-<env>.service` per environment as
+      `app-<name>` with sandboxing and a root-owned 0600 env file
+      (`systemd.ts`).
+- [x] Local child-process supervisor for dev machines (`supervisor.ts`).
+- [x] `scripts/install.sh` for a systemd Linux VPS, CI checks,
+      `v*` release workflow for `linux-x64` / `linux-arm64` AOT assets,
+      GitHub Pages workflow for the landing page and installer.
+
+### Dashboard
+
+- [x] React dashboard embedded in the agent AOT: app switcher, staging
+      and production cards, versions with promote and rollback, deploy
+      form and logs, activity, Cloudflare view, env editor, deploy
+      tokens, data snapshots with restore, add/delete app
+      (`apps/ui/src/`).
+
+### Docs and pages
+
+- [x] README, `docs/design.md`, `docs/m0.md`, `apps/ui/DESIGN.md`,
+      this tracker.
+- [ ] GitHub Pages is live: the workflow exists in
+      `.github/workflows/pages.yml`, but
+      `https://rifaldhiaw.github.io/Bunstation/` currently returns 404.
+      Needs **Settings → Pages → Source: GitHub Actions** on the repo,
+      then a push to `main`.
+
+## Not built yet
+
+### Next on the bench (landing page order)
+
+- [ ] Release pruning: keep the last N releases per app (default 5),
+      delete older release rows and directories that no environment or
+      in-flight deploy references (design "Finish").
+- [ ] Live log streaming over SSE while a deploy runs; the dashboard
+      polls every ~1.3 s today (design "Finish", dashboard SSE).
+- [ ] Automatic GitHub webhook setup via the GitHub API when an app is
+      added and removed, instead of adding the webhook by hand.
+- [ ] Blue-green production deploys: two units and ports per
+      environment, an in-agent front door that flips between them, the
+      first post-MVP feature (design "Zero-downtime").
+- [ ] Custom domains outside one Cloudflare zone (design M3 remaining).
+
+### Roadmap leftovers
+
+- [ ] Cloudflare Tunnel token mode: paste a tunnel token created in the
+      Zero Trust dashboard; hostname rules live in Cloudflare (design
+      "Domains and Cloudflare Tunnel", M3 remaining).
+- [ ] Scheduled snapshots with `Bun.cron` and cleanup jobs (design
+      "SQLite, data and backups").
+- [ ] Runtime upgrades: install a new Bun under
+      `/opt/bun/versions/<ver>`, rebuild apps onto it with health
+      checks, delete unused versions (design "Runtime upgrades").
+- [ ] Notifications on failed deploys (design M4).
+- [ ] Builder user separation: builds run as root in the prototype; run
+      `bun install` and `bun compile` as a separate `builder` user in a
+      transient systemd scope with memory/CPU caps (design "Deploy
+      pipeline", "Security model").
+- [ ] SSH tunnel helper / local CLI that opens the tunnel or talks JSON
+      to the agent (design "Dashboard and first-run DX").
+- [ ] Backups of the agent's own DB and
+      `/var/lib/bunstation/apps/<app>/env/*.env` (design "SQLite, data
+      and backups").
+- [ ] Restore drill and object-storage upload for snapshots (post-MVP
+      options in design).
+
+### Needs a decision
+
+- [ ] What "separate per-env secret files" in the README means: env
+      files are already per environment and root-owned; either this is
+      the agent DB/env-file backup item above or a different split of
+      secrets per environment. Clarify before building.
+
+## Out of v1 (per design)
+
+Container runtimes, managed Postgres/Redis addons, direct-domain HTTPS
+outside the tunnel, one-click service catalog, teams and roles, PR
+preview environments, autoscaling, non-Bun builds.

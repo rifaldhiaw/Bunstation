@@ -5,7 +5,8 @@ promote staging → production from the dashboard, many apps per VPS, one
 shared Bun runtime, no Docker, SQLite by default.
 
 This repository is the prototype. Design: [docs/design.md](docs/design.md).
-M0 spike results: [docs/m0.md](docs/m0.md). Dashboard design notes:
+M0 spike results: [docs/m0.md](docs/m0.md). Task tracker:
+[docs/tasks.md](docs/tasks.md). Dashboard design notes:
 [apps/ui/DESIGN.md](apps/ui/DESIGN.md).
 
 ## Status
@@ -483,6 +484,7 @@ packages/shared/      shared API types
 spikes/aot/           M0 AOT fixtures and runner
 docs/design.md        architecture and roadmap
 docs/m0.md            M0 measurements and findings
+docs/tasks.md         what is built and what is left
 ```
 
 ## M0 highlights
