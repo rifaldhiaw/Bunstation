@@ -61,10 +61,16 @@ async function call<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } catch (error) {
     if (error instanceof ORPCError) {
-      throw new ApiError(error.message, 0, error.code);
+      throw new ApiError(error.message, errorStatus(error), error.code);
     }
     throw error;
   }
+}
+
+function errorStatus(error: ORPCError<string, unknown>): number {
+  const cause = error.cause as { response?: { status?: unknown } } | undefined;
+  const status = cause?.response?.status;
+  return typeof status === "number" ? status : 0;
 }
 
 export const api = {

@@ -1,5 +1,6 @@
 import type { AppService } from "./apps.ts";
 import type { BackupsService } from "./backups.ts";
+import { errorMessage } from "./errors.ts";
 import type { SnapshotsService } from "./snapshots.ts";
 
 export interface CronJob {
@@ -103,9 +104,7 @@ export class Schedules {
         );
       } catch (error) {
         this.log(
-          `SCHEDULES: snapshot for ${app.name} failed: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          `SCHEDULES: snapshot for ${app.name} failed: ${errorMessage(error)}`,
         );
       }
     }
@@ -118,11 +117,7 @@ export class Schedules {
         `SCHEDULES: agent backup ${backup.id} taken (${backup.totalBytes} bytes)`,
       );
     } catch (error) {
-      this.log(
-        `SCHEDULES: agent backup failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
+      this.log(`SCHEDULES: agent backup failed: ${errorMessage(error)}`);
     }
   }
 
@@ -137,11 +132,7 @@ export class Schedules {
         );
       }
     } catch (error) {
-      this.log(
-        `SCHEDULES: cleanup failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
+      this.log(`SCHEDULES: cleanup failed: ${errorMessage(error)}`);
     }
   }
 }

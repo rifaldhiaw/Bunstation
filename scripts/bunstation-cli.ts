@@ -1,22 +1,22 @@
-interface CliEnvironment {
-  name: string;
-  port: number;
-  releaseId: string | null;
-  activeColor: string;
-}
+import type {
+  AgentBackupInfo,
+  AppWithEnvironments,
+  Deployment,
+  Environment,
+  SnapshotDrillResult,
+  SnapshotUploadResult,
+} from "../packages/shared/src/index.ts";
 
-interface CliApp {
-  id: string;
-  name: string;
-  stagingBranch: string;
+type CliEnvironment = Pick<
+  Environment,
+  "name" | "port" | "releaseId" | "activeColor"
+>;
+
+type CliApp = Pick<AppWithEnvironments, "id" | "name" | "stagingBranch"> & {
   environments: CliEnvironment[];
-}
+};
 
-interface CliDeployment {
-  id: string;
-  status: string;
-  error: string | null;
-}
+type CliDeployment = Pick<Deployment, "id" | "status" | "error">;
 
 export const MANAGEMENT_PORT = 7777;
 
@@ -427,9 +427,13 @@ async function runSnapshotCommand(
   const app = await findApp(io, args, host, appName);
   const path = `/apps/${encodeURIComponent(app.id)}/snapshots/${encodeURIComponent(snapshotId)}/${action}`;
   if (action === "drill") {
-    const { drill } = await apiJson<{
-      drill: { files: Array<{ path: string; tables: number }> };
-    }>(io, args, host, "POST", path);
+    const { drill } = await apiJson<{ drill: SnapshotDrillResult }>(
+      io,
+      args,
+      host,
+      "POST",
+      path,
+    );
     io.log(
       `Drill passed for snapshot ${snapshotId.slice(0, 8)}: ${
         drill.files.length
@@ -437,9 +441,13 @@ async function runSnapshotCommand(
     );
     return 0;
   }
-  const { upload } = await apiJson<{
-    upload: { bucket: string; keys: string[] };
-  }>(io, args, host, "POST", path);
+  const { upload } = await apiJson<{ upload: SnapshotUploadResult }>(
+    io,
+    args,
+    host,
+    "POST",
+    path,
+  );
   io.log(
     `Uploaded snapshot ${snapshotId.slice(0, 8)} to ${upload.bucket} (${upload.keys.length} object${
       upload.keys.length === 1 ? "" : "s"
@@ -473,14 +481,7 @@ async function runLogsCommand(
 }
 
 interface AgentBackupsPayload {
-  backups?: Array<{
-    id: string;
-    reason: string;
-    createdAt: string;
-    dbBytes: number;
-    envFiles: Array<{ app: string; file: string; bytes: number }>;
-    totalBytes: number;
-  }>;
+  backups?: AgentBackupInfo[];
 }
 
 async function runBackupCommand(
@@ -488,9 +489,13 @@ async function runBackupCommand(
   host: string,
   io: CliIo,
 ): Promise<number> {
-  const { backup } = await apiJson<{
-    backup: NonNullable<AgentBackupsPayload["backups"]>[number];
-  }>(io, args, host, "POST", "/agent-backups");
+  const { backup } = await apiJson<{ backup: AgentBackupInfo }>(
+    io,
+    args,
+    host,
+    "POST",
+    "/agent-backups",
+  );
   io.log(
     `Agent backup ${backup.id} taken (${backup.envFiles.length} env file${
       backup.envFiles.length === 1 ? "" : "s"

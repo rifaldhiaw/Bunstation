@@ -1,4 +1,9 @@
-import { isEnvironmentName, type EnvironmentName } from "@bunstation/shared";
+import {
+  isCommitSha,
+  isEnvironmentName,
+  isFullGitRef,
+  type EnvironmentName,
+} from "@bunstation/shared";
 import { badRequest } from "./errors.ts";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -46,7 +51,7 @@ export function parseRefAndSha(record: Record<string, unknown>): {
   sha: string;
 } {
   const ref = getString(record, "ref", { required: true })!.trim();
-  if (!/^refs\/(heads|tags)\/.+$/.test(ref)) {
+  if (!isFullGitRef(ref)) {
     throw badRequest(
       "ref must be a full git ref like refs/heads/main or refs/tags/v1.2.3",
       "INVALID_REF",
@@ -56,7 +61,7 @@ export function parseRefAndSha(record: Record<string, unknown>): {
   const sha = getString(record, "sha", { required: true })!
     .trim()
     .toLowerCase();
-  if (!/^[0-9a-f]{40}$/.test(sha)) {
+  if (!isCommitSha(sha)) {
     throw badRequest("sha must be a 40-character commit SHA", "INVALID_SHA");
   }
 

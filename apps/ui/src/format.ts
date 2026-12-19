@@ -1,8 +1,17 @@
-import type {
-  DeploymentStatus,
-  DeploymentTrigger,
-  EnvironmentName,
-  SnapshotReason,
+import {
+  isCommitSha,
+  isFullGitRef,
+  type DeploymentStatus,
+  type DeploymentTrigger,
+  type EnvironmentName,
+  type SnapshotReason,
+} from "@bunstation/shared";
+
+export {
+  errorMessage,
+  formatBytes,
+  hooksHostnameFor as hooksHostname,
+  hostnameFor as publicHostname,
 } from "@bunstation/shared";
 
 export type StatusTone =
@@ -76,12 +85,6 @@ export function snapshotReasonLabel(reason: SnapshotReason): string {
   }
 }
 
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 export function defaultRef(
   environment: EnvironmentName,
   stagingBranch: string,
@@ -89,18 +92,6 @@ export function defaultRef(
   return environment === "staging"
     ? `refs/heads/${stagingBranch}`
     : "refs/tags/";
-}
-
-export function publicHostname(
-  appName: string,
-  environment: EnvironmentName,
-  zoneName: string,
-): string {
-  return `${appName}${environment === "staging" ? "-staging" : ""}.${zoneName}`;
-}
-
-export function hooksHostname(zoneName: string): string {
-  return `hooks.${zoneName}`;
 }
 
 export function shortSha(sha: string): string {
@@ -131,19 +122,15 @@ export function formatTime(iso: string): string {
   return `${day} ${time}`;
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function validateDeployForm(
   ref: string,
   sha: string,
 ): { ref?: string; sha?: string } {
   const errors: { ref?: string; sha?: string } = {};
-  if (!/^refs\/(heads|tags)\/.+$/.test(ref.trim())) {
+  if (!isFullGitRef(ref.trim())) {
     errors.ref = "Use a full ref, like refs/heads/main or refs/tags/v1.0.0.";
   }
-  if (!/^[0-9a-f]{40}$/i.test(sha.trim())) {
+  if (!isCommitSha(sha.trim())) {
     errors.sha = "Paste the full 40-character commit SHA.";
   }
   return errors;

@@ -11,7 +11,6 @@ const SCHEMA: string[] = [
     entry TEXT,
     health_path TEXT NOT NULL,
     staging_branch TEXT NOT NULL,
-    tag_pattern TEXT NOT NULL,
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS releases (
@@ -155,6 +154,7 @@ export function openDatabase(path: string): Database {
   }
 
   ensureColumn(db, "cloudflare", "mode", "TEXT NOT NULL DEFAULT 'api'");
+  dropLegacyAppColumns(db);
   ensureColumn(
     db,
     "environments",
@@ -166,6 +166,15 @@ export function openDatabase(path: string): Database {
   migrateSnapshotReasons(db);
 
   return db;
+}
+
+function dropLegacyAppColumns(db: Database): void {
+  const columns = db.query("PRAGMA table_info(apps)").all() as Array<{
+    name: string;
+  }>;
+  if (columns.some((column) => column.name === "tag_pattern")) {
+    db.run("ALTER TABLE apps DROP COLUMN tag_pattern");
+  }
 }
 
 function migrateSnapshotReasons(db: Database): void {

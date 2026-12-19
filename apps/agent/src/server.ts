@@ -1,16 +1,17 @@
 import type { Database } from "bun:sqlite";
-import type {
-  AppWithEnvironments,
-  Deployment,
-  EnvironmentName,
-  SnapshotRestoreResult,
+import {
+  hooksHostnameFor,
+  isCommitSha,
+  type AppWithEnvironments,
+  type Deployment,
+  type EnvironmentName,
+  type SnapshotRestoreResult,
 } from "@bunstation/shared";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { AppService } from "./apps.ts";
 import { BackupsService, type BackupsServiceOptions } from "./backups.ts";
 import {
   CloudflareService,
-  hooksHostnameFor,
   type CloudflareServiceOptions,
 } from "./cloudflare.ts";
 import type { AgentConfig } from "./config.ts";
@@ -325,11 +326,7 @@ function buildWebhookRouter(core: AgentCore, config: AgentConfig): Router {
     }
     const fullName = repository.full_name;
 
-    if (
-      record.deleted === true ||
-      !/^[0-9a-f]{40}$/i.test(after) ||
-      /^0+$/.test(after)
-    ) {
+    if (record.deleted === true || !isCommitSha(after) || /^0+$/.test(after)) {
       return jsonResponse({ ok: true, queued: [], ignored: true }, 202);
     }
 

@@ -17,7 +17,7 @@ import type {
   StandardHandlerRoutingInterceptor,
 } from "@orpc/server/standard";
 import type { AgentConfig } from "./config.ts";
-import { HttpError, notFound } from "./errors.ts";
+import { errorMessage, HttpError, notFound } from "./errors.ts";
 import { requireBearer } from "./http.ts";
 import type { LogEntry } from "./logs.ts";
 import type { AgentCore } from "./server.ts";
@@ -87,7 +87,6 @@ const API_ERROR_STATUSES: Record<string, number> = {
   INVALID_SHA: 400,
   INVALID_SIGNATURE: 401,
   INVALID_STAGING_BRANCH: 400,
-  INVALID_TAG_PATTERN: 400,
   INVALID_TOKEN: 401,
   INVALID_WEBHOOK_PAYLOAD: 400,
   INVALID_ZONE_NAME: 400,
@@ -743,8 +742,4 @@ function isValidationError(value: unknown): value is { invalidData: unknown } {
     (value as { name?: unknown }).name === "ValidationError" &&
     "invalidData" in value
   );
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

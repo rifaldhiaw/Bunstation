@@ -1,8 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
-import type { App, GitHubStatus, GitHubWebhookInfo } from "@bunstation/shared";
+import {
+  parseGitHubRepoUrl,
+  type App,
+  type GitHubStatus,
+  type GitHubWebhookInfo,
+} from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
-import { badRequest, HttpError } from "./errors.ts";
+import { badRequest, errorMessage, HttpError } from "./errors.ts";
 import { nowIso } from "./ids.ts";
 import type { SecretBox } from "./secrets.ts";
 import { asRecord, getString, isRecord } from "./validation.ts";
@@ -526,12 +531,8 @@ export class GitHubService {
 }
 
 export function githubRepoFor(repoUrl: string): string | null {
-  const match =
-    /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
-      repoUrl,
-    );
-  if (!match) return null;
-  return `${match[1]!}/${match[2]!}`;
+  const parsed = parseGitHubRepoUrl(repoUrl);
+  return parsed === null ? null : `${parsed.owner}/${parsed.repo}`;
 }
 
 function encodeRepo(repo: string): string {
@@ -539,8 +540,4 @@ function encodeRepo(repo: string): string {
     .split("/")
     .map((part) => encodeURIComponent(part))
     .join("/");
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

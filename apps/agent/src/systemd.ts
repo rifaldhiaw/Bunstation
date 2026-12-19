@@ -14,6 +14,7 @@ import type {
   EnvironmentName,
 } from "@bunstation/shared";
 import type { Cloudflared } from "./cloudflared.ts";
+import { errorMessage } from "./errors.ts";
 import {
   buildAppEnv,
   type RunSpec,
@@ -411,8 +412,4 @@ function keyOf(
   return slot === undefined
     ? `${appId}:${environment}`
     : `${appId}:${environment}:${slot}`;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

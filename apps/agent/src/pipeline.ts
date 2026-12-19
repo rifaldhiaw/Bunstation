@@ -7,16 +7,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
-import type {
-  App,
-  AppWithEnvironments,
-  ColorSlot,
-  Deployment,
-  Environment,
-  EnvironmentName,
-  Release,
-  SnapshotInfo,
-  SnapshotRestoreResult,
+import {
+  formatBytes,
+  type App,
+  type AppWithEnvironments,
+  type ColorSlot,
+  type Deployment,
+  type Environment,
+  type EnvironmentName,
+  type Release,
+  type SnapshotInfo,
+  type SnapshotRestoreResult,
 } from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
 import type { Builder } from "./builder.ts";
@@ -28,6 +29,7 @@ import type {
   DeployRunner,
 } from "./deploy-queue.ts";
 import type { EnvVarsService } from "./env-vars.ts";
+import { errorMessage } from "./errors.ts";
 import { colorPort, FrontDoor } from "./frontdoor.ts";
 import { newId, nowIso } from "./ids.ts";
 import { appPaths, type AppPaths } from "./paths.ts";
@@ -878,16 +880,6 @@ async function fetchWithTimeout(
 
 function checkAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new Error("Deploy aborted");
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function describeSnapshot(snapshot: SnapshotInfo): string {

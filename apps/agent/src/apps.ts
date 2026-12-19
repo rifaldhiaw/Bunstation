@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import {
   ENVIRONMENT_NAMES,
   isEnvironmentName,
+  parseGitHubRepoUrl,
   type App,
   type AppWithEnvironments,
   type ColorSlot,
@@ -13,11 +14,9 @@ import { newId, nowIso } from "./ids.ts";
 import { asRecord, getString } from "./validation.ts";
 
 const APP_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
-const GITHUB_REPO_RE =
-  /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 const APP_COLUMNS = `id, name, repo_url, root_directory, entry, health_path,
-  staging_branch, tag_pattern, created_at`;
+  staging_branch, created_at`;
 const ENVIRONMENT_COLUMNS = `id, app_id, name, port, release_id, active_color,
   blue_release_id, green_release_id, created_at, updated_at`;
 
@@ -29,7 +28,6 @@ interface AppRow {
   entry: string | null;
   health_path: string;
   staging_branch: string;
-  tag_pattern: string;
   created_at: string;
 }
 
@@ -91,17 +89,16 @@ export class AppService {
       );
     }
 
-    const repoRaw = getString(record, "repoUrl", { required: true })!
-      .trim()
-      .replace(/\/+$/, "");
-    const repoMatch = GITHUB_REPO_RE.exec(repoRaw);
-    if (!repoMatch) {
+    const repo = parseGitHubRepoUrl(
+      getString(record, "repoUrl", { required: true })!,
+    );
+    if (!repo) {
       throw badRequest(
         "repoUrl must be a GitHub URL like https://github.com/owner/repo",
         "INVALID_REPO_URL",
       );
     }
-    const repoUrl = `https://github.com/${repoMatch[1]!}/${repoMatch[2]!}`;
+    const repoUrl = repo.url;
 
     const rootDirectory = normalizeRelativePath(
       getString(record, "rootDirectory"),
@@ -138,14 +135,6 @@ export class AppService {
       );
     }
 
-    const tagPattern = getString(record, "tagPattern")?.trim() || "v*";
-    if (tagPattern.length > 200 || /\s/.test(tagPattern)) {
-      throw badRequest(
-        "tagPattern must be a non-empty glob without whitespace",
-        "INVALID_TAG_PATTERN",
-      );
-    }
-
     const existing = this.db
       .query("SELECT id FROM apps WHERE name = ?")
       .get(name) as { id: string } | null;
@@ -164,7 +153,6 @@ export class AppService {
       entry,
       healthPath,
       stagingBranch,
-      tagPattern,
       createdAt: now,
       environments: ENVIRONMENT_NAMES.map((environmentName, index) => ({
         id: newId(),
@@ -184,8 +172,8 @@ export class AppService {
       this.db
         .query(
           `INSERT INTO apps
-            (id, name, repo_url, root_directory, entry, health_path, staging_branch, tag_pattern, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, name, repo_url, root_directory, entry, health_path, staging_branch, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           app.id,
@@ -195,7 +183,6 @@ export class AppService {
           app.entry,
           app.healthPath,
           app.stagingBranch,
-          app.tagPattern,
           app.createdAt,
         );
       for (const environment of app.environments) {
@@ -365,7 +352,6 @@ function mapApp(row: AppRow): App {
     entry: row.entry,
     healthPath: row.health_path,
     stagingBranch: row.staging_branch,
-    tagPattern: row.tag_pattern,
     createdAt: row.created_at,
   };
 }

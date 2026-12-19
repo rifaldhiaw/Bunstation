@@ -1,3 +1,5 @@
+export { errorMessage } from "@bunstation/shared";
+
 export class HttpError extends Error {
   constructor(
     public readonly status: number,

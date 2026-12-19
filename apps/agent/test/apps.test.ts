@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AppService } from "../src/apps.ts";
 import { openDatabase } from "../src/db.ts";
 import { expectHttpError } from "./helpers.ts";
@@ -9,7 +12,6 @@ const baseInput = {
   repoUrl: "https://github.com/acme/api.git",
   rootDirectory: "./apps/api/",
   stagingBranch: "main",
-  tagPattern: "v*",
 };
 
 describe("AppService", () => {
@@ -34,7 +36,6 @@ describe("AppService", () => {
     expect(app.entry).toBeNull();
     expect(app.healthPath).toBe("/");
     expect(app.stagingBranch).toBe("main");
-    expect(app.tagPattern).toBe("v*");
     expect(app.environments.map((env) => env.name)).toEqual([
       "staging",
       "production",
@@ -62,7 +63,6 @@ describe("AppService", () => {
     expect(app.entry).toBeNull();
     expect(app.healthPath).toBe("/");
     expect(app.stagingBranch).toBe("main");
-    expect(app.tagPattern).toBe("v*");
   });
 
   test("allocates unique ports and keeps entry and healthPath", () => {
@@ -158,11 +158,6 @@ describe("AppService", () => {
       "INVALID_STAGING_BRANCH",
     );
     expectHttpError(
-      () => apps.create({ ...baseInput, tagPattern: "v *" }),
-      400,
-      "INVALID_TAG_PATTERN",
-    );
-    expectHttpError(
       () => apps.create({ ...baseInput, entry: "../server.ts" }),
       400,
       "INVALID_ENTRY",
@@ -177,5 +172,58 @@ describe("AppService", () => {
   test("rejects duplicate names", () => {
     apps.create(baseInput);
     expectHttpError(() => apps.create(baseInput), 409, "APP_EXISTS");
+  });
+
+  test("drops the legacy tag_pattern column when opening an old DB", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bunstation-db-"));
+    try {
+      const path = join(dir, "control.db");
+      const legacy = new Database(path, { create: true });
+      legacy.run(
+        `CREATE TABLE apps (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          repo_url TEXT NOT NULL,
+          root_directory TEXT,
+          entry TEXT,
+          health_path TEXT NOT NULL,
+          staging_branch TEXT NOT NULL,
+          tag_pattern TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )`,
+      );
+      legacy
+        .query(
+          `INSERT INTO apps
+            (id, name, repo_url, root_directory, entry, health_path, staging_branch, tag_pattern, created_at)
+           VALUES (?, ?, ?, NULL, NULL, '/', 'main', 'v*', ?)`,
+        )
+        .run(
+          "old-app",
+          "old",
+          "https://github.com/acme/old",
+          "2026-01-01T00:00:00Z",
+        );
+      legacy.close();
+
+      const migrated = openDatabase(path);
+      try {
+        const columns = migrated
+          .query("PRAGMA table_info(apps)")
+          .all() as Array<{
+          name: string;
+        }>;
+        expect(columns.some((column) => column.name === "tag_pattern")).toBe(
+          false,
+        );
+        const migratedApps = new AppService(migrated);
+        expect(migratedApps.list().map((app) => app.name)).toEqual(["old"]);
+        expect(migratedApps.create(baseInput).name).toBe("api");
+      } finally {
+        migrated.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

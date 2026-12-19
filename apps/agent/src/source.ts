@@ -6,7 +6,7 @@ import {
   statSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { App } from "@bunstation/shared";
+import { formatBytes, parseGitHubRepoUrl, type App } from "@bunstation/shared";
 
 export interface SourceFetchInput {
   app: App;
@@ -116,11 +116,11 @@ export class GitHubSourceFetcher implements SourceFetcher {
 }
 
 function parseGitHubRepo(repoUrl: string): { owner: string; repo: string } {
-  const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)$/.exec(repoUrl);
-  if (!match) {
+  const parsed = parseGitHubRepoUrl(repoUrl);
+  if (!parsed) {
     throw new Error(`Unsupported GitHub repo URL: ${repoUrl}`);
   }
-  return { owner: match[1]!, repo: match[2]! };
+  return { owner: parsed.owner, repo: parsed.repo };
 }
 
 function copyDirectory(source: string, destination: string): void {
@@ -145,10 +145,4 @@ function copyDirectory(source: string, destination: string): void {
       copyFileSync(from, to);
     }
   }
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }

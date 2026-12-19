@@ -17,7 +17,6 @@ export interface App {
   entry: string | null;
   healthPath: string;
   stagingBranch: string;
-  tagPattern: string;
   createdAt: string;
 }
 
@@ -251,17 +250,9 @@ export interface CreateAppInput {
   entry?: string | null;
   healthPath?: string;
   stagingBranch?: string;
-  tagPattern?: string;
 }
 
 export interface CreateDeployTokenInput {
   label?: string;
   refPrefix?: string | null;
-}
-
-export interface DeployRequest {
-  app: string;
-  environment: EnvironmentName;
-  ref: string;
-  sha: string;
 }
