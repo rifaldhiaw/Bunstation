@@ -9,6 +9,7 @@ import { DeployQueue } from "../src/deploy-queue.ts";
 import { EnvVarsService } from "../src/env-vars.ts";
 import { DeployPipeline } from "../src/pipeline.ts";
 import { ReleaseService } from "../src/releases.ts";
+import type { RuntimesService } from "../src/runtimes.ts";
 import { SecretBox } from "../src/secrets.ts";
 import { SnapshotsService } from "../src/snapshots.ts";
 import {
@@ -60,6 +61,7 @@ function createHarness(
     healthTimeoutMs?: number;
     snapshotRetention?: number;
     releaseRetention?: number;
+    runtimes?: RuntimesService;
   } = {},
 ): Harness {
   const dataDir = mkdtempSync(join(process.cwd(), ".data-test-"));
@@ -90,6 +92,7 @@ function createHarness(
       healthPollMs: 50,
       commandTimeoutMs: 30000,
       releaseRetention: options.releaseRetention,
+      runtimes: options.runtimes,
     },
   );
   const queue = new DeployQueue(db, pipeline);
@@ -233,6 +236,43 @@ describe("DeployPipeline", () => {
       );
       expect(payload.gitSha).toBe(VALID_SHA);
       expect(payload.releaseId).toBe(release.id);
+      expect(payload.bunVersion).toBe(process.versions.bun);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("builds new releases on the default runtime and runs old ones on theirs", async () => {
+    const bunPath = process.execPath;
+    const runtimes = {
+      defaultRuntime: () => ({ version: "9.9.9", bunPath }),
+      bunPathForVersion: (version: string) =>
+        version === "9.9.9" || version === "1.5.0" ? bunPath : null,
+    } as unknown as RuntimesService;
+    const harness = createHarness(new ByShaSourceFetcher(), { runtimes });
+    try {
+      const deployment = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: VALID_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live?.status).toBe("live");
+      const releaseId = live?.releaseId;
+      if (!releaseId) throw new Error("Expected a release");
+      const release = harness.releases.get(releaseId);
+      expect(release?.bunVersion).toBe("9.9.9");
+      expect(release?.gitSha).toBe(VALID_SHA);
+      const environment = harness.apps.findEnvironment(
+        harness.app.id,
+        "staging",
+      );
+      if (!environment) throw new Error("Expected an environment");
+      const payload = await fetchApp(environment.port);
+      expect(payload.releaseId).toBe(releaseId);
       expect(payload.bunVersion).toBe(process.versions.bun);
     } finally {
       await disposeHarness(harness);

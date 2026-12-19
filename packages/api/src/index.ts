@@ -17,6 +17,7 @@ import type {
   EnvironmentName,
   EnvVar,
   GitHubStatus,
+  RuntimeInfo,
   SnapshotInfo,
   SnapshotRestoreResult,
   VersionInfo,
@@ -67,6 +68,26 @@ interface CustomDomainIdInput {
 
 interface AppOutput {
   app: AppWithEnvironments;
+}
+
+interface RuntimeOutput {
+  runtime: RuntimeInfo;
+}
+
+interface RuntimesOutput {
+  runtimes: RuntimeInfo[];
+}
+
+interface InstallRuntimeInput {
+  version: string;
+}
+
+interface RuntimeVersionInput {
+  version: string;
+}
+
+interface RebuildRuntimeOutput {
+  deployments: Deployment[];
 }
 
 interface AppsOutput {
@@ -393,6 +414,41 @@ export const contract = {
     disconnect: oc
       .meta(openapi({ method: "DELETE", path: "/github" }))
       .output(orpcType<GitHubOutput>()),
+  },
+  runtimes: {
+    list: oc
+      .meta(openapi({ method: "GET", path: "/runtimes" }))
+      .output(orpcType<RuntimesOutput>()),
+    install: oc
+      .meta(
+        openapi({
+          method: "POST",
+          path: "/runtimes",
+          successStatus: 201,
+        }),
+      )
+      .input(orpcType<InstallRuntimeInput>())
+      .output(orpcType<RuntimeOutput>()),
+    rebuild: oc
+      .meta(
+        openapi({
+          method: "POST",
+          path: "/runtimes/{version}/rebuild",
+          successStatus: 202,
+        }),
+      )
+      .input(orpcType<RuntimeVersionInput>())
+      .output(orpcType<RebuildRuntimeOutput>()),
+    remove: oc
+      .meta(
+        openapi({
+          method: "DELETE",
+          path: "/runtimes/{version}",
+          successStatus: 204,
+        }),
+      )
+      .input(orpcType<RuntimeVersionInput>())
+      .output(orpcType<void>()),
   },
 };
 

@@ -31,6 +31,7 @@ import { colorPort, FrontDoor } from "./frontdoor.ts";
 import { newId, nowIso } from "./ids.ts";
 import { appPaths, type AppPaths } from "./paths.ts";
 import type { ReleaseService } from "./releases.ts";
+import type { RuntimesService } from "./runtimes.ts";
 import type { SnapshotsService } from "./snapshots.ts";
 import type { SourceFetcher } from "./source.ts";
 import type { RunSpec, Supervisor } from "./supervisor.ts";
@@ -53,6 +54,7 @@ export interface DeployPipelineOptions {
   commandTimeoutMs?: number;
   releaseRetention?: number;
   frontDoor?: FrontDoor;
+  runtimes?: RuntimesService;
 }
 
 export class DeployPipeline implements DeployRunner {
@@ -123,6 +125,11 @@ export class DeployPipeline implements DeployRunner {
     const workspace = join(paths.buildsDir, deployment.id);
     rmSync(workspace, { recursive: true, force: true });
     mkdirSync(workspace, { recursive: true });
+    const buildRuntime = this.options.runtimes?.defaultRuntime() ?? {
+      version: process.versions.bun ?? "unknown",
+      bunPath: this.options.bunPath,
+    };
+    log(`building with Bun ${buildRuntime.version} (${buildRuntime.bunPath})`);
 
     try {
       const sourceRoot = await this.options.sourceFetcher.fetch({
@@ -141,7 +148,12 @@ export class DeployPipeline implements DeployRunner {
         `build root: ${relative(workspace, buildRoot) || "."}; entry: ${entry}`,
       );
 
-      await this.installDependencies(buildRoot, workspace, context);
+      await this.installDependencies(
+        buildRoot,
+        workspace,
+        context,
+        buildRuntime.bunPath,
+      );
       checkAborted(context.signal);
 
       const releaseId = newId();
@@ -155,7 +167,7 @@ export class DeployPipeline implements DeployRunner {
       try {
         const result = await runCommand(
           [
-            this.options.bunPath,
+            buildRuntime.bunPath,
             "compile",
             "--no-compile-runtime",
             entry,
@@ -187,7 +199,7 @@ export class DeployPipeline implements DeployRunner {
       }
 
       const artifactBytes = statSync(artifactPath).size;
-      const bunVersion = process.versions.bun ?? "unknown";
+      const bunVersion = buildRuntime.version;
       const createdAt = nowIso();
       writeFileSync(
         join(releaseDir, "manifest.json"),
@@ -593,7 +605,9 @@ export class DeployPipeline implements DeployRunner {
       port: overrides.port ?? environment.port,
       dataDir: paths.dataDir,
       envDir: paths.envDir,
-      bunPath: this.options.bunPath,
+      bunPath:
+        this.options.runtimes?.bunPathForVersion(release.bunVersion) ??
+        this.options.bunPath,
       extraEnv: this.extraEnvFor(app.id, environment.name),
       slot: overrides.slot,
     };
@@ -640,6 +654,7 @@ export class DeployPipeline implements DeployRunner {
     buildRoot: string,
     workspace: string,
     context: DeployContext,
+    bunPath: string,
   ): Promise<void> {
     if (!existsSync(join(buildRoot, "package.json"))) {
       context.log("no package.json; skipping bun install");
@@ -655,11 +670,7 @@ export class DeployPipeline implements DeployRunner {
     context.log(`running bun install${frozen ? " --frozen-lockfile" : ""}`);
 
     const result = await runCommand(
-      [
-        this.options.bunPath,
-        "install",
-        ...(frozen ? ["--frozen-lockfile"] : []),
-      ],
+      [bunPath, "install", ...(frozen ? ["--frozen-lockfile"] : [])],
       {
         cwd: buildRoot,
         env: this.buildEnv(workspace),

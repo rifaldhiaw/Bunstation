@@ -303,6 +303,28 @@ describe("oRPC API", () => {
     );
     expect(missingDomain.code).toBe("CUSTOM_DOMAIN_NOT_FOUND");
 
+    const runtimes = (await client.runtimes.list()).runtimes;
+    expect(runtimes).toContainEqual(
+      expect.objectContaining({
+        version: process.versions.bun,
+        base: true,
+        default: true,
+        inUse: true,
+      }),
+    );
+    const badRuntime = await expectError(() =>
+      client.runtimes.install({ version: "nope" }),
+    );
+    expect(badRuntime.code).toBe("INVALID_BUN_VERSION");
+    const missingRuntime = await expectError(() =>
+      client.runtimes.rebuild({ version: "9.9.9" }),
+    );
+    expect(missingRuntime.code).toBe("RUNTIME_NOT_FOUND");
+    const baseRemoval = await expectError(() =>
+      client.runtimes.remove({ version: process.versions.bun }),
+    );
+    expect(baseRemoval.code).toBe("RUNTIME_IN_USE");
+
     expect(await client.apps.delete({ appId: app.id })).toBeUndefined();
     const deleted = await expectError(() => client.apps.get({ appId: app.id }));
     expect(deleted.code).toBe("APP_NOT_FOUND");

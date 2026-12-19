@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type {
   AppWithEnvironments,
+  Deployment,
   EnvironmentName,
   SnapshotRestoreResult,
 } from "@bunstation/shared";
@@ -21,6 +22,11 @@ import { Router, jsonResponse } from "./http.ts";
 import { LogService } from "./logs.ts";
 import { ReleaseService } from "./releases.ts";
 import {
+  rebuildAppsOnRuntime,
+  RuntimesService,
+  type RuntimesServiceOptions,
+} from "./runtimes.ts";
+import {
   API_PREFIX,
   buildDeployApiHandler,
   buildManagementApiHandler,
@@ -39,7 +45,9 @@ export interface AgentCore {
   snapshots: SnapshotsService;
   cloudflare: CloudflareService;
   github: GitHubService;
+  runtimes: RuntimesService;
   queue: DeployQueue;
+  rebuildOnRuntime: (version: string) => Deployment[];
   cleanupApp: ((app: AppWithEnvironments) => Promise<void>) | null;
   applyEnvChange: (
     appId: string,
@@ -60,6 +68,7 @@ export interface CoreServices {
   logs: LogService;
   envs: EnvVarsService;
   snapshots: SnapshotsService;
+  runtimes: RuntimesService;
 }
 
 export interface AgentServers {
@@ -79,6 +88,7 @@ export function createCore(
     cleanupApp?: (app: AppWithEnvironments) => Promise<void>;
     dataDir?: string;
     snapshotRetention?: number;
+    runtimes?: RuntimesServiceOptions;
   } = {},
 ): AgentCore {
   const apps = new AppService(db);
@@ -90,6 +100,7 @@ export function createCore(
   const snapshots = new SnapshotsService(db, apps, options.dataDir ?? ".data", {
     retention: options.snapshotRetention,
   });
+  const runtimes = new RuntimesService(db, apps, releases, options.runtimes);
   const cloudflare = new CloudflareService(
     db,
     secrets,
@@ -113,6 +124,7 @@ export function createCore(
     logs,
     envs,
     snapshots,
+    runtimes,
   });
   runner.restoreFrontDoors?.();
   const queue = new DeployQueue(db, runner, {
@@ -134,7 +146,10 @@ export function createCore(
     snapshots,
     cloudflare,
     github,
+    runtimes,
     queue,
+    rebuildOnRuntime: (version) =>
+      rebuildAppsOnRuntime(runtimes, apps, releases, queue, version),
     cleanupApp: options.cleanupApp ?? null,
     applyEnvChange: async (appId, environment) => {
       if (!runner.applyEnvChange) return false;

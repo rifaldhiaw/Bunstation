@@ -74,6 +74,16 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       (`BUNSTATION_CLEANUP_CRON`, default `30 3 * * *`); either can be
       set to `off`, failures are logged, and the snapshots table CHECK
       migrates existing DBs (`schedules.ts`, `snapshots.ts` `cleanup`).
+- [x] Runtime upgrades: install Bun versions under
+      `<versionsDir>/<version>/bun` (`/opt/bun/versions` on systemd,
+      `<dataDir>/bun/versions` on dev) from the GitHub release zip after
+      checking `SHASUMS256.txt` and `<bun> --version`; new builds and
+      releases record and use the build runtime, old releases keep
+      their own; `POST /runtimes/{version}/rebuild` queues staging
+      rebuilds (trigger `rebuild`) for apps behind it; removal refuses
+      the agent's runtime, the build runtime, releases in the control
+      DB and systemd units that point at it (`runtimes.ts`, Runtime
+      view, management API).
 - [x] Release pruning: after a deploy finishes, releases beyond the last
       `BUNSTATION_RELEASE_RETENTION` (default 5) per app are deleted from
       the control DB and disk, keeping any release an environment points
@@ -129,7 +139,8 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       and production cards, versions with promote and rollback, deploy
       form and logs, activity, Cloudflare view, env editor, deploy
       tokens, data snapshots with restore (manual and scheduled),
-      custom domains, add/delete app
+      custom domains, Runtime view with Bun installs and rebuilds,
+      add/delete app
       (`apps/ui/src/`).
 - [x] Dashboard dev loop uses Bun's fullstack dev server: the HTML import
       route is shared with production, `BUNSTATION_UI_DEV=1` (set by
@@ -150,9 +161,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Roadmap leftovers
 
-- [ ] Runtime upgrades: install a new Bun under
-      `/opt/bun/versions/<ver>`, rebuild apps onto it with health
-      checks, delete unused versions (design "Runtime upgrades").
 - [ ] Notifications on failed deploys (design M4).
 - [ ] Builder user separation: builds run as root in the prototype; run
       `bun install` and `bun compile` as a separate `builder` user in a

@@ -12,10 +12,12 @@ interface TopBarProps {
   cloudflareConnected: boolean;
   githubActive: boolean;
   githubConnected: boolean;
+  runtimeActive: boolean;
   onSelectApp: (appId: string) => void;
   onSelectActivity: () => void;
   onSelectCloudflare: () => void;
   onSelectGitHub: () => void;
+  onSelectRuntime: () => void;
   onNewApp: () => void;
 }
 
@@ -28,10 +30,12 @@ export function TopBar({
   cloudflareConnected,
   githubActive,
   githubConnected,
+  runtimeActive,
   onSelectApp,
   onSelectActivity,
   onSelectCloudflare,
   onSelectGitHub,
+  onSelectRuntime,
   onNewApp,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -39,7 +43,8 @@ export function TopBar({
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const selectedApp = apps.find((app) => app.id === selectedAppId) ?? null;
-  const inAppView = !activityActive && !cloudflareActive && !githubActive;
+  const inAppView =
+    !activityActive && !cloudflareActive && !githubActive && !runtimeActive;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -200,6 +205,18 @@ export function TopBar({
                     aria-hidden="true"
                   />
                 </button>
+                <button
+                  type="button"
+                  className="switcher__item"
+                  data-active={runtimeActive}
+                  aria-current={runtimeActive ? "page" : undefined}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onSelectRuntime();
+                  }}
+                >
+                  <span className="switcher__item-name">Runtime</span>
+                </button>
               </div>
 
               <dl className="switcher__plate">
@@ -263,6 +280,15 @@ export function TopBar({
               data-on={githubConnected}
               aria-hidden="true"
             />
+          </button>
+          <button
+            type="button"
+            className="topbar__link"
+            data-active={runtimeActive}
+            aria-current={runtimeActive ? "page" : undefined}
+            onClick={onSelectRuntime}
+          >
+            Runtime
           </button>
           <button
             type="button"

@@ -104,6 +104,10 @@ const SCHEMA: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_snapshots_app
     ON snapshots (app_id)`,
+  `CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS github (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     login TEXT NOT NULL,

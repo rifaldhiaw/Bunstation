@@ -86,7 +86,7 @@ const cloudflareOptions: CloudflareServiceOptions = systemdEnabled
 
 const core = createCore(
   db,
-  ({ apps, releases, envs, snapshots }) =>
+  ({ apps, releases, envs, snapshots, runtimes }) =>
     new DeployPipeline(
       { db, apps, releases, envs, snapshots },
       {
@@ -98,6 +98,7 @@ const core = createCore(
         healthPollMs: 200,
         commandTimeoutMs,
         releaseRetention,
+        runtimes,
       },
     ),
   {
@@ -108,6 +109,17 @@ const core = createCore(
     snapshotRetention,
     onLog: (deploymentId, line) => {
       console.log(`[deploy ${deploymentId}] ${line}`);
+    },
+    runtimes: {
+      versionsDir:
+        process.env.BUNSTATION_BUN_VERSIONS_DIR ??
+        (systemdEnabled
+          ? "/opt/bun/versions"
+          : join(config.dataDir, "bun", "versions")),
+      baseBunPath: bunPath,
+      baseBunVersion: process.versions.bun,
+      unitDir: "/etc/systemd/system",
+      log: (line) => console.log(line),
     },
   },
 );

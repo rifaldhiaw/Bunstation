@@ -13,9 +13,10 @@ import { errorMessage } from "./format.ts";
 import { GitHubView } from "./GitHubView.tsx";
 import { StationMark } from "./icons.tsx";
 import { NewAppDialog } from "./NewAppDialog.tsx";
+import { RuntimeView } from "./RuntimeView.tsx";
 import { TopBar } from "./TopBar.tsx";
 
-type View = "apps" | "activity" | "cloudflare" | "github";
+type View = "apps" | "activity" | "cloudflare" | "github" | "runtime";
 
 export function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -86,6 +87,8 @@ export function App() {
       document.title = "Cloudflare | Bunstation";
     } else if (view === "github") {
       document.title = "GitHub | Bunstation";
+    } else if (view === "runtime") {
+      document.title = "Runtime | Bunstation";
     } else if (selectedApp) {
       document.title = `${selectedApp.name} | Bunstation`;
     } else {
@@ -141,6 +144,7 @@ export function App() {
         cloudflareConnected={cloudflare?.connected ?? false}
         githubActive={view === "github"}
         githubConnected={github?.connected ?? false}
+        runtimeActive={view === "runtime"}
         onSelectApp={(appId) => {
           setSelectedAppId(appId);
           setView("apps");
@@ -154,6 +158,7 @@ export function App() {
           setView("github");
           void refreshGithub().catch(() => {});
         }}
+        onSelectRuntime={() => setView("runtime")}
         onNewApp={() => setNewAppOpen(true)}
       />
 
@@ -178,6 +183,8 @@ export function App() {
             cloudflareConnected={cloudflare?.connected ?? false}
             onStatus={setGithub}
           />
+        ) : view === "runtime" ? (
+          <RuntimeView />
         ) : selectedApp ? (
           <AppView
             key={selectedApp.id}

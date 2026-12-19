@@ -361,12 +361,23 @@ Never run `bun upgrade` in place over the shared binary: every existing
 program file would refuse to start under the new version. Instead:
 
 1. Download the new Bun into `/opt/bun/versions/<new>/bun` (checksummed,
-   platform-matched to the VPS).
-2. New builds use the new version. To move an app over, trigger a rebuild
-   (push, or "Rebuild on new runtime" in the dashboard), serially, with
-   health checks. Old releases keep running on the old runtime.
+   platform-matched to the VPS). Built in `runtimes.ts`: `POST /runtimes`
+   downloads `bun-<os>-<arch>.zip` and `SHASUMS256.txt`, verifies the
+   SHA-256, unpacks with `Bun.Archive`, checks `<bun> --version`, and
+   stores it under `<versionsDir>/<version>/bun` (default
+   `/opt/bun/versions` on systemd, `<dataDir>/bun/versions` on dev),
+   making it the build runtime for new releases.
+2. New builds use the new version; each release records its build
+   `bunVersion` and runs with that version's binary. To move an app over,
+   trigger a rebuild (push, or "Rebuild apps on Bun <version>" in the
+   Runtime view: `POST /runtimes/{version}/rebuild` queues a staging
+   rebuild for every app whose staging release is behind), serially,
+   with health checks and the blue-green production flip. Old releases
+   keep running on the old runtime.
 3. Delete an old runtime version only when no release in the control DB
-   references it and no unit points at it.
+   references it, no unit points at it, it is not the build runtime and
+   it is not the agent's own runtime (`DELETE /runtimes/{version}`,
+   409 `RUNTIME_IN_USE` otherwise).
 
 Multiple versions on disk during a rollout is still "one runtime per
 version"; it is what keeps rollbacks and in-flight releases working.
@@ -601,9 +612,9 @@ routing come later, once the tunnel path is solid.
    per production environment, flip after health, rollback as a flip);
    scheduled snapshots and cleanup are built (`Bun.cron`,
    `BUNSTATION_SNAPSHOT_CRON` / `BUNSTATION_CLEANUP_CRON`).
-5. **M4 polish.** Runtime upgrade rollout and agent DB backups remain;
-   notifications, scheduled snapshots/cleanup and blue-green prod deploys
-   are built. Release pruning is built (last 5 per app,
+5. **M4 polish.** Agent DB backups remain; notifications, runtime
+   upgrade rollout, scheduled snapshots/cleanup and blue-green prod
+   deploys are built. Release pruning is built (last 5 per app,
    `BUNSTATION_RELEASE_RETENTION`; live and in-flight releases kept).
 
 Leave out of v1: container runtimes, managed database addons, direct

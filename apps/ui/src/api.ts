@@ -166,6 +166,17 @@ export const api = {
   removeCustomDomain: (domainId: string) =>
     call(() => client.domains.remove({ domainId })),
 
+  runtimes: () => call(() => client.runtimes.list()),
+
+  installRuntime: (version: string) =>
+    call(() => client.runtimes.install({ version })),
+
+  rebuildOnRuntime: (version: string) =>
+    call(() => client.runtimes.rebuild({ version })),
+
+  removeRuntime: (version: string) =>
+    call(() => client.runtimes.remove({ version })),
+
   tokens: (appId: string) =>
     call(() => client.apps.deployTokens.list({ appId })),
 

@@ -92,6 +92,13 @@ const API_ERROR_STATUSES: Record<string, number> = {
   INVALID_ZONE_NAME: 400,
   METHOD_NOT_ALLOWED: 405,
   NO_PORTS_AVAILABLE: 503,
+  INVALID_BUN_VERSION: 400,
+  RUNTIME_DOWNLOAD_FAILED: 502,
+  RUNTIME_IN_USE: 409,
+  RUNTIME_INSTALL_FAILED: 502,
+  RUNTIME_NOT_DEFAULT: 409,
+  RUNTIME_NOT_FOUND: 404,
+  UNSUPPORTED_PLATFORM: 400,
   NOTHING_TO_PROMOTE: 409,
   RELEASE_ALREADY_LIVE: 409,
   RELEASE_NOT_FOUND: 404,
@@ -404,6 +411,20 @@ export function buildManagementApiHandler(
       disconnect: implementer.cloudflare.disconnect.handler(async () => ({
         cloudflare: await core.cloudflare.disconnect(),
       })),
+    },
+    runtimes: {
+      list: implementer.runtimes.list.handler(() => ({
+        runtimes: core.runtimes.list(),
+      })),
+      install: implementer.runtimes.install.handler(async ({ input }) => ({
+        runtime: await core.runtimes.install(input),
+      })),
+      rebuild: implementer.runtimes.rebuild.handler(({ input }) => ({
+        deployments: core.rebuildOnRuntime(input.version),
+      })),
+      remove: implementer.runtimes.remove.handler(({ input }) => {
+        core.runtimes.remove(input.version);
+      }),
     },
     github: {
       status: implementer.github.status.handler(() => ({

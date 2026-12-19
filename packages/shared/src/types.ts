@@ -86,7 +86,13 @@ export type DeploymentStatus =
   "queued" | "building" | "activating" | "live" | "failed" | "superseded";
 
 export type DeploymentTrigger =
-  "webhook" | "api" | "dashboard" | "manual" | "promote" | "rollback";
+  | "webhook"
+  | "api"
+  | "dashboard"
+  | "manual"
+  | "promote"
+  | "rollback"
+  | "rebuild";
 
 export const TERMINAL_DEPLOYMENT_STATUSES: readonly DeploymentStatus[] = [
   "live",
@@ -154,6 +160,15 @@ export interface CloudflareStatus {
   hostnames: CloudflareHostname[];
   lastSyncAt: string | null;
   lastSyncError: string | null;
+}
+
+export interface RuntimeInfo {
+  version: string;
+  path: string;
+  base: boolean;
+  default: boolean;
+  releaseCount: number;
+  inUse: boolean;
 }
 
 export interface CustomDomainInfo {

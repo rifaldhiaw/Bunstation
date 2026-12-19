@@ -56,6 +56,8 @@ export function triggerLabel(trigger: DeploymentTrigger): string {
       return "Promote";
     case "rollback":
       return "Rollback";
+    case "rebuild":
+      return "Rebuild";
     default:
       return "Webhook";
   }
