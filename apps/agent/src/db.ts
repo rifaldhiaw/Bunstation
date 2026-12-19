@@ -1,0 +1,106 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
+const SCHEMA: string[] = [
+  `CREATE TABLE IF NOT EXISTS apps (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    repo_url TEXT NOT NULL,
+    root_directory TEXT,
+    entry TEXT,
+    health_path TEXT NOT NULL,
+    staging_branch TEXT NOT NULL,
+    tag_pattern TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS releases (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    git_sha TEXT NOT NULL,
+    git_ref TEXT NOT NULL,
+    bun_version TEXT NOT NULL,
+    artifact_path TEXT NOT NULL,
+    artifact_bytes INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS environments (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    name TEXT NOT NULL CHECK (name IN ('staging', 'production')),
+    port INTEGER NOT NULL UNIQUE,
+    release_id TEXT REFERENCES releases(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (app_id, name)
+  )`,
+  `CREATE TABLE IF NOT EXISTS deployments (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    environment TEXT NOT NULL CHECK (environment IN ('staging', 'production')),
+    ref TEXT NOT NULL,
+    sha TEXT NOT NULL,
+    trigger TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    error TEXT,
+    release_id TEXT REFERENCES releases(id) ON DELETE SET NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_deployments_app_env
+    ON deployments (app_id, environment)`,
+  `CREATE INDEX IF NOT EXISTS idx_deployments_status
+    ON deployments (status)`,
+  `CREATE TABLE IF NOT EXISTS deployment_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    deployment_id TEXT NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
+    line TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_deployment_logs_deployment
+    ON deployment_logs (deployment_id, id)`,
+  `CREATE TABLE IF NOT EXISTS deploy_tokens (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    environment TEXT NOT NULL CHECK (environment IN ('staging', 'production')),
+    label TEXT NOT NULL,
+    secret_hash TEXT NOT NULL,
+    ref_prefix TEXT,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS cloudflare (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    account_id TEXT NOT NULL,
+    zone_id TEXT NOT NULL,
+    zone_name TEXT NOT NULL,
+    tunnel_id TEXT NOT NULL,
+    tunnel_name TEXT NOT NULL,
+    tunnel_token_encrypted TEXT NOT NULL,
+    api_token_encrypted TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_sync_at TEXT,
+    last_sync_error TEXT
+  )`,
+];
+
+export function openDatabase(path: string): Database {
+  if (path !== ":memory:") {
+    mkdirSync(dirname(path), { recursive: true });
+  }
+
+  const db = new Database(path, { create: true });
+  if (path !== ":memory:") {
+    db.run("PRAGMA journal_mode = WAL");
+  }
+  db.run("PRAGMA foreign_keys = ON");
+  db.run("PRAGMA busy_timeout = 5000");
+
+  for (const statement of SCHEMA) {
+    db.run(statement);
+  }
+
+  return db;
+}

@@ -1,0 +1,147 @@
+export type EnvironmentName = "staging" | "production";
+
+export const ENVIRONMENT_NAMES: readonly EnvironmentName[] = [
+  "staging",
+  "production",
+];
+
+export function isEnvironmentName(value: unknown): value is EnvironmentName {
+  return value === "staging" || value === "production";
+}
+
+export interface App {
+  id: string;
+  name: string;
+  repoUrl: string;
+  rootDirectory: string | null;
+  entry: string | null;
+  healthPath: string;
+  stagingBranch: string;
+  tagPattern: string;
+  createdAt: string;
+}
+
+export interface Environment {
+  id: string;
+  appId: string;
+  name: EnvironmentName;
+  port: number;
+  releaseId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppWithEnvironments extends App {
+  environments: Environment[];
+}
+
+export interface Release {
+  id: string;
+  appId: string;
+  gitSha: string;
+  gitRef: string;
+  bunVersion: string;
+  artifactPath: string;
+  artifactBytes: number;
+  createdAt: string;
+}
+
+export interface VersionInfo extends Release {
+  stagingLive: boolean;
+  productionLive: boolean;
+  stagingCurrent: boolean;
+  productionCurrent: boolean;
+}
+
+export type DeploymentStatus =
+  "queued" | "building" | "activating" | "live" | "failed" | "superseded";
+
+export type DeploymentTrigger =
+  "webhook" | "api" | "dashboard" | "manual" | "promote" | "rollback";
+
+export const TERMINAL_DEPLOYMENT_STATUSES: readonly DeploymentStatus[] = [
+  "live",
+  "failed",
+  "superseded",
+];
+
+export function isTerminalDeploymentStatus(status: DeploymentStatus): boolean {
+  return TERMINAL_DEPLOYMENT_STATUSES.includes(status);
+}
+
+export interface Deployment {
+  id: string;
+  appId: string;
+  environment: EnvironmentName;
+  ref: string;
+  sha: string;
+  trigger: DeploymentTrigger;
+  status: DeploymentStatus;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  error: string | null;
+  releaseId: string | null;
+}
+
+export interface DeployTokenMeta {
+  id: string;
+  appId: string;
+  label: string;
+  refPrefix: string | null;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface CloudflareHostname {
+  appId: string;
+  appName: string;
+  environment: EnvironmentName;
+  hostname: string;
+  url: string;
+  target: string;
+}
+
+export interface CloudflareStatus {
+  connected: boolean;
+  zoneName: string | null;
+  zoneId: string | null;
+  accountId: string | null;
+  tunnelId: string | null;
+  tunnelName: string | null;
+  cloudflaredRunning: boolean;
+  cloudflaredError: string | null;
+  hostnames: CloudflareHostname[];
+  lastSyncAt: string | null;
+  lastSyncError: string | null;
+}
+
+export interface ApiErrorBody {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+}
+
+export interface CreateAppInput {
+  name: string;
+  repoUrl: string;
+  rootDirectory?: string | null;
+  entry?: string | null;
+  healthPath?: string;
+  stagingBranch?: string;
+  tagPattern?: string;
+}
+
+export interface CreateDeployTokenInput {
+  label?: string;
+  refPrefix?: string | null;
+}
+
+export interface DeployRequest {
+  app: string;
+  environment: EnvironmentName;
+  ref: string;
+  sha: string;
+}

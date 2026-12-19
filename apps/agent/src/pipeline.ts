@@ -1,0 +1,438 @@
+import type { Database } from "bun:sqlite";
+import {
+  existsSync,
+  mkdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+import type { App, Deployment, Environment, Release } from "@bunstation/shared";
+import type { AppService } from "./apps.ts";
+import { resolveEntry } from "./build-config.ts";
+import { runCommand } from "./command-runner.ts";
+import type {
+  DeployContext,
+  DeployRunResult,
+  DeployRunner,
+} from "./deploy-queue.ts";
+import { newId, nowIso } from "./ids.ts";
+import { appPaths } from "./paths.ts";
+import type { ReleaseService } from "./releases.ts";
+import type { SourceFetcher } from "./source.ts";
+import type { RunSpec, Supervisor } from "./supervisor.ts";
+
+export interface DeployPipelineDeps {
+  db: Database;
+  apps: AppService;
+  releases: ReleaseService;
+}
+
+export interface DeployPipelineOptions {
+  dataDir: string;
+  bunPath: string;
+  sourceFetcher: SourceFetcher;
+  supervisor: Supervisor;
+  healthTimeoutMs?: number;
+  healthPollMs?: number;
+  commandTimeoutMs?: number;
+}
+
+export class DeployPipeline implements DeployRunner {
+  private readonly healthTimeoutMs: number;
+  private readonly healthPollMs: number;
+  private readonly commandTimeoutMs: number;
+
+  constructor(
+    private readonly deps: DeployPipelineDeps,
+    private readonly options: DeployPipelineOptions,
+  ) {
+    this.healthTimeoutMs = options.healthTimeoutMs ?? 15000;
+    this.healthPollMs = options.healthPollMs ?? 200;
+    this.commandTimeoutMs = options.commandTimeoutMs ?? 300000;
+  }
+
+  async run(
+    deployment: Deployment,
+    context: DeployContext,
+  ): Promise<DeployRunResult> {
+    const log = context.log;
+    const app = this.deps.apps.findById(deployment.appId);
+    if (!app) throw new Error(`App not found: ${deployment.appId}`);
+    const environment = this.deps.apps.findEnvironment(
+      app.id,
+      deployment.environment,
+    );
+    if (!environment) {
+      throw new Error(
+        `Environment not found: ${app.name}/${deployment.environment}`,
+      );
+    }
+
+    const paths = appPaths(this.options.dataDir, app.name);
+    log(
+      `deploy ${deployment.id}: ${app.name}/${environment.name} ${deployment.ref} @ ${deployment.sha.slice(0, 7)}`,
+    );
+
+    if (deployment.releaseId !== null) {
+      const release = this.deps.releases.get(deployment.releaseId);
+      if (!release) {
+        throw new Error(`Release not found: ${deployment.releaseId}`);
+      }
+      if (release.appId !== app.id) {
+        throw new Error(`Release ${release.id} belongs to another app`);
+      }
+      log(
+        `using existing release ${release.id} without a build (${deployment.trigger})`,
+      );
+      await this.activate(app, environment, release, paths.dataDir, context);
+      log(
+        `deploy ${deployment.id} is live on 127.0.0.1:${environment.port}${app.healthPath}`,
+      );
+      return { releaseId: release.id };
+    }
+
+    mkdirSync(paths.buildsDir, { recursive: true });
+    const workspace = join(paths.buildsDir, deployment.id);
+    rmSync(workspace, { recursive: true, force: true });
+    mkdirSync(workspace, { recursive: true });
+
+    try {
+      const sourceRoot = await this.options.sourceFetcher.fetch({
+        app,
+        ref: deployment.ref,
+        sha: deployment.sha,
+        workDir: workspace,
+        log,
+        signal: context.signal,
+      });
+      checkAborted(context.signal);
+
+      const buildRoot = resolveBuildRoot(sourceRoot, app.rootDirectory);
+      const entry = resolveEntry(buildRoot, app.entry);
+      log(
+        `build root: ${relative(workspace, buildRoot) || "."}; entry: ${entry}`,
+      );
+
+      await this.installDependencies(buildRoot, workspace, context);
+      checkAborted(context.signal);
+
+      const releaseId = newId();
+      const releaseDir = join(paths.releasesDir, releaseId);
+      mkdirSync(releaseDir, { recursive: true });
+      const artifactPath = join(releaseDir, "app.aot");
+
+      log("running bun compile --no-compile-runtime");
+      const buildStarted = performance.now();
+      let compileCode: number;
+      try {
+        const result = await runCommand(
+          [
+            this.options.bunPath,
+            "compile",
+            "--no-compile-runtime",
+            entry,
+            "--outfile",
+            artifactPath,
+          ],
+          {
+            cwd: buildRoot,
+            env: this.buildEnv(workspace),
+            signal: context.signal,
+            timeoutMs: this.commandTimeoutMs,
+            log,
+          },
+        );
+        compileCode = result.code;
+      } catch (error) {
+        rmSync(releaseDir, { recursive: true, force: true });
+        throw error;
+      }
+      const buildMs = Math.round(performance.now() - buildStarted);
+
+      if (compileCode !== 0) {
+        rmSync(releaseDir, { recursive: true, force: true });
+        throw new Error(`bun compile failed with exit code ${compileCode}`);
+      }
+      if (!existsSync(artifactPath)) {
+        rmSync(releaseDir, { recursive: true, force: true });
+        throw new Error("bun compile exited 0 but wrote no artifact");
+      }
+
+      const artifactBytes = statSync(artifactPath).size;
+      const bunVersion = process.versions.bun ?? "unknown";
+      const createdAt = nowIso();
+      writeFileSync(
+        join(releaseDir, "manifest.json"),
+        `${JSON.stringify(
+          {
+            id: releaseId,
+            app: app.name,
+            appId: app.id,
+            environment: environment.name,
+            ref: deployment.ref,
+            sha: deployment.sha,
+            bunVersion,
+            entry,
+            artifact: "app.aot",
+            artifactBytes,
+            buildMs,
+            createdAt,
+          },
+          null,
+          2,
+        )}\n`,
+      );
+
+      const release = this.deps.releases.create({
+        id: releaseId,
+        appId: app.id,
+        gitSha: deployment.sha,
+        gitRef: deployment.ref,
+        bunVersion,
+        artifactPath,
+        artifactBytes,
+      });
+      log(
+        `release ${release.id} built: ${formatBytes(artifactBytes)} in ${buildMs} ms`,
+      );
+
+      await this.activate(app, environment, release, paths.dataDir, context);
+      log(
+        `deploy ${deployment.id} is live on 127.0.0.1:${environment.port}${app.healthPath}`,
+      );
+      return { releaseId: release.id };
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  }
+
+  private async installDependencies(
+    buildRoot: string,
+    workspace: string,
+    context: DeployContext,
+  ): Promise<void> {
+    if (!existsSync(join(buildRoot, "package.json"))) {
+      context.log("no package.json; skipping bun install");
+      return;
+    }
+
+    const frozen = existsSync(join(buildRoot, "bun.lock"));
+    if (!frozen) {
+      context.log(
+        "bun.lock not found; running bun install without --frozen-lockfile",
+      );
+    }
+    context.log(`running bun install${frozen ? " --frozen-lockfile" : ""}`);
+
+    const result = await runCommand(
+      [
+        this.options.bunPath,
+        "install",
+        ...(frozen ? ["--frozen-lockfile"] : []),
+      ],
+      {
+        cwd: buildRoot,
+        env: this.buildEnv(workspace),
+        signal: context.signal,
+        timeoutMs: this.commandTimeoutMs,
+        log: context.log,
+      },
+    );
+    if (result.code !== 0) {
+      throw new Error(`bun install failed with exit code ${result.code}`);
+    }
+  }
+
+  private async activate(
+    app: App,
+    environment: Environment,
+    release: Release,
+    dataDir: string,
+    context: DeployContext,
+  ): Promise<void> {
+    const previous =
+      environment.releaseId === null
+        ? null
+        : this.deps.releases.get(environment.releaseId);
+    const specFor = (candidate: Release): RunSpec => ({
+      app,
+      environment,
+      release: candidate,
+      port: environment.port,
+      dataDir,
+      bunPath: this.options.bunPath,
+    });
+
+    try {
+      await this.options.supervisor.start(specFor(release), {
+        log: context.log,
+        signal: context.signal,
+      });
+      await waitForHealth({
+        port: environment.port,
+        path: app.healthPath,
+        timeoutMs: this.healthTimeoutMs,
+        pollMs: this.healthPollMs,
+        signal: context.signal,
+      });
+    } catch (error) {
+      context.log(`activation failed: ${errorMessage(error)}`);
+      await this.options.supervisor
+        .stop(app.id, environment.name)
+        .catch((stopError: unknown) => {
+          context.log(
+            `failed to stop release ${release.id}: ${errorMessage(stopError)}`,
+          );
+        });
+
+      if (previous === null) {
+        context.log("no previous release to roll back to");
+        throw error;
+      }
+
+      context.log(`rolling back to release ${previous.id}`);
+      try {
+        await this.options.supervisor.start(specFor(previous), {
+          log: context.log,
+          signal: context.signal,
+        });
+        await waitForHealth({
+          port: environment.port,
+          path: app.healthPath,
+          timeoutMs: this.healthTimeoutMs,
+          pollMs: this.healthPollMs,
+          signal: context.signal,
+        });
+        context.log(`rolled back to release ${previous.id}`);
+      } catch (rollbackError) {
+        context.log(`rollback failed: ${errorMessage(rollbackError)}`);
+      }
+      throw error;
+    }
+  }
+
+  private buildEnv(workspace: string): Record<string, string> {
+    const env: Record<string, string> = {
+      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+      HOME: process.env.HOME ?? workspace,
+      NODE_ENV: "production",
+    };
+    if (process.env.TMPDIR !== undefined) env.TMPDIR = process.env.TMPDIR;
+    if (process.env.BUN_INSTALL_CACHE_DIR !== undefined) {
+      env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR;
+    }
+    return env;
+  }
+}
+
+function resolveBuildRoot(
+  sourceRoot: string,
+  rootDirectory: string | null,
+): string {
+  const root = resolve(sourceRoot);
+  if (!isDirectory(root)) {
+    throw new Error(`Source root is not a directory: ${sourceRoot}`);
+  }
+  if (rootDirectory === null) return root;
+
+  const candidate = resolve(root, rootDirectory);
+  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+  if (candidate !== root && !candidate.startsWith(prefix)) {
+    throw new Error(`rootDirectory '${rootDirectory}' escapes the source root`);
+  }
+  if (!isDirectory(candidate)) {
+    throw new Error(
+      `rootDirectory '${rootDirectory}' was not found in the repository`,
+    );
+  }
+  return candidate;
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return existsSync(path) && statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+interface HealthOptions {
+  port: number;
+  path: string;
+  timeoutMs: number;
+  pollMs: number;
+  signal: AbortSignal;
+}
+
+async function waitForHealth(options: HealthOptions): Promise<void> {
+  const url = `http://127.0.0.1:${options.port}${options.path}`;
+  const deadline = Date.now() + options.timeoutMs;
+  let lastStatus: number | null = null;
+  let lastError: string | null = null;
+
+  while (Date.now() < deadline) {
+    if (options.signal.aborted) throw new Error("Deploy aborted");
+    const remaining = deadline - Date.now();
+    try {
+      const response = await fetchWithTimeout(
+        url,
+        Math.min(1000, Math.max(1, remaining)),
+        options.signal,
+      );
+      lastStatus = response.status;
+      if (response.status >= 200 && response.status < 300) return;
+      await response.body?.cancel();
+    } catch (error) {
+      if (options.signal.aborted) {
+        throw new Error("Deploy aborted", { cause: error });
+      }
+      lastError = errorMessage(error);
+    }
+
+    const waitMs = Math.min(options.pollMs, Math.max(0, deadline - Date.now()));
+    if (waitMs > 0) await Bun.sleep(waitMs);
+  }
+
+  const detail =
+    lastStatus !== null
+      ? ` (last status ${lastStatus})`
+      : lastError !== null
+        ? `: ${lastError}`
+        : "";
+  throw new Error(
+    `Health check ${url} failed after ${options.timeoutMs} ms${detail}`,
+  );
+}
+
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs: number,
+  parentSignal: AbortSignal,
+): Promise<Response> {
+  if (parentSignal.aborted) throw new Error("Aborted");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+  const onAbort = (): void => controller.abort();
+  parentSignal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    parentSignal.removeEventListener("abort", onAbort);
+  }
+}
+
+function checkAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw new Error("Deploy aborted");
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}

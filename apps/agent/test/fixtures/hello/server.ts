@@ -1,0 +1,23 @@
+export {};
+
+const port = Number(process.env.PORT ?? "3000");
+const hostname = process.env.HOST ?? "127.0.0.1";
+
+const server = Bun.serve({
+  hostname,
+  port,
+  fetch() {
+    return Response.json({
+      app: process.env.APP_NAME ?? null,
+      env: process.env.APP_ENV ?? null,
+      host: process.env.HOST ?? null,
+      port: process.env.PORT ?? null,
+      dataDir: process.env.DATA_DIR ?? null,
+      gitSha: process.env.GIT_SHA ?? null,
+      releaseId: process.env.RELEASE_ID ?? null,
+      bunVersion: process.versions.bun,
+    });
+  },
+});
+
+console.log(`fixture listening on http://${hostname}:${server.port}`);

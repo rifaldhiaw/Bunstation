@@ -1,0 +1,8 @@
+{
+  "name": "@bunstation/agent",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@bunstation/shared": "workspace:*"
+  }
+}

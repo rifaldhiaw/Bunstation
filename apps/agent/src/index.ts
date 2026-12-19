@@ -1,0 +1,141 @@
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { loadConfig } from "./config.ts";
+import { openDatabase } from "./db.ts";
+import { DeployPipeline } from "./pipeline.ts";
+import { SecretBox } from "./secrets.ts";
+import { createCore, createServers, type AgentServers } from "./server.ts";
+import {
+  DirectorySourceFetcher,
+  GitHubSourceFetcher,
+  type SourceFetcher,
+} from "./source.ts";
+import { LocalSupervisor } from "./supervisor.ts";
+
+const config = loadConfig();
+const db = openDatabase(config.dbPath);
+
+const bunPath = process.env.BUNSTATION_BUN ?? process.execPath;
+const localSourceDir =
+  process.env.BUNSTATION_SOURCE_DIR !== undefined &&
+  process.env.BUNSTATION_SOURCE_DIR.trim() !== ""
+    ? resolve(process.env.BUNSTATION_SOURCE_DIR)
+    : null;
+const githubToken = process.env.BUNSTATION_GITHUB_TOKEN ?? null;
+const healthTimeoutMs = readPositiveNumber(
+  "BUNSTATION_HEALTH_TIMEOUT_MS",
+  15000,
+);
+const commandTimeoutMs = readPositiveNumber(
+  "BUNSTATION_COMMAND_TIMEOUT_MS",
+  300000,
+);
+
+const supervisor = new LocalSupervisor();
+const sourceFetcher: SourceFetcher =
+  localSourceDir !== null
+    ? new DirectorySourceFetcher(localSourceDir)
+    : new GitHubSourceFetcher({ token: githubToken });
+const secrets = SecretBox.fromFile(join(config.dataDir, "secrets.key"));
+
+const core = createCore(
+  db,
+  ({ apps, releases }) =>
+    new DeployPipeline(
+      { db, apps, releases },
+      {
+        dataDir: config.dataDir,
+        bunPath,
+        sourceFetcher,
+        supervisor,
+        healthTimeoutMs,
+        healthPollMs: 200,
+        commandTimeoutMs,
+      },
+    ),
+  {
+    secrets,
+    cloudflare: {
+      cloudflaredPath: process.env.BUNSTATION_CLOUDFLARED ?? "cloudflared",
+      deployPort: config.publicPort,
+      log: (line) => console.log(line),
+    },
+    onLog: (deploymentId, line) => {
+      console.log(`[deploy ${deploymentId}] ${line}`);
+    },
+  },
+);
+
+core.queue.recoverInterrupted();
+core.cloudflare.resume();
+const cloudflare = core.cloudflare.status();
+
+let servers: AgentServers;
+try {
+  servers = createServers(config, core);
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`[agent] failed to start: ${message}`);
+  db.close();
+  process.exit(1);
+}
+
+core.queue.start();
+
+console.log(
+  `[agent] ${config.dbPath} — management http://${config.hostname}:${servers.management.port}, deploy API http://${config.hostname}:${servers.deploy.port}`,
+);
+console.log(
+  `[agent] bun ${process.versions.bun} (${bunPath}); source: ${
+    localSourceDir !== null
+      ? `LOCAL DIRECTORY ${localSourceDir} (development override)`
+      : `GitHub codeload${githubToken !== null ? " with token" : " (public repos only)"}`
+  }`,
+);
+console.log(
+  config.webhookSecret !== undefined && config.webhookSecret !== null
+    ? `[agent] GitHub push webhook: POST /github on the deploy API port (main -> staging; promote prod in the dashboard)`
+    : "[agent] GitHub push webhook disabled; set BUNSTATION_WEBHOOK_SECRET to enable main -> staging pushes",
+);
+console.log(
+  cloudflare.connected
+    ? `[agent] Cloudflare: ${cloudflare.zoneName} (${cloudflare.tunnelName}); cloudflared ${cloudflare.cloudflaredRunning ? "running" : "not running"}`
+    : "[agent] Cloudflare not connected (connect in the dashboard)",
+);
+const hasStaticUi =
+  config.uiDir !== undefined &&
+  config.uiDir !== null &&
+  existsSync(join(config.uiDir, "index.html"));
+console.log(
+  `[agent] dashboard http://${config.hostname}:${servers.management.port}/ ${
+    hasStaticUi
+      ? `(static override ${config.uiDir})`
+      : "(embedded in the agent)"
+  } (open it through the SSH tunnel)`,
+);
+
+let shuttingDown = false;
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[agent] ${signal} received, shutting down`);
+  await core.queue.stop();
+  await supervisor.stopAll();
+  await core.cloudflare.stop();
+  await servers.stop();
+  db.close();
+  process.exit(0);
+}
+
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+function readPositiveNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive integer`);
+  }
+  return value;
+}

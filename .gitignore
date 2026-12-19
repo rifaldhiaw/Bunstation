@@ -1,0 +1,10 @@
+node_modules/
+.data/
+.data-test-*/
+.tools/
+spikes/aot/.work/
+apps/ui/dist/
+dist/
+*.tsbuildinfo
+.DS_Store
+.env

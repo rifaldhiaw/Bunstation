@@ -1,0 +1,577 @@
+import type { Database } from "bun:sqlite";
+import {
+  ENVIRONMENT_NAMES,
+  type App,
+  type CloudflareHostname,
+  type CloudflareStatus,
+  type EnvironmentName,
+} from "@bunstation/shared";
+import type { AppService } from "./apps.ts";
+import { LocalCloudflared } from "./cloudflared.ts";
+import { badRequest, HttpError } from "./errors.ts";
+import { nowIso } from "./ids.ts";
+import type { SecretBox } from "./secrets.ts";
+import { asRecord, getString } from "./validation.ts";
+
+export type CloudflareFetch = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response>;
+
+export interface CloudflareServiceOptions {
+  fetch?: CloudflareFetch;
+  baseUrl?: string;
+  cloudflaredPath?: string;
+  deployPort?: number;
+  log?: (line: string) => void;
+}
+
+interface CloudflareRow {
+  id: number;
+  account_id: string;
+  zone_id: string;
+  zone_name: string;
+  tunnel_id: string;
+  tunnel_name: string;
+  tunnel_token_encrypted: string;
+  api_token_encrypted: string;
+  created_at: string;
+  updated_at: string;
+  last_sync_at: string | null;
+  last_sync_error: string | null;
+}
+
+interface CfEnvelope<T> {
+  success: boolean;
+  errors?: Array<{ code?: number; message?: string }>;
+  result: T;
+}
+
+interface CfZone {
+  id: string;
+  name: string;
+  account?: { id?: string };
+}
+
+interface CfTunnel {
+  id: string;
+  name?: string;
+  token?: string;
+}
+
+interface CfDnsRecord {
+  id: string;
+  type?: string;
+  name?: string;
+  content?: string;
+  proxied?: boolean;
+}
+
+interface DesiredHostname extends CloudflareHostname {
+  port: number;
+}
+
+const SELECT_COLUMNS = `id, account_id, zone_id, zone_name, tunnel_id, tunnel_name,
+  tunnel_token_encrypted, api_token_encrypted, created_at, updated_at,
+  last_sync_at, last_sync_error`;
+
+export class CloudflareService {
+  private readonly fetchImpl: CloudflareFetch;
+  private readonly baseUrl: string;
+  private readonly deployPort: number;
+  private readonly cloudflared: LocalCloudflared;
+
+  constructor(
+    private readonly db: Database,
+    private readonly secrets: SecretBox,
+    private readonly apps: AppService,
+    options: CloudflareServiceOptions = {},
+  ) {
+    this.fetchImpl = options.fetch ?? fetch;
+    this.baseUrl = (
+      options.baseUrl ?? "https://api.cloudflare.com/client/v4"
+    ).replace(/\/+$/, "");
+    this.deployPort = options.deployPort ?? 7778;
+    this.cloudflared = new LocalCloudflared({
+      path: options.cloudflaredPath,
+      log: options.log,
+    });
+  }
+
+  status(): CloudflareStatus {
+    const row = this.getRow();
+    if (!row) {
+      return {
+        connected: false,
+        zoneName: null,
+        zoneId: null,
+        accountId: null,
+        tunnelId: null,
+        tunnelName: null,
+        cloudflaredRunning: false,
+        cloudflaredError: this.cloudflared.error,
+        hostnames: [],
+        lastSyncAt: null,
+        lastSyncError: null,
+      };
+    }
+
+    return {
+      connected: true,
+      zoneName: row.zone_name,
+      zoneId: row.zone_id,
+      accountId: row.account_id,
+      tunnelId: row.tunnel_id,
+      tunnelName: row.tunnel_name,
+      cloudflaredRunning: this.cloudflared.running,
+      cloudflaredError: this.cloudflared.error,
+      hostnames: this.desiredHostnames(row.zone_name).map((entry) =>
+        toPublicHostname(entry),
+      ),
+      lastSyncAt: row.last_sync_at,
+      lastSyncError: row.last_sync_error,
+    };
+  }
+
+  resume(): void {
+    const row = this.getRow();
+    if (!row) return;
+    try {
+      this.cloudflared.start(this.secrets.decrypt(row.tunnel_token_encrypted));
+    } catch (error) {
+      this.setSyncError(errorMessage(error));
+    }
+  }
+
+  async stop(): Promise<void> {
+    await this.cloudflared.stop();
+  }
+
+  async connect(input: unknown): Promise<CloudflareStatus> {
+    const record = asRecord(input);
+    const apiToken = getString(record, "apiToken", {
+      required: true,
+    })!.trim();
+    if (apiToken === "") {
+      throw badRequest("apiToken is required", "INVALID_API_TOKEN");
+    }
+
+    const zoneNameRaw = getString(record, "zoneName", {
+      required: true,
+    })!
+      .trim()
+      .toLowerCase()
+      .replace(/\.+$/, "");
+    if (
+      zoneNameRaw === "" ||
+      !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(zoneNameRaw) ||
+      zoneNameRaw.includes("..")
+    ) {
+      throw badRequest(
+        "zoneName must be a domain like example.com",
+        "INVALID_ZONE_NAME",
+      );
+    }
+
+    const verified = await this.cfFetch<{ status?: string }>(
+      apiToken,
+      "/user/tokens/verify",
+    );
+    if (verified.status !== "active") {
+      throw new HttpError(
+        400,
+        "CLOUDFLARE_TOKEN_INVALID",
+        "Cloudflare API token is not active.",
+      );
+    }
+
+    const zones = await this.cfFetch<CfZone[]>(
+      apiToken,
+      `/zones?name=${encodeURIComponent(zoneNameRaw)}&status=active&per_page=50`,
+    );
+    const zone = zones.find((item) => item.name.toLowerCase() === zoneNameRaw);
+    if (!zone) {
+      throw new HttpError(
+        400,
+        "CLOUDFLARE_ZONE_NOT_FOUND",
+        `Zone '${zoneNameRaw}' was not found on this Cloudflare account. Make sure the domain is on Cloudflare, then check the token has Zone Read and DNS Edit.`,
+      );
+    }
+    const accountId = zone.account?.id;
+    if (!accountId) {
+      throw new HttpError(
+        400,
+        "CLOUDFLARE_ACCOUNT_NOT_FOUND",
+        "Could not read the Cloudflare account id from the zone.",
+      );
+    }
+
+    const tunnelName = `bunstation-${zone.name}`;
+    const existing = await this.cfFetch<CfTunnel[]>(
+      apiToken,
+      `/accounts/${accountId}/cfd_tunnel?name=${encodeURIComponent(tunnelName)}&is_deleted=false`,
+    );
+    let tunnel = existing.find((item) => item.name === tunnelName) ?? null;
+    if (!tunnel) {
+      tunnel = await this.cfFetch<CfTunnel>(
+        apiToken,
+        `/accounts/${accountId}/cfd_tunnel`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: tunnelName,
+            config_src: "cloudflare",
+          }),
+        },
+      );
+    }
+    if (!tunnel?.id) {
+      throw new HttpError(
+        502,
+        "CLOUDFLARE_TUNNEL_FAILED",
+        "Cloudflare did not return a tunnel id.",
+      );
+    }
+
+    let tunnelToken = typeof tunnel.token === "string" ? tunnel.token : null;
+    if (tunnelToken === null) {
+      const tokenResult = await this.cfFetch<string | { token?: string }>(
+        apiToken,
+        `/accounts/${accountId}/cfd_tunnel/${tunnel.id}/token`,
+      );
+      tunnelToken =
+        typeof tokenResult === "string"
+          ? tokenResult
+          : (tokenResult?.token ?? null);
+    }
+    if (!tunnelToken) {
+      throw new HttpError(
+        502,
+        "CLOUDFLARE_TUNNEL_TOKEN_MISSING",
+        "Cloudflare did not return a tunnel token.",
+      );
+    }
+
+    const now = nowIso();
+    this.db
+      .query(
+        `INSERT INTO cloudflare
+          (id, account_id, zone_id, zone_name, tunnel_id, tunnel_name,
+           tunnel_token_encrypted, api_token_encrypted, created_at, updated_at,
+           last_sync_at, last_sync_error)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+         ON CONFLICT(id) DO UPDATE SET
+           account_id = excluded.account_id,
+           zone_id = excluded.zone_id,
+           zone_name = excluded.zone_name,
+           tunnel_id = excluded.tunnel_id,
+           tunnel_name = excluded.tunnel_name,
+           tunnel_token_encrypted = excluded.tunnel_token_encrypted,
+           api_token_encrypted = excluded.api_token_encrypted,
+           updated_at = excluded.updated_at,
+           last_sync_at = NULL,
+           last_sync_error = NULL`,
+      )
+      .run(
+        accountId,
+        zone.id,
+        zone.name,
+        tunnel.id,
+        tunnelName,
+        this.secrets.encrypt(tunnelToken),
+        this.secrets.encrypt(apiToken),
+        now,
+        now,
+      );
+
+    this.cloudflared.start(tunnelToken);
+    await this.trySync();
+    return this.status();
+  }
+
+  async disconnect(): Promise<CloudflareStatus> {
+    await this.cloudflared.stop();
+    this.db.query("DELETE FROM cloudflare WHERE id = 1").run();
+    return this.status();
+  }
+
+  async sync(): Promise<void> {
+    const row = this.getRow();
+    if (!row) {
+      throw new HttpError(
+        409,
+        "CLOUDFLARE_NOT_CONNECTED",
+        "Connect Cloudflare first.",
+      );
+    }
+    await this.syncRow(row);
+  }
+
+  async trySync(): Promise<void> {
+    const row = this.getRow();
+    if (!row) return;
+    try {
+      await this.syncRow(row);
+    } catch {
+      // syncRow stores the error
+    }
+  }
+
+  async afterAppDeleted(app: App): Promise<void> {
+    const row = this.getRow();
+    if (!row) return;
+
+    try {
+      const apiToken = this.secrets.decrypt(row.api_token_encrypted);
+      const tunnelHost = `${row.tunnel_id}.cfargotunnel.com`;
+      for (const environment of ENVIRONMENT_NAMES) {
+        const hostname = hostnameFor(app.name, environment, row.zone_name);
+        const records = await this.cfFetch<CfDnsRecord[]>(
+          apiToken,
+          `/zones/${row.zone_id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=50`,
+        );
+        for (const record of records) {
+          if ((record.name ?? "").toLowerCase() !== hostname.toLowerCase()) {
+            continue;
+          }
+          if (record.type !== "CNAME") continue;
+          if (
+            (record.content ?? "").toLowerCase() !== tunnelHost.toLowerCase()
+          ) {
+            continue;
+          }
+          await this.cfFetch(
+            apiToken,
+            `/zones/${row.zone_id}/dns_records/${record.id}`,
+            { method: "DELETE" },
+          );
+        }
+      }
+    } catch (error) {
+      this.setSyncError(errorMessage(error));
+    }
+
+    await this.trySync();
+  }
+
+  private async syncRow(row: CloudflareRow): Promise<void> {
+    try {
+      const apiToken = this.secrets.decrypt(row.api_token_encrypted);
+      const tunnelToken = this.secrets.decrypt(row.tunnel_token_encrypted);
+      this.cloudflared.start(tunnelToken);
+      await this.pushIngress(row, apiToken);
+      await this.reconcileDns(row, apiToken);
+      const now = nowIso();
+      this.db
+        .query(
+          `UPDATE cloudflare
+           SET last_sync_at = ?, last_sync_error = NULL, updated_at = ?
+           WHERE id = 1`,
+        )
+        .run(now, now);
+    } catch (error) {
+      this.setSyncError(errorMessage(error));
+      throw error;
+    }
+  }
+
+  private async pushIngress(
+    row: CloudflareRow,
+    apiToken: string,
+  ): Promise<void> {
+    const entries = this.desiredHostnames(row.zone_name);
+    const ingress = [
+      ...entries.map((entry) => ({
+        hostname: entry.hostname,
+        service: `http://${entry.target}`,
+        originRequest: {},
+      })),
+      {
+        hostname: hooksHostnameFor(row.zone_name),
+        service: `http://127.0.0.1:${this.deployPort}`,
+        originRequest: {},
+      },
+      { service: "http_status:404" },
+    ];
+    await this.cfFetch(
+      apiToken,
+      `/accounts/${row.account_id}/cfd_tunnel/${row.tunnel_id}/configurations`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ config: { ingress } }),
+      },
+    );
+  }
+
+  private async reconcileDns(
+    row: CloudflareRow,
+    apiToken: string,
+  ): Promise<void> {
+    const tunnelHost = `${row.tunnel_id}.cfargotunnel.com`;
+    for (const entry of this.desiredHostnames(row.zone_name)) {
+      await this.ensureDnsRecord(row, apiToken, entry.hostname, tunnelHost);
+    }
+    await this.ensureDnsRecord(
+      row,
+      apiToken,
+      hooksHostnameFor(row.zone_name),
+      tunnelHost,
+    );
+  }
+
+  private async ensureDnsRecord(
+    row: CloudflareRow,
+    apiToken: string,
+    hostname: string,
+    tunnelHost: string,
+  ): Promise<void> {
+    const records = await this.cfFetch<CfDnsRecord[]>(
+      apiToken,
+      `/zones/${row.zone_id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=50`,
+    );
+    const existing = records.find(
+      (record) => (record.name ?? "").toLowerCase() === hostname.toLowerCase(),
+    );
+
+    if (!existing) {
+      await this.cfFetch(apiToken, `/zones/${row.zone_id}/dns_records`, {
+        method: "POST",
+        body: JSON.stringify({
+          type: "CNAME",
+          name: hostname,
+          content: tunnelHost,
+          proxied: true,
+        }),
+      });
+      return;
+    }
+
+    if (
+      existing.type !== "CNAME" ||
+      (existing.content ?? "").toLowerCase() !== tunnelHost.toLowerCase()
+    ) {
+      throw new Error(
+        `DNS record for ${hostname} already exists (${existing.type ?? "unknown"} to ${existing.content ?? "unknown"}). Rename the app or remove that record first.`,
+      );
+    }
+
+    if (existing.proxied !== true) {
+      await this.cfFetch(
+        apiToken,
+        `/zones/${row.zone_id}/dns_records/${existing.id}`,
+        { method: "PATCH", body: JSON.stringify({ proxied: true }) },
+      );
+    }
+  }
+
+  private desiredHostnames(zoneName: string): DesiredHostname[] {
+    const hostnames: DesiredHostname[] = [];
+    for (const app of this.apps.list()) {
+      for (const environment of ENVIRONMENT_NAMES) {
+        const entry = app.environments.find((env) => env.name === environment);
+        if (!entry) continue;
+        const hostname = hostnameFor(app.name, environment, zoneName);
+        hostnames.push({
+          appId: app.id,
+          appName: app.name,
+          environment,
+          hostname,
+          url: `https://${hostname}`,
+          target: `127.0.0.1:${entry.port}`,
+          port: entry.port,
+        });
+      }
+    }
+    return hostnames;
+  }
+
+  private getRow(): CloudflareRow | null {
+    return this.db
+      .query(`SELECT ${SELECT_COLUMNS} FROM cloudflare WHERE id = 1`)
+      .get() as CloudflareRow | null;
+  }
+
+  private setSyncError(message: string): void {
+    this.db
+      .query(
+        "UPDATE cloudflare SET last_sync_error = ?, updated_at = ? WHERE id = 1",
+      )
+      .run(message, nowIso());
+  }
+
+  private async cfFetch<T>(
+    apiToken: string,
+    path: string,
+    init: RequestInit = {},
+  ): Promise<T> {
+    const headers = new Headers(init.headers);
+    headers.set("authorization", `Bearer ${apiToken}`);
+    if (init.body !== undefined && !headers.has("content-type")) {
+      headers.set("content-type", "application/json");
+    }
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        ...init,
+        headers,
+      });
+    } catch (error) {
+      throw new HttpError(
+        502,
+        "CLOUDFLARE_UNREACHABLE",
+        `Could not reach the Cloudflare API: ${errorMessage(error)}`,
+      );
+    }
+
+    let envelope: CfEnvelope<T>;
+    try {
+      envelope = (await response.json()) as CfEnvelope<T>;
+    } catch {
+      throw new HttpError(
+        502,
+        "CLOUDFLARE_BAD_RESPONSE",
+        `Cloudflare API returned ${response.status} without JSON.`,
+      );
+    }
+
+    if (!response.ok || !envelope.success) {
+      const message =
+        envelope.errors
+          ?.map((item) => item.message)
+          .filter(
+            (item): item is string => typeof item === "string" && item !== "",
+          )
+          .join("; ") || `Cloudflare API returned ${response.status}.`;
+      throw new HttpError(502, "CLOUDFLARE_API_ERROR", message);
+    }
+    return envelope.result;
+  }
+}
+
+export function hostnameFor(
+  appName: string,
+  environment: EnvironmentName,
+  zoneName: string,
+): string {
+  return `${appName}${environment === "staging" ? "-staging" : ""}.${zoneName}`;
+}
+
+export function hooksHostnameFor(zoneName: string): string {
+  return `hooks.${zoneName}`;
+}
+
+function toPublicHostname(entry: DesiredHostname): CloudflareHostname {
+  return {
+    appId: entry.appId,
+    appName: entry.appName,
+    environment: entry.environment,
+    hostname: entry.hostname,
+    url: entry.url,
+    target: entry.target,
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
