@@ -5,7 +5,8 @@ import { api } from "./api.ts";
 import { ErrorBanner } from "./Banner.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { Dialog } from "./Dialog.tsx";
-import { errorMessage, formatTime } from "./format.ts";
+import { formatTime } from "./format.ts";
+import { useAsyncAction } from "./useAsyncAction.ts";
 
 interface GitHubViewProps {
   status: GitHubStatus | null;
@@ -19,58 +20,35 @@ export function GitHubView({
   onStatus,
 }: GitHubViewProps) {
   const [token, setToken] = useState("");
-  const [busy, setBusy] = useState<"connect" | "sync" | "disconnect" | null>(
-    null,
-  );
-  const [actionError, setActionError] = useState<string | null>(null);
+  const action = useAsyncAction<"connect" | "sync" | "disconnect">();
+  const { busy } = action;
+  const actionError = action.error;
   const [disconnectOpen, setDisconnectOpen] = useState(false);
-  const [disconnectError, setDisconnectError] = useState<string | null>(null);
 
   async function handleConnect(
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
-    if (busy !== null) return;
-    setBusy("connect");
-    setActionError(null);
-    try {
+    await action.run("connect", async () => {
       const result = await api.connectGitHub(token.trim());
       onStatus(result.github);
       setToken("");
-    } catch (caught) {
-      setActionError(errorMessage(caught));
-    } finally {
-      setBusy(null);
-    }
+    });
   }
 
   async function handleSync(): Promise<void> {
-    if (busy !== null) return;
-    setBusy("sync");
-    setActionError(null);
-    try {
+    await action.run("sync", async () => {
       const result = await api.syncGitHub();
       onStatus(result.github);
-    } catch (caught) {
-      setActionError(errorMessage(caught));
-    } finally {
-      setBusy(null);
-    }
+    });
   }
 
   async function handleDisconnect(): Promise<void> {
-    if (busy !== null) return;
-    setBusy("disconnect");
-    setDisconnectError(null);
-    try {
+    await action.run("disconnect", async () => {
       const result = await api.disconnectGitHub();
       onStatus(result.github);
       setDisconnectOpen(false);
-    } catch (caught) {
-      setDisconnectError(errorMessage(caught));
-    } finally {
-      setBusy(null);
-    }
+    });
   }
 
   if (status === null) {
@@ -95,7 +73,9 @@ export function GitHubView({
           </p>
         </header>
 
-        {actionError ? <ErrorBanner message={actionError} /> : null}
+        {actionError && !disconnectOpen ? (
+          <ErrorBanner message={actionError} />
+        ) : null}
 
         <form
           className="connect-panel"
@@ -178,7 +158,9 @@ export function GitHubView({
           onRetry={() => void handleSync()}
         />
       ) : null}
-      {actionError ? <ErrorBanner message={actionError} /> : null}
+      {actionError && !disconnectOpen ? (
+        <ErrorBanner message={actionError} />
+      ) : null}
 
       <dl className="cloudflare-plate">
         <div>
@@ -225,7 +207,7 @@ export function GitHubView({
           type="button"
           className="btn btn--quiet btn--danger-text"
           onClick={() => {
-            setDisconnectError(null);
+            action.clear();
             setDisconnectOpen(true);
           }}
           disabled={busy !== null}
@@ -310,9 +292,9 @@ export function GitHubView({
           </header>
 
           <div className="dialog-body">
-            {disconnectError ? (
+            {actionError ? (
               <p className="form-error" role="alert">
-                {disconnectError}
+                {actionError}
               </p>
             ) : null}
           </div>

@@ -72,7 +72,7 @@ export function RuntimeView() {
           ? `Every app with a staging release already builds on Bun ${defaultRuntime.version}.`
           : `Queued ${deployments.length} staging rebuild${
               deployments.length === 1 ? "" : "s"
-            } on Bun ${defaultRuntime.version}. The queue runs them one at a time with health checks; promote each release when it is live.`,
+            } on Bun ${defaultRuntime.version}. The queue rebuilds each app with health checks; promote each release when it is live.`,
       );
     } catch (caught) {
       setActionError(errorMessage(caught));

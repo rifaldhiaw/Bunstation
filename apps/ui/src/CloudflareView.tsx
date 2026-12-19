@@ -5,12 +5,8 @@ import { api } from "./api.ts";
 import { ErrorBanner } from "./Banner.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { Dialog } from "./Dialog.tsx";
-import {
-  environmentTitle,
-  errorMessage,
-  formatTime,
-  hooksHostname,
-} from "./format.ts";
+import { environmentTitle, formatTime, hooksHostname } from "./format.ts";
+import { useAsyncAction } from "./useAsyncAction.ts";
 
 interface CloudflareViewProps {
   status: CloudflareStatus | null;
@@ -22,21 +18,16 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
   const [apiToken, setApiToken] = useState("");
   const [zoneName, setZoneName] = useState("");
   const [tunnelToken, setTunnelToken] = useState("");
-  const [busy, setBusy] = useState<"connect" | "sync" | "disconnect" | null>(
-    null,
-  );
-  const [actionError, setActionError] = useState<string | null>(null);
+  const action = useAsyncAction<"connect" | "sync" | "disconnect">();
+  const { busy } = action;
+  const actionError = action.error;
   const [disconnectOpen, setDisconnectOpen] = useState(false);
-  const [disconnectError, setDisconnectError] = useState<string | null>(null);
 
   async function handleConnect(
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
-    if (busy !== null) return;
-    setBusy("connect");
-    setActionError(null);
-    try {
+    await action.run("connect", async () => {
       const result =
         connectMode === "token"
           ? await api.connectCloudflareToken(tunnelToken.trim())
@@ -44,40 +35,22 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
       onStatus(result.cloudflare);
       setApiToken("");
       setTunnelToken("");
-    } catch (caught) {
-      setActionError(errorMessage(caught));
-    } finally {
-      setBusy(null);
-    }
+    });
   }
 
   async function handleSync(): Promise<void> {
-    if (busy !== null) return;
-    setBusy("sync");
-    setActionError(null);
-    try {
+    await action.run("sync", async () => {
       const result = await api.syncCloudflare();
       onStatus(result.cloudflare);
-    } catch (caught) {
-      setActionError(errorMessage(caught));
-    } finally {
-      setBusy(null);
-    }
+    });
   }
 
   async function handleDisconnect(): Promise<void> {
-    if (busy !== null) return;
-    setBusy("disconnect");
-    setDisconnectError(null);
-    try {
+    await action.run("disconnect", async () => {
       const result = await api.disconnectCloudflare();
       onStatus(result.cloudflare);
       setDisconnectOpen(false);
-    } catch (caught) {
-      setDisconnectError(errorMessage(caught));
-    } finally {
-      setBusy(null);
-    }
+    });
   }
 
   if (status === null) {
@@ -103,7 +76,9 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
           </p>
         </header>
 
-        {actionError ? <ErrorBanner message={actionError} /> : null}
+        {actionError && !disconnectOpen ? (
+          <ErrorBanner message={actionError} />
+        ) : null}
 
         <form
           className="connect-panel"
@@ -137,7 +112,7 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
               aria-selected={connectMode === "api"}
               onClick={() => {
                 setConnectMode("api");
-                setActionError(null);
+                action.clear();
               }}
             >
               Zone and API token
@@ -150,7 +125,7 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
               aria-selected={connectMode === "token"}
               onClick={() => {
                 setConnectMode("token");
-                setActionError(null);
+                action.clear();
               }}
             >
               Tunnel token
@@ -280,7 +255,9 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
           onRetry={() => void handleSync()}
         />
       ) : null}
-      {actionError ? <ErrorBanner message={actionError} /> : null}
+      {actionError && !disconnectOpen ? (
+        <ErrorBanner message={actionError} />
+      ) : null}
 
       <dl className="cloudflare-plate">
         <div>
@@ -340,7 +317,7 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
           type="button"
           className="btn btn--quiet btn--danger-text"
           onClick={() => {
-            setDisconnectError(null);
+            action.clear();
             setDisconnectOpen(true);
           }}
           disabled={busy !== null}
@@ -474,9 +451,9 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
           </header>
 
           <div className="dialog-body">
-            {disconnectError ? (
+            {actionError ? (
               <p className="form-error" role="alert">
-                {disconnectError}
+                {actionError}
               </p>
             ) : null}
           </div>
