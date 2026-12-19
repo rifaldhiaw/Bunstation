@@ -183,9 +183,7 @@ export function TopBar({
                 </div>
                 <div>
                   <dt>Control</dt>
-                  <dd>
-                    {meta ? `127.0.0.1:${meta.managementPort}` : "..."}
-                  </dd>
+                  <dd>{meta ? `127.0.0.1:${meta.managementPort}` : "..."}</dd>
                 </div>
                 <div>
                   <dt>Deploy API</dt>

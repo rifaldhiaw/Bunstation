@@ -10,12 +10,7 @@ export function StationMark(props: SVGProps<SVGSVGElement>) {
       aria-hidden="true"
       {...props}
     >
-      <rect
-        className="station-mark__tile"
-        width="32"
-        height="32"
-        rx="9"
-      />
+      <rect className="station-mark__tile" width="32" height="32" rx="9" />
       <path className="station-mark__dome" d="M7.5 21a8.5 8.5 0 0 1 17 0Z" />
       <rect
         className="station-mark__line"

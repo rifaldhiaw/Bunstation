@@ -95,7 +95,11 @@ if (consoleEl) {
     const sha = state.staging;
     state.history.unshift(state.production);
     state.production = sha;
-    appendLog("[promote]", "production → " + sha + ", same artifact, no rebuild", "key");
+    appendLog(
+      "[promote]",
+      "production → " + sha + ", same artifact, no rebuild",
+      "key",
+    );
     appendLog("[prod]", "/health 200, live on 127.0.0.1:20001", "ok");
     setLane("production", sha, "live");
     flash("production");

@@ -77,29 +77,29 @@ dialogs (promote, delete, disconnect) stay `560px`.
 
 ## Tokens
 
-| Token             | Value     | Use                                        |
-| ----------------- | --------- | ------------------------------------------ |
-| `--paper`         | `#f3f4ef` | page ground, active app row               |
-| `--white`         | `#ffffff` | top bar menu, cards, tables, inputs        |
-| `--ink`           | `#12130f` | text, headings, active pills               |
-| `--ink-2`         | `#55594f` | secondary text                             |
-| `--ink-3`         | `#6e7267` | hints, table heads, labels, station plate  |
-| `--line`          | `#e0e3d9` | soft dividers inside cards                 |
-| `--line-2`        | `#c6cabb` | control borders, staging dashed edge       |
-| `--signal`        | `#ff5a2a` | primary actions, focus ring, brand mark    |
-| `--signal-deep`   | `#e84313` | link hovers and underlines on light        |
-| `--night`         | `#10140f` | logs and the revealed token value          |
-| `--cream`         | `#eef0e6` | text on night, inverted pills              |
-| `--cream-2`       | `#9aa294` | secondary text on night                    |
-| `--live`          | `#1a7f52` | live status, production edge, Public sign  |
-| `--live-bright`   | `#7fe3ab` | live lamps and dots on night               |
-| `--building`      | `#d97706` | building lamps                             |
-| `--building-ink`  | `#b4530a` | building text on light                     |
-| `--queued`        | `#6b7280` | queued status                              |
-| `--failed`        | `#c3352b` | failed status and errors                   |
-| `--danger`        | `#c3352b` | destructive buttons                        |
-| `--superseded`    | `#6e7267` | superseded and never statuses on light     |
-| `--never`         | `#8d9185` | never-deployed lamp                        |
+| Token            | Value     | Use                                       |
+| ---------------- | --------- | ----------------------------------------- |
+| `--paper`        | `#f3f4ef` | page ground, active app row               |
+| `--white`        | `#ffffff` | top bar menu, cards, tables, inputs       |
+| `--ink`          | `#12130f` | text, headings, active pills              |
+| `--ink-2`        | `#55594f` | secondary text                            |
+| `--ink-3`        | `#6e7267` | hints, table heads, labels, station plate |
+| `--line`         | `#e0e3d9` | soft dividers inside cards                |
+| `--line-2`       | `#c6cabb` | control borders, staging dashed edge      |
+| `--signal`       | `#ff5a2a` | primary actions, focus ring, brand mark   |
+| `--signal-deep`  | `#e84313` | link hovers and underlines on light       |
+| `--night`        | `#10140f` | logs and the revealed token value         |
+| `--cream`        | `#eef0e6` | text on night, inverted pills             |
+| `--cream-2`      | `#9aa294` | secondary text on night                   |
+| `--live`         | `#1a7f52` | live status, production edge, Public sign |
+| `--live-bright`  | `#7fe3ab` | live lamps and dots on night              |
+| `--building`     | `#d97706` | building lamps                            |
+| `--building-ink` | `#b4530a` | building text on light                    |
+| `--queued`       | `#6b7280` | queued status                             |
+| `--failed`       | `#c3352b` | failed status and errors                  |
+| `--danger`       | `#c3352b` | destructive buttons                       |
+| `--superseded`   | `#6e7267` | superseded and never statuses on light    |
+| `--never`        | `#8d9185` | never-deployed lamp                       |
 
 Type:
 

@@ -63,9 +63,7 @@ export function EnvironmentStrip({
       </header>
 
       <div className="env-strip__facts">
-        {hostname ? (
-          <p className="env-strip__hostname">{hostname}</p>
-        ) : null}
+        {hostname ? <p className="env-strip__hostname">{hostname}</p> : null}
         <p className="env-strip__meta mono">
           <span>127.0.0.1:{environment.port}</span>
           <span>
