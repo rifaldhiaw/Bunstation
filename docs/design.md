@@ -575,7 +575,11 @@ routing come later, once the tunnel path is solid.
   after each deploy.
 - Back up the agent's own DB and
   `/var/lib/bunstation/apps/<app>/env/*.env` (encrypted at rest) the same
-  way.
+  way (built: `backups.ts` runs `VACUUM INTO` on the control DB and
+  copies every app's env files into `<dataDir>/backups/<id>/` with a
+  manifest; last 5 kept via `BUNSTATION_AGENT_BACKUP_RETENTION`,
+  scheduled daily at 04:00 with `BUNSTATION_AGENT_BACKUP_CRON`, and
+  listed/created/removed through `/api/v1/agent-backups` and the CLI).
 - SQLite is the only datastore in the MVP: no Postgres, Redis, or addon
   catalog. Apps that need an external service can point at one via env
   vars; managed addons come later.
@@ -644,9 +648,11 @@ routing come later, once the tunnel path is solid.
    per production environment, flip after health, rollback as a flip);
    scheduled snapshots and cleanup are built (`Bun.cron`,
    `BUNSTATION_SNAPSHOT_CRON` / `BUNSTATION_CLEANUP_CRON`).
-5. **M4 polish.** Agent DB backups remain; notifications, runtime
-   upgrade rollout, scheduled snapshots/cleanup, builder user
-   separation, the local CLI and blue-green prod deploys are built. Release pruning is built (last 5 per app,
+5. **M4 polish.** Notifications, runtime upgrade rollout, scheduled
+   snapshots/cleanup, agent DB/env-file backups, builder user
+   separation, the local CLI and blue-green prod deploys are built;
+   object-storage snapshot uploads and restore drills remain post-MVP
+   options. Release pruning is built (last 5 per app,
    `BUNSTATION_RELEASE_RETENTION`; live and in-flight releases kept).
 
 Leave out of v1: container runtimes, managed database addons, direct

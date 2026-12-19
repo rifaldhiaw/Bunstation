@@ -6,6 +6,7 @@ import { loadConfig } from "./config.ts";
 import { openDatabase } from "./db.ts";
 import { DeployPipeline } from "./pipeline.ts";
 import {
+  DEFAULT_AGENT_BACKUP_CRON,
   DEFAULT_CLEANUP_CRON,
   DEFAULT_SNAPSHOT_CRON,
   parseCronSetting,
@@ -58,6 +59,14 @@ const snapshotCron = parseCronSetting(
 const cleanupCron = parseCronSetting(
   process.env.BUNSTATION_CLEANUP_CRON,
   DEFAULT_CLEANUP_CRON,
+);
+const agentBackupCron = parseCronSetting(
+  process.env.BUNSTATION_AGENT_BACKUP_CRON,
+  DEFAULT_AGENT_BACKUP_CRON,
+);
+const agentBackupRetention = readPositiveNumber(
+  "BUNSTATION_AGENT_BACKUP_RETENTION",
+  5,
 );
 const uiDev = config.uiDev === true && !isAotProgram();
 const builderUserSetting = process.env.BUNSTATION_BUILDER_USER?.trim();
@@ -126,6 +135,7 @@ const core = createCore(
     cleanupApp: (app) => supervisor.cleanupApp(app),
     dataDir: config.dataDir,
     snapshotRetention,
+    backupRetention: agentBackupRetention,
     onLog: (deploymentId, line) => {
       console.log(`[deploy ${deploymentId}] ${line}`);
     },
@@ -146,10 +156,11 @@ const core = createCore(
 core.queue.recoverInterrupted();
 core.cloudflare.resume();
 const schedules = new Schedules(
-  { apps: core.apps, snapshots: core.snapshots },
+  { apps: core.apps, snapshots: core.snapshots, backups: core.backups },
   {
     snapshotCron,
     cleanupCron,
+    agentBackupCron,
     log: (line) => console.log(line),
   },
 );

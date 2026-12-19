@@ -6,6 +6,7 @@ import {
 } from "@orpc/contract";
 import { openapi } from "@orpc/openapi";
 import type {
+  AgentBackupInfo,
   AppEnv,
   AppWithEnvironments,
   CloudflareStatus,
@@ -69,6 +70,18 @@ interface CustomDomainIdInput {
 
 interface AppOutput {
   app: AppWithEnvironments;
+}
+
+interface AgentBackupOutput {
+  backup: AgentBackupInfo;
+}
+
+interface AgentBackupsOutput {
+  backups: AgentBackupInfo[];
+}
+
+interface AgentBackupInput {
+  backupId: string;
 }
 
 interface NotificationOutput {
@@ -427,6 +440,30 @@ export const contract = {
     disconnect: oc
       .meta(openapi({ method: "DELETE", path: "/github" }))
       .output(orpcType<GitHubOutput>()),
+  },
+  agentBackups: {
+    list: oc
+      .meta(openapi({ method: "GET", path: "/agent-backups" }))
+      .output(orpcType<AgentBackupsOutput>()),
+    create: oc
+      .meta(
+        openapi({
+          method: "POST",
+          path: "/agent-backups",
+          successStatus: 201,
+        }),
+      )
+      .output(orpcType<AgentBackupOutput>()),
+    remove: oc
+      .meta(
+        openapi({
+          method: "DELETE",
+          path: "/agent-backups/{backupId}",
+          successStatus: 204,
+        }),
+      )
+      .input(orpcType<AgentBackupInput>())
+      .output(orpcType<void>()),
   },
   notifications: {
     status: oc

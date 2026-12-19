@@ -7,6 +7,7 @@ import type {
 } from "@bunstation/shared";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { AppService } from "./apps.ts";
+import { BackupsService, type BackupsServiceOptions } from "./backups.ts";
 import {
   CloudflareService,
   hooksHostnameFor,
@@ -51,6 +52,7 @@ export interface AgentCore {
   github: GitHubService;
   notifications: NotificationsService;
   runtimes: RuntimesService;
+  backups: BackupsService;
   queue: DeployQueue;
   rebuildOnRuntime: (version: string) => Deployment[];
   cleanupApp: ((app: AppWithEnvironments) => Promise<void>) | null;
@@ -94,6 +96,8 @@ export function createCore(
     cleanupApp?: (app: AppWithEnvironments) => Promise<void>;
     dataDir?: string;
     snapshotRetention?: number;
+    backupRetention?: number;
+    backups?: BackupsServiceOptions;
     runtimes?: RuntimesServiceOptions;
   } = {},
 ): AgentCore {
@@ -108,6 +112,10 @@ export function createCore(
   });
   const runtimes = new RuntimesService(db, apps, releases, options.runtimes);
   const notifications = new NotificationsService(db, options.notifications);
+  const backups = new BackupsService(db, apps, options.dataDir ?? ".data", {
+    retention: options.backupRetention ?? options.backups?.retention,
+    log: options.backups?.log,
+  });
   const cloudflare = new CloudflareService(
     db,
     secrets,
@@ -158,6 +166,7 @@ export function createCore(
     github,
     notifications,
     runtimes,
+    backups,
     queue,
     rebuildOnRuntime: (version) =>
       rebuildAppsOnRuntime(runtimes, apps, releases, queue, version),

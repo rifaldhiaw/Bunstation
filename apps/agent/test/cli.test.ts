@@ -494,4 +494,50 @@ describe("bunstation CLI commands", () => {
     ).toBe(1);
     expect(missing.errors.join("\n")).toContain("App 'nope' was not found");
   });
+
+  test("backup and backups use the agent backup API over SSH", async () => {
+    const backup = {
+      id: "abcdef12-3456-7890-abcd-ef1234567890",
+      reason: "manual",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      dbBytes: 4096,
+      envFiles: [{ app: "api", file: "staging.env", bytes: 12 }],
+      totalBytes: 4108,
+    };
+    const created = createFakeIo({
+      run: () => ({
+        code: 0,
+        stdout: JSON.stringify({ backup }),
+        stderr: "",
+      }),
+    });
+    expect(await main(["backup", "--host", "root@vps"], created.io)).toBe(0);
+    expect(created.logs.join("\n")).toContain(
+      "Agent backup abcdef12-3456-7890-abcd-ef1234567890 taken (1 env file, 4108 bytes)",
+    );
+    expect(created.runs[0]!.argv.at(-1)).toContain("'-X' 'POST'");
+    expect(created.runs[0]!.argv.at(-1)).toContain("api/v1/agent-backups'");
+
+    const listed = createFakeIo({
+      run: () => ({
+        code: 0,
+        stdout: JSON.stringify({ backups: [backup] }),
+        stderr: "",
+      }),
+    });
+    expect(await main(["backups", "--host", "root@vps"], listed.io)).toBe(0);
+    expect(listed.logs.join("\n")).toBe(
+      "abcdef12  manual  2026-01-01T00:00:00.000Z  1 env file  4108 bytes",
+    );
+
+    const empty = createFakeIo({
+      run: () => ({
+        code: 0,
+        stdout: JSON.stringify({ backups: [] }),
+        stderr: "",
+      }),
+    });
+    expect(await main(["backups", "--host", "root@vps"], empty.io)).toBe(0);
+    expect(empty.logs.join("\n")).toBe("No agent backups yet.");
+  });
 });

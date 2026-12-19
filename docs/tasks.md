@@ -78,7 +78,7 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       dashboard tunnel (`dashboard` / `tunnel`, waits for health, opens
       a browser unless `--no-open`) and talks JSON to the agent over SSH
       (`status`, `apps`, `deploy <app> --sha [--ref] [--wait]`, `logs
-    <id>`), shell-quoting the remote command; exit codes 0/1/2
+<id>`), shell-quoting the remote command; exit codes 0/1/2
       (`scripts/bunstation-cli.ts`).
 - [x] Builder user separation: on a systemd VPS, `bun install` and
       `bun compile` run as a separate `builder` user in a transient
@@ -97,6 +97,12 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       the agent's runtime, the build runtime, releases in the control
       DB and systemd units that point at it (`runtimes.ts`, Runtime
       view, management API).
+- [x] Backups of the agent's own DB and `apps/<app>/env/*.env`: copy
+      the control DB with `VACUUM INTO` and every app's env files into
+      `<dataDir>/backups/<id>/` with a manifest; keep the last 5
+      (`BUNSTATION_AGENT_BACKUP_RETENTION`), schedule daily at 04:00
+      (`BUNSTATION_AGENT_BACKUP_CRON`), list/create/remove through
+      `/api/v1/agent-backups` and the CLI (`backups.ts`, `backups`).
 - [x] Notifications on failed deploys: the deploy queue posts a JSON
       webhook (`event: "deploy.failed"` with the deployment, app,
       environment, ref, sha, trigger and error) to the URL set in
@@ -181,9 +187,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Roadmap leftovers
 
-- [ ] Backups of the agent's own DB and
-      `/var/lib/bunstation/apps/<app>/env/*.env` (design "SQLite, data
-      and backups").
 - [ ] Restore drill and object-storage upload for snapshots (post-MVP
       options in design).
 

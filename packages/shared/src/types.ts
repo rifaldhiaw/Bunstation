@@ -162,6 +162,23 @@ export interface CloudflareStatus {
   lastSyncError: string | null;
 }
 
+export type AgentBackupReason = "manual" | "pre-restore" | "scheduled";
+
+export interface AgentBackupEnvFile {
+  app: string;
+  file: string;
+  bytes: number;
+}
+
+export interface AgentBackupInfo {
+  id: string;
+  reason: AgentBackupReason;
+  createdAt: string;
+  dbBytes: number;
+  envFiles: AgentBackupEnvFile[];
+  totalBytes: number;
+}
+
 export interface NotificationStatus {
   webhookUrl: string | null;
 }

@@ -1,4 +1,5 @@
 import type { AppService } from "./apps.ts";
+import type { BackupsService } from "./backups.ts";
 import type { SnapshotsService } from "./snapshots.ts";
 
 export interface CronJob {
@@ -13,12 +14,14 @@ export type CronScheduler = (
 export interface SchedulesOptions {
   snapshotCron?: string | null;
   cleanupCron?: string | null;
+  agentBackupCron?: string | null;
   schedule?: CronScheduler;
   log?: (line: string) => void;
 }
 
 export const DEFAULT_SNAPSHOT_CRON = "0 3 * * *";
 export const DEFAULT_CLEANUP_CRON = "30 3 * * *";
+export const DEFAULT_AGENT_BACKUP_CRON = "0 4 * * *";
 
 export function parseCronSetting(
   raw: string | undefined,
@@ -34,11 +37,16 @@ export class Schedules {
   private readonly jobs: CronJob[] = [];
   private readonly snapshotCron: string | null;
   private readonly cleanupCron: string | null;
+  private readonly agentBackupCron: string | null;
   private readonly schedule: CronScheduler;
   private readonly log: (line: string) => void;
 
   constructor(
-    private readonly deps: { apps: AppService; snapshots: SnapshotsService },
+    private readonly deps: {
+      apps: AppService;
+      snapshots: SnapshotsService;
+      backups?: BackupsService;
+    },
     options: SchedulesOptions = {},
   ) {
     this.snapshotCron =
@@ -49,6 +57,10 @@ export class Schedules {
       options.cleanupCron === undefined
         ? DEFAULT_CLEANUP_CRON
         : options.cleanupCron;
+    this.agentBackupCron =
+      options.agentBackupCron === undefined
+        ? DEFAULT_AGENT_BACKUP_CRON
+        : options.agentBackupCron;
     this.schedule =
       options.schedule ??
       ((expression, handler) => Bun.cron(expression, handler));
@@ -65,6 +77,12 @@ export class Schedules {
     if (this.cleanupCron !== null) {
       this.jobs.push(this.schedule(this.cleanupCron, () => this.runCleanup()));
       this.log(`SCHEDULES: cleanup on '${this.cleanupCron}'`);
+    }
+    if (this.deps.backups !== undefined && this.agentBackupCron !== null) {
+      this.jobs.push(
+        this.schedule(this.agentBackupCron, () => this.runAgentBackup()),
+      );
+      this.log(`SCHEDULES: agent backup on '${this.agentBackupCron}'`);
     }
   }
 
@@ -90,6 +108,21 @@ export class Schedules {
           }`,
         );
       }
+    }
+  }
+
+  runAgentBackup(): void {
+    try {
+      const backup = this.deps.backups!.create({ reason: "scheduled" });
+      this.log(
+        `SCHEDULES: agent backup ${backup.id} taken (${backup.totalBytes} bytes)`,
+      );
+    } catch (error) {
+      this.log(
+        `SCHEDULES: agent backup failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 

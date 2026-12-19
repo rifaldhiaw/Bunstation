@@ -33,6 +33,7 @@ export const API_PREFIX = "/api/v1";
 
 const API_ERROR_STATUSES: Record<string, number> = {
   ...COMMON_ERROR_STATUSES,
+  AGENT_BACKUP_NOT_FOUND: 404,
   APP_EXISTS: 409,
   APP_NAME_RESERVED: 400,
   APP_NOT_FOUND: 404,
@@ -414,6 +415,17 @@ export function buildManagementApiHandler(
       disconnect: implementer.cloudflare.disconnect.handler(async () => ({
         cloudflare: await core.cloudflare.disconnect(),
       })),
+    },
+    agentBackups: {
+      list: implementer.agentBackups.list.handler(() => ({
+        backups: core.backups.list(),
+      })),
+      create: implementer.agentBackups.create.handler(() => ({
+        backup: core.backups.create({ reason: "manual" }),
+      })),
+      remove: implementer.agentBackups.remove.handler(({ input }) => {
+        core.backups.remove(input.backupId);
+      }),
     },
     notifications: {
       status: implementer.notifications.status.handler(() => ({

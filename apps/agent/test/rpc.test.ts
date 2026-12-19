@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { createHmac } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   contract,
   deployContract,
@@ -28,9 +31,11 @@ let base: string;
 let deployBase: string;
 let fakeGithub: FakeGitHubApi;
 let fakeGithubUrl: string;
+let testDataDir: string;
 
 beforeAll(() => {
   db = openDatabase(":memory:");
+  testDataDir = mkdtempSync(join(tmpdir(), "bunstation-rpc-"));
   fakeGithub = new FakeGitHubApi();
   fakeGithubUrl = "https://hooks.example.com/github";
   core = createCore(
@@ -48,6 +53,7 @@ beforeAll(() => {
       },
     }),
     {
+      dataDir: testDataDir,
       github: {
         fetch: fakeGithub.fetch,
         webhookUrl: () => fakeGithubUrl,
@@ -71,6 +77,7 @@ beforeAll(() => {
 afterAll(async () => {
   await servers.stop();
   db.close();
+  rmSync(testDataDir, { recursive: true, force: true });
 });
 
 const decoder = (
@@ -347,6 +354,21 @@ describe("oRPC API", () => {
       (await client.notifications.configure({ webhookUrl: null }))
         .notifications,
     ).toEqual({ webhookUrl: null });
+
+    expect((await client.agentBackups.list()).backups).toEqual([]);
+    const { backup } = await client.agentBackups.create();
+    expect(backup.reason).toBe("manual");
+    expect(backup.dbBytes).toBeGreaterThan(0);
+    expect(
+      (await client.agentBackups.list()).backups.map((item) => item.id),
+    ).toEqual([backup.id]);
+    expect(
+      await client.agentBackups.remove({ backupId: backup.id }),
+    ).toBeUndefined();
+    const missingBackup = await expectError(() =>
+      client.agentBackups.remove({ backupId: backup.id }),
+    );
+    expect(missingBackup.code).toBe("AGENT_BACKUP_NOT_FOUND");
 
     expect(await client.apps.delete({ appId: app.id })).toBeUndefined();
     const deleted = await expectError(() => client.apps.get({ appId: app.id }));

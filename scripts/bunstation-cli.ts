@@ -72,6 +72,8 @@ Commands:
   apps              List apps and their environment ports over SSH
   deploy <app>      Queue a staging deploy from a commit (needs --sha)
   logs <id>         Print stored deploy log lines
+  backup            Back up the agent DB and app env files on the VPS
+  backups           List the agent's own backups
 
 Options:
   -H, --host <ssh>     SSH destination, e.g. root@203.0.113.10 (or BUNSTATION_HOST)
@@ -239,6 +241,10 @@ export async function main(
         return await runDeployCommand(args, host, io);
       case "logs":
         return await runLogsCommand(args, host, io);
+      case "backup":
+        return await runBackupCommand(args, host, io);
+      case "backups":
+        return await runBackupsCommand(args, host, io);
       default:
         throw new CliError(`Unknown command: ${args.command}\n\n${USAGE}`);
     }
@@ -411,6 +417,60 @@ async function runLogsCommand(
     return 0;
   }
   for (const line of body.lines) io.log(line);
+  return 0;
+}
+
+interface AgentBackupsPayload {
+  backups?: Array<{
+    id: string;
+    reason: string;
+    createdAt: string;
+    dbBytes: number;
+    envFiles: Array<{ app: string; file: string; bytes: number }>;
+    totalBytes: number;
+  }>;
+}
+
+async function runBackupCommand(
+  args: ParsedArgs,
+  host: string,
+  io: CliIo,
+): Promise<number> {
+  const { backup } = await apiJson<{
+    backup: NonNullable<AgentBackupsPayload["backups"]>[number];
+  }>(io, args, host, "POST", "/agent-backups");
+  io.log(
+    `Agent backup ${backup.id} taken (${backup.envFiles.length} env file${
+      backup.envFiles.length === 1 ? "" : "s"
+    }, ${backup.totalBytes} bytes)`,
+  );
+  return 0;
+}
+
+async function runBackupsCommand(
+  args: ParsedArgs,
+  host: string,
+  io: CliIo,
+): Promise<number> {
+  const body = await apiJson<AgentBackupsPayload>(
+    io,
+    args,
+    host,
+    "GET",
+    "/agent-backups",
+  );
+  const backups = body.backups ?? [];
+  if (backups.length === 0) {
+    io.log("No agent backups yet.");
+    return 0;
+  }
+  for (const backup of backups) {
+    io.log(
+      `${backup.id.slice(0, 8)}  ${backup.reason}  ${backup.createdAt}  ${backup.envFiles.length} env file${
+        backup.envFiles.length === 1 ? "" : "s"
+      }  ${backup.totalBytes} bytes`,
+    );
+  }
   return 0;
 }
 

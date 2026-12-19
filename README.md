@@ -130,6 +130,16 @@ Working today:
   snapshots beyond retention and removes orphaned snapshot directories.
   Set either variable to `off` to disable that job; a failed scheduled
   snapshot is logged and skipped.
+- **Agent backups:** `bunstation backup` (or API
+  `POST /api/v1/agent-backups`) copies the agent's own control DB
+  with `VACUUM INTO` and every app's `env/*.env` files (including
+  blue-green colour env files) into `<dataDir>/backups/<id>/` with a
+  `manifest.json`. The last 5 are kept (`BUNSTATION_AGENT_BACKUP_RETENTION`,
+  or `GET /api/v1/agent-backups` / CLI `bunstation backups` to list
+  them). A `Bun.cron` job takes one every day at 04:00
+  (`BUNSTATION_AGENT_BACKUP_CRON`; set to `off` to disable). There is no
+  restore command for agent backups yet; stop the agent and copy
+  `bunstation.db` back from a backup directory if you need one.
 - **Failed deploy notifications:** set a webhook URL in **Activity** and
   Bunstation POSTs JSON (`event: "deploy.failed"` with the deployment,
   app, environment, ref, sha, trigger and error) when a deploy fails.
@@ -174,8 +184,8 @@ Working today:
   returns the stored lines; deployment status still polls while a deploy
   runs.
 
-Not yet built: separate per-env secret files and backups of the
-agent's own DB and env files.
+Not yet built: separate per-env secret files (pending the decision of
+what it means alongside per-environment env files).
 
 ## Requirements
 
@@ -247,6 +257,8 @@ dashboard tunnel open:
 ./bin/bunstation apps --host root@<vps>        # apps, ports, live releases
 ./bin/bunstation deploy api --sha <40-hex> --wait --host root@<vps>
 ./bin/bunstation logs <deployment-id> --host root@<vps>
+./bin/bunstation backup --host root@<vps>       # back up agent DB + env files
+./bin/bunstation backups --host root@<vps>      # list agent backups
 ```
 
 `BUNSTATION_HOST` can replace `--host`; `--ssh-port` passes `ssh -p`,
@@ -281,28 +293,30 @@ GitHub webhook is configured. `bun run build` measured 6.1 MB and about
 340 ms for the compile step with React, the dashboard, its fonts and the
 oRPC contract and handlers included.
 
-| Variable                        | Default                                                     | Meaning                                                                                                                         |
-| ------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `BUNSTATION_DATA_DIR`           | `./.data`                                                   | data directory; DB is `<dir>/bunstation.db`                                                                                     |
-| `BUNSTATION_HOST`               | `127.0.0.1`                                                 | bind address; keep loopback                                                                                                     |
-| `BUNSTATION_PORT`               | `7777`                                                      | management API + dashboard port                                                                                                 |
-| `BUNSTATION_DEPLOY_PORT`        | `7778`                                                      | deploy API + GitHub webhook port                                                                                                |
-| `BUNSTATION_SUPERVISOR`         | `auto`                                                      | `auto` uses systemd on Linux with systemd, else child processes; `local` or `systemd` forces one                                |
-| `BUNSTATION_UI_DEV`             | unset                                                       | **development only:** enable Bun's fullstack dev server for the dashboard (HMR, per-request bundling); `bun run agent` sets `1` |
-| `BUNSTATION_BUN`                | `process.execPath`                                          | Bun binary used to install/compile/run apps (resolved with `Bun.which` when not a path)                                         |
-| `BUNSTATION_SOURCE_DIR`         | unset                                                       | **development only:** copy this directory as every app's source instead of fetching GitHub                                      |
-| `BUNSTATION_GITHUB_TOKEN`       | unset                                                       | bearer token sent to `codeload.github.com` for private repos                                                                    |
-| `BUNSTATION_WEBHOOK_SECRET`     | unset                                                       | webhook secret for manual webhooks; when unset and GitHub is not connected `POST /github` returns 503                           |
-| `BUNSTATION_CLOUDFLARED`        | `cloudflared`                                               | cloudflared path; resolved with `Bun.which`, or `/usr/local/bin/cloudflared` in systemd mode                                    |
-| `BUNSTATION_HEALTH_TIMEOUT_MS`  | `15000`                                                     | how long to wait for `healthPath` after starting a release                                                                      |
-| `BUNSTATION_COMMAND_TIMEOUT_MS` | `300000`                                                    | timeout for `bun install` and `bun compile`                                                                                     |
-| `BUNSTATION_SNAPSHOT_RETENTION` | `5`                                                         | SQLite data snapshots kept per app; older ones are pruned                                                                       |
-| `BUNSTATION_SNAPSHOT_CRON`      | `0 3 * * *`                                                 | `Bun.cron` schedule (minute hour day month weekday) for snapshots of every app; `off` disables it                               |
-| `BUNSTATION_CLEANUP_CRON`       | `30 3 * * *`                                                | `Bun.cron` schedule for pruning old snapshots and orphaned snapshot dirs; `off` disables it                                     |
-| `BUNSTATION_RELEASE_RETENTION`  | `5`                                                         | releases kept per app; older ones are pruned unless live or in flight                                                           |
-| `BUNSTATION_BUN_VERSIONS_DIR`   | `/opt/bun/versions` (`systemd`) or `<dataDir>/bun/versions` | where installed Bun runtimes live; each version is `<dir>/<version>/bun                                                         |
-| `BUNSTATION_BUILDER_USER`       | `builder` (`systemd` only)                                  | run builds as this user in a capped transient systemd scope; `off` builds as the agent user                                     |
-| `BUNSTATION_BUILDER_HOME`       | `<dataDir>/builder`                                         | builder user's HOME, TMPDIR and Bun cache directory                                                                             |
+| Variable                            | Default                                                     | Meaning                                                                                                                         |
+| ----------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `BUNSTATION_DATA_DIR`               | `./.data`                                                   | data directory; DB is `<dir>/bunstation.db`                                                                                     |
+| `BUNSTATION_HOST`                   | `127.0.0.1`                                                 | bind address; keep loopback                                                                                                     |
+| `BUNSTATION_PORT`                   | `7777`                                                      | management API + dashboard port                                                                                                 |
+| `BUNSTATION_DEPLOY_PORT`            | `7778`                                                      | deploy API + GitHub webhook port                                                                                                |
+| `BUNSTATION_SUPERVISOR`             | `auto`                                                      | `auto` uses systemd on Linux with systemd, else child processes; `local` or `systemd` forces one                                |
+| `BUNSTATION_UI_DEV`                 | unset                                                       | **development only:** enable Bun's fullstack dev server for the dashboard (HMR, per-request bundling); `bun run agent` sets `1` |
+| `BUNSTATION_BUN`                    | `process.execPath`                                          | Bun binary used to install/compile/run apps (resolved with `Bun.which` when not a path)                                         |
+| `BUNSTATION_SOURCE_DIR`             | unset                                                       | **development only:** copy this directory as every app's source instead of fetching GitHub                                      |
+| `BUNSTATION_GITHUB_TOKEN`           | unset                                                       | bearer token sent to `codeload.github.com` for private repos                                                                    |
+| `BUNSTATION_WEBHOOK_SECRET`         | unset                                                       | webhook secret for manual webhooks; when unset and GitHub is not connected `POST /github` returns 503                           |
+| `BUNSTATION_CLOUDFLARED`            | `cloudflared`                                               | cloudflared path; resolved with `Bun.which`, or `/usr/local/bin/cloudflared` in systemd mode                                    |
+| `BUNSTATION_HEALTH_TIMEOUT_MS`      | `15000`                                                     | how long to wait for `healthPath` after starting a release                                                                      |
+| `BUNSTATION_COMMAND_TIMEOUT_MS`     | `300000`                                                    | timeout for `bun install` and `bun compile`                                                                                     |
+| `BUNSTATION_SNAPSHOT_RETENTION`     | `5`                                                         | SQLite data snapshots kept per app; older ones are pruned                                                                       |
+| `BUNSTATION_SNAPSHOT_CRON`          | `0 3 * * *`                                                 | `Bun.cron` schedule (minute hour day month weekday) for snapshots of every app; `off` disables it                               |
+| `BUNSTATION_CLEANUP_CRON`           | `30 3 * * *`                                                | `Bun.cron` schedule for pruning old snapshots and orphaned snapshot dirs; `off` disables it                                     |
+| `BUNSTATION_RELEASE_RETENTION`      | `5`                                                         | releases kept per app; older ones are pruned unless live or in flight                                                           |
+| `BUNSTATION_BUN_VERSIONS_DIR`       | `/opt/bun/versions` (`systemd`) or `<dataDir>/bun/versions` | where installed Bun runtimes live; each version is `<dir>/<version>/bun                                                         |
+| `BUNSTATION_BUILDER_USER`           | `builder` (`systemd` only)                                  | run builds as this user in a capped transient systemd scope; `off` builds as the agent user                                     |
+| `BUNSTATION_BUILDER_HOME`           | `<dataDir>/builder`                                         | builder user's HOME, TMPDIR and Bun cache directory                                                                             |
+| `BUNSTATION_AGENT_BACKUP_CRON`      | `0 4 * * *`                                                 | `Bun.cron` schedule for agent DB + env-file backups; `off` disables it                                                          |
+| `BUNSTATION_AGENT_BACKUP_RETENTION` | `5`                                                         | agent backups kept in `<dataDir>/backups`; older ones are pruned                                                                |
 
 Do not bind the management port to a public interface; the SSH tunnel is
 its authentication. On a Linux VPS with systemd the agent generates and
@@ -527,6 +541,9 @@ unchanged from the hand-written router.
 | `GET`    | `/api/v1/notifications`                             | failed deploy notification webhook status                                                                                   |
 | `PUT`    | `/api/v1/notifications`                             | set or clear the notification webhook (`webhookUrl`)                                                                        |
 | `POST`   | `/api/v1/notifications/test`                        | send a test payload to the configured webhook                                                                               |
+| `GET`    | `/api/v1/agent-backups`                             | list backups of the agent DB and app env files                                                                              |
+| `POST`   | `/api/v1/agent-backups`                             | back up the agent DB (`VACUUM INTO`) and every `env/*.env` file                                                             |
+| `DELETE` | `/api/v1/agent-backups/:backupId`                   | delete an agent backup                                                                                                      |
 | `DELETE` | `/api/v1/cloudflare`                                | stop cloudflared and forget the connection (leaves the tunnel and DNS in Cloudflare)                                        |
 | `GET`    | `/api/v1/github`                                    | GitHub connection status and managed app webhooks                                                                           |
 | `POST`   | `/api/v1/github/connect`                            | connect a GitHub token (`token`): verify, store encrypted, sync app webhooks                                                |
@@ -573,7 +590,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 115 tests across 23 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, Bun runtime installs/rebuilds and removal checks with fake downloads, failed deploy notifications with a fake webhook, the systemd builder wrapper, the local CLI over a fake SSH, and systemd unit generation with a fake runner
+bun test    # 119 tests across 24 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, Bun runtime installs/rebuilds and removal checks with fake downloads, failed deploy notifications with a fake webhook, the systemd builder wrapper, agent backups with env files, the local CLI over a fake SSH, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
@@ -607,8 +624,8 @@ apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       pipeline, in-agent front door for blue-green
                       production, Bun.cron snapshot/cleanup schedules,
                       Bun runtime installs and rebuilds, failed deploy
-                      notifications, systemd builder user sandbox, local
-                      and systemd supervisors,
+                      notifications, agent DB/env backups, systemd
+                      builder user sandbox, local and systemd supervisors,
                       GitHub/directory source, GitHub webhook, static
                       dashboard serving, oRPC OpenAPI handlers for the
                       management and deploy APIs, GitHub webhook service,
@@ -618,8 +635,8 @@ apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       source fetchers, webhook, static UI, versions,
                       promote/rollback and release pruning, blue-green
                       flips and the front door, scheduled snapshots,
-                      runtime installs, notifications, builder wrapper,
-                      real
+                      runtime installs, notifications, agent backups,
+                      builder wrapper, real
                       compile/run/promote/env apply, snapshots and
                       restore, secrets, cloudflared, Cloudflare sync,
                       GitHub webhook sync (fake GitHub API), systemd
