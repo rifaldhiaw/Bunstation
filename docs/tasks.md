@@ -74,6 +74,11 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       form and logs, activity, Cloudflare view, env editor, deploy
       tokens, data snapshots with restore, add/delete app
       (`apps/ui/src/`).
+- [x] Dashboard dev loop uses Bun's fullstack dev server: the HTML import
+      route is shared with production, `BUNSTATION_UI_DEV=1` (set by
+      `bun run agent`) enables HMR with React Fast Refresh and
+      per-request bundling, and the old `ui:build` / `ui:watch` static
+      override is gone.
 
 ### Docs and pages
 

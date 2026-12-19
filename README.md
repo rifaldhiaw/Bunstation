@@ -20,9 +20,10 @@ Working today:
   a VPS): a top bar with an app switcher, staging and production cards,
   versions list with promote and rollback, manual staging deploys with
   logs, deploy tokens, global activity, Cloudflare connection view, and
-  the add/delete app forms. The
-  dashboard is embedded in the agent's program file; a static directory is
-  only a development override.
+  the add/delete app forms. The dashboard is served through Bun's HTML
+  import route and embedded in the agent's program file;
+  `BUNSTATION_UI_DEV=1` (set by `bun run agent`) turns on Bun's fullstack
+  dev server with HMR and per-request bundling for dashboard work.
 - **Push-to-deploy to staging:** `POST /github` accepts GitHub push
   events for a branch (`main` by default), verifies
   `X-Hub-Signature-256` with `BUNSTATION_WEBHOOK_SECRET`, and queues a
@@ -176,17 +177,13 @@ bun run build   # -> dist/bunstation.aot
 bun run start   # bun --aot-program-file dist/bunstation.aot
 ```
 
-For UI iteration:
-
-```sh
-bun run ui:watch    # rebuild apps/ui/dist while you edit
-bun run agent       # dev: serves apps/ui/dist as a static override
-```
-
-`bun run agent` sets `BUNSTATION_UI_DIR=apps/ui/dist`; if that folder has
-no `index.html`, the agent falls back to the embedded dashboard, so it
-works from a fresh clone too. The compiled artifact always embeds the
-dashboard, so there is no UI directory or UI build step on the VPS.
+For UI iteration, `bun run agent` sets `BUNSTATION_UI_DEV=1`, which turns
+on Bun's fullstack dev server for the dashboard: edits under
+`apps/ui/src/` re-bundle on the next page load, React components hot
+update with HMR (React Fast Refresh), and browser console logs echo to
+the terminal. There is no separate UI build or watch step, and the
+compiled artifact serves the same HTML route from its embedded manifest
+in production mode.
 
 Open `http://127.0.0.1:7777/` on your machine, or through
 `ssh -N -L 7777:127.0.0.1:7777 root@<vps>` on a VPS. The agent prints
@@ -194,23 +191,23 @@ where the dashboard comes from, where the DB lives, and whether the
 GitHub webhook is configured. `bun run build` measured 3.4 MB and about
 170 ms with React, the dashboard and its fonts included.
 
-| Variable                        | Default            | Meaning                                                                                          |
-| ------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
-| `BUNSTATION_DATA_DIR`           | `./.data`          | data directory; DB is `<dir>/bunstation.db`                                                      |
-| `BUNSTATION_HOST`               | `127.0.0.1`        | bind address; keep loopback                                                                      |
-| `BUNSTATION_PORT`               | `7777`             | management API + dashboard port                                                                  |
-| `BUNSTATION_DEPLOY_PORT`        | `7778`             | deploy API + GitHub webhook port                                                                 |
-| `BUNSTATION_SUPERVISOR`         | `auto`             | `auto` uses systemd on Linux with systemd, else child processes; `local` or `systemd` forces one |
-| `BUNSTATION_UI_DIR`             | unset              | **development only:** serve the dashboard from this directory instead of the embedded UI         |
-| `BUNSTATION_BUN`                | `process.execPath` | Bun binary used to install/compile/run apps (resolved with `Bun.which` when not a path)          |
-| `BUNSTATION_SOURCE_DIR`         | unset              | **development only:** copy this directory as every app's source instead of fetching GitHub       |
-| `BUNSTATION_GITHUB_TOKEN`       | unset              | bearer token sent to `codeload.github.com` for private repos                                     |
-| `BUNSTATION_WEBHOOK_SECRET`     | unset              | GitHub webhook secret; when unset `POST /github` returns 503                                     |
-| `BUNSTATION_CLOUDFLARED`        | `cloudflared`      | cloudflared path; resolved with `Bun.which`, or `/usr/local/bin/cloudflared` in systemd mode     |
-| `BUNSTATION_HEALTH_TIMEOUT_MS`  | `15000`            | how long to wait for `healthPath` after starting a release                                       |
-| `BUNSTATION_COMMAND_TIMEOUT_MS` | `300000`           | timeout for `bun install` and `bun compile`                                                      |
-| `BUNSTATION_SNAPSHOT_RETENTION` | `5`                | SQLite data snapshots kept per app; older ones are pruned                                        |
-| `BUNSTATION_RELEASE_RETENTION`  | `5`                | releases kept per app; older ones are pruned unless live or in flight                            |
+| Variable                        | Default            | Meaning                                                                                                                         |
+| ------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `BUNSTATION_DATA_DIR`           | `./.data`          | data directory; DB is `<dir>/bunstation.db`                                                                                     |
+| `BUNSTATION_HOST`               | `127.0.0.1`        | bind address; keep loopback                                                                                                     |
+| `BUNSTATION_PORT`               | `7777`             | management API + dashboard port                                                                                                 |
+| `BUNSTATION_DEPLOY_PORT`        | `7778`             | deploy API + GitHub webhook port                                                                                                |
+| `BUNSTATION_SUPERVISOR`         | `auto`             | `auto` uses systemd on Linux with systemd, else child processes; `local` or `systemd` forces one                                |
+| `BUNSTATION_UI_DEV`             | unset              | **development only:** enable Bun's fullstack dev server for the dashboard (HMR, per-request bundling); `bun run agent` sets `1` |
+| `BUNSTATION_BUN`                | `process.execPath` | Bun binary used to install/compile/run apps (resolved with `Bun.which` when not a path)                                         |
+| `BUNSTATION_SOURCE_DIR`         | unset              | **development only:** copy this directory as every app's source instead of fetching GitHub                                      |
+| `BUNSTATION_GITHUB_TOKEN`       | unset              | bearer token sent to `codeload.github.com` for private repos                                                                    |
+| `BUNSTATION_WEBHOOK_SECRET`     | unset              | GitHub webhook secret; when unset `POST /github` returns 503                                                                    |
+| `BUNSTATION_CLOUDFLARED`        | `cloudflared`      | cloudflared path; resolved with `Bun.which`, or `/usr/local/bin/cloudflared` in systemd mode                                    |
+| `BUNSTATION_HEALTH_TIMEOUT_MS`  | `15000`            | how long to wait for `healthPath` after starting a release                                                                      |
+| `BUNSTATION_COMMAND_TIMEOUT_MS` | `300000`           | timeout for `bun install` and `bun compile`                                                                                     |
+| `BUNSTATION_SNAPSHOT_RETENTION` | `5`                | SQLite data snapshots kept per app; older ones are pruned                                                                       |
+| `BUNSTATION_RELEASE_RETENTION`  | `5`                | releases kept per app; older ones are pruned unless live or in flight                                                           |
 
 Do not bind the management port to a public interface; the SSH tunnel is
 its authentication. On a Linux VPS with systemd the agent generates and
@@ -253,9 +250,10 @@ bun run build
 BUNSTATION_SOURCE_DIR=./examples/hello bun run start
 ```
 
-For UI work while iterating, keep `bun run ui:watch` running and use
-`BUNSTATION_SOURCE_DIR=./examples/hello bun run agent` instead, so a
-dashboard rebuild shows up on refresh without restarting the agent.
+For UI work while iterating, use
+`BUNSTATION_SOURCE_DIR=./examples/hello bun run agent`: the dashboard
+runs through Bun's dev server and hot reloads as you edit, without
+restarting the agent.
 
 Open `http://127.0.0.1:7777/`, choose **New app**, and enter:
 
@@ -373,8 +371,8 @@ Trust dashboard), custom domains and wildcard hostnames come later.
 ## API
 
 Management API (`127.0.0.1:7777`, no auth; SSH tunnel is the auth). It
-also serves the built dashboard for non-`/api/` GETs when
-`apps/ui/dist/index.html` exists.
+also serves the dashboard through the HTML import route for non-`/api/`
+requests (SPA fallback to `index.html`).
 
 | Method   | Path                                                | Purpose                                                                                                                     |
 | -------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -446,7 +444,6 @@ bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
 bun test    # 72 tests across 15 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
-bun run ui:build       # dev static UI into apps/ui/dist (ui:watch uses this)
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
 ```

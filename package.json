@@ -7,14 +7,12 @@
     "packages/*"
   ],
   "scripts": {
-    "agent": "BUNSTATION_UI_DIR=apps/ui/dist bun run apps/agent/src/index.ts",
+    "agent": "BUNSTATION_UI_DEV=1 bun run apps/agent/src/index.ts",
     "build": "bun build apps/agent/src/index.ts --compile --aot --no-compile-runtime --minify --outfile dist/bunstation.aot",
     "start": "bun --aot-program-file dist/bunstation.aot",
     "test": "bun test",
     "spike": "bun run spikes/aot/run.ts",
-    "typecheck": "bun check --no-script",
-    "ui:build": "bun build apps/ui/src/index.html --outdir apps/ui/dist --minify",
-    "ui:watch": "bun build apps/ui/src/index.html --outdir apps/ui/dist --watch"
+    "typecheck": "bun check --no-script"
   },
   "devDependencies": {
     "@types/bun": "latest",

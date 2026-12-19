@@ -44,6 +44,7 @@ const snapshotRetention = readPositiveNumber(
   5,
 );
 const releaseRetention = readPositiveNumber("BUNSTATION_RELEASE_RETENTION", 5);
+const uiDev = config.uiDev === true && !isAotProgram();
 
 const supervisor: Supervisor = systemdEnabled
   ? new SystemdSupervisor({ dataDir: config.dataDir })
@@ -103,7 +104,7 @@ const cloudflare = core.cloudflare.status();
 
 let servers: AgentServers;
 try {
-  servers = createServers(config, core);
+  servers = createServers({ ...config, uiDev }, core);
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   console.error(`[agent] failed to start: ${message}`);
@@ -135,15 +136,9 @@ console.log(
     ? `[agent] Cloudflare: ${cloudflare.zoneName} (${cloudflare.tunnelName}); cloudflared ${cloudflare.cloudflaredRunning ? "running" : "not running"}`
     : "[agent] Cloudflare not connected (connect in the dashboard)",
 );
-const hasStaticUi =
-  config.uiDir !== undefined &&
-  config.uiDir !== null &&
-  existsSync(join(config.uiDir, "index.html"));
 console.log(
   `[agent] dashboard http://${config.hostname}:${servers.management.port}/ ${
-    hasStaticUi
-      ? `(static override ${config.uiDir})`
-      : "(embedded in the agent)"
+    uiDev ? "(dev UI: HMR and per-request bundling)" : "(embedded in the agent)"
   } (open it through the SSH tunnel)`,
 );
 
@@ -168,6 +163,13 @@ function shouldUseSystemd(): boolean {
   if (mode === "local") return false;
   if (mode === "systemd") return true;
   return process.platform === "linux" && existsSync("/run/systemd/system");
+}
+
+function isAotProgram(): boolean {
+  // Compiled binaries and AOT program files run from Bun's virtual root;
+  // their dashboard manifest is prebuilt, so the dev server only applies
+  // when running from source.
+  return Bun.main.startsWith("/$bunfs/");
 }
 
 function resolveExecutable(value: string): string {

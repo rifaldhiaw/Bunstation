@@ -6,7 +6,7 @@ export interface AgentConfig {
   publicPort: number;
   dataDir: string;
   dbPath: string;
-  uiDir?: string | null;
+  uiDev?: boolean;
   webhookSecret?: string | null;
 }
 
@@ -37,10 +37,7 @@ export function loadConfig(
     publicPort,
     dataDir,
     dbPath: join(dataDir, "bunstation.db"),
-    uiDir:
-      env.BUNSTATION_UI_DIR !== undefined && env.BUNSTATION_UI_DIR.trim() !== ""
-        ? resolve(env.BUNSTATION_UI_DIR)
-        : null,
+    uiDev: env.BUNSTATION_UI_DEV === "1",
     webhookSecret:
       env.BUNSTATION_WEBHOOK_SECRET !== undefined &&
       env.BUNSTATION_WEBHOOK_SECRET !== ""

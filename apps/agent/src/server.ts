@@ -5,8 +5,6 @@ import type {
   SnapshotRestoreResult,
 } from "@bunstation/shared";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
 import { AppService } from "./apps.ts";
 import {
   CloudflareService,
@@ -151,38 +149,20 @@ export function createServers(
 ): AgentServers {
   const managementRouter = buildManagementRouter(config, core);
   const deployRouter = buildDeployRouter(core, config);
-  const uiDir = config.uiDir ?? null;
-  const uiRoot =
-    uiDir !== null &&
-    existsSync(join(uiDir, "index.html")) &&
-    statSync(join(uiDir, "index.html")).isFile()
-      ? resolve(uiDir)
-      : null;
+  const development =
+    config.uiDev === true ? { hmr: true, console: true } : false;
 
-  const management =
-    uiRoot !== null
-      ? Bun.serve({
-          hostname: config.hostname,
-          port: config.managementPort,
-          development: false,
-          maxRequestBodySize: 1024 * 1024,
-          fetch: (request) => {
-            const response = serveUi(request, uiRoot);
-            if (response !== null) return response;
-            return managementRouter.handle(request);
-          },
-        })
-      : Bun.serve({
-          hostname: config.hostname,
-          port: config.managementPort,
-          development: false,
-          maxRequestBodySize: 1024 * 1024,
-          routes: {
-            "/api/*": (request) => managementRouter.handle(request),
-            "/*": uiIndex,
-          },
-          fetch: (request) => managementRouter.handle(request),
-        });
+  const management = Bun.serve({
+    hostname: config.hostname,
+    port: config.managementPort,
+    development,
+    maxRequestBodySize: 1024 * 1024,
+    routes: {
+      "/api/*": (request) => managementRouter.handle(request),
+      "/*": uiIndex,
+    },
+    fetch: (request) => managementRouter.handle(request),
+  });
 
   const deploy = Bun.serve({
     hostname: config.hostname,
@@ -630,48 +610,6 @@ function buildDeployRouter(core: AgentCore, config: AgentConfig): Router {
   });
 
   return router;
-}
-
-function serveUi(request: Request, uiRoot: string): Response | null {
-  if (request.method !== "GET" && request.method !== "HEAD") return null;
-
-  let pathname: string;
-  try {
-    pathname = decodeURIComponent(new URL(request.url).pathname);
-  } catch {
-    return null;
-  }
-  if (pathname.startsWith("/api/")) return null;
-
-  const relativePath = pathname.replace(/^\/+/, "");
-  const candidate = resolve(
-    uiRoot,
-    relativePath === "" ? "index.html" : relativePath,
-  );
-  const prefix = uiRoot.endsWith(sep) ? uiRoot : `${uiRoot}${sep}`;
-  if (candidate !== uiRoot && !candidate.startsWith(prefix)) return null;
-
-  const filePath = isFile(candidate) ? candidate : join(uiRoot, "index.html");
-  if (!isFile(filePath)) return null;
-
-  const file = Bun.file(filePath);
-  const headers = new Headers();
-  if (file.type !== "") headers.set("content-type", file.type);
-  headers.set(
-    "cache-control",
-    filePath.endsWith("index.html")
-      ? "no-cache"
-      : "public, max-age=31536000, immutable",
-  );
-  return new Response(request.method === "HEAD" ? null : file, { headers });
-}
-
-function isFile(path: string): boolean {
-  try {
-    return existsSync(path) && statSync(path).isFile();
-  } catch {
-    return false;
-  }
 }
 
 function verifyGitHubSignature(
