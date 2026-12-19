@@ -658,8 +658,9 @@ routing come later, once the tunnel path is solid.
 5. **M4 polish.** Notifications, runtime upgrade rollout, scheduled
    snapshots/cleanup, agent DB/env-file backups, builder user
    separation, the local CLI, blue-green prod deploys, snapshot restore
-   drills and S3-compatible snapshot uploads are built. Release pruning is built (last 5 per app,
-   `BUNSTATION_RELEASE_RETENTION`; live and in-flight releases kept).
+   drills and S3-compatible snapshot uploads are built. Release pruning
+   is built (last 5 per app, `BUNSTATION_RELEASE_RETENTION`; live and
+   in-flight releases kept).
 
 Leave out of v1: container runtimes, managed database addons, direct
 domain HTTPS, one-click service catalog, teams/roles, PR preview

@@ -5,7 +5,8 @@ promote staging → production from the dashboard, many apps per VPS, one
 shared Bun runtime, no Docker, SQLite by default.
 
 This repository is the prototype. Design: [docs/design.md](docs/design.md).
-M0 spike results: [docs/m0.md](docs/m0.md). Task tracker:
+M0 spike results: [docs/m0.md](docs/m0.md). Decisions:
+[docs/decisions.md](docs/decisions.md). Task tracker:
 [docs/tasks.md](docs/tasks.md). Dashboard design notes:
 [apps/ui/DESIGN.md](apps/ui/DESIGN.md).
 
@@ -193,8 +194,10 @@ Working today:
   returns the stored lines; deployment status still polls while a deploy
   runs.
 
-Not yet built: separate per-env secret files (pending the decision of
-what it means alongside per-environment env files).
+Every v1 item in the tracker is built; out-of-v1 ideas (container
+runtimes, managed add-ons, direct-domain HTTPS, teams, PR previews,
+autoscaling, non-Bun builds) are listed in `docs/tasks.md`, and the two
+open questions closed for v1 are recorded in `docs/decisions.md`.
 
 ## Requirements
 
@@ -675,6 +678,8 @@ packages/api/         oRPC v2 contract for the management and deploy APIs
 packages/shared/      shared API types
 spikes/aot/           M0 AOT fixtures and runner
 docs/design.md        architecture and roadmap
+docs/tasks.md         what is built and what is left
+docs/decisions.md     decisions closed for v1
 docs/m0.md            M0 measurements and findings
 docs/tasks.md         what is built and what is left
 ```

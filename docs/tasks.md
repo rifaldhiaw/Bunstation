@@ -102,8 +102,9 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       and reports table counts (`POST .../snapshots/:id/drill`, Settings,
       CLI `drill`); upload writes the manifest and files through
       `Bun.S3Client` to `BUNSTATION_S3_BUCKET` / endpoint / key env vars
-      with prefix `BUNSTATION_S3_PREFIX` (`storage.ts`, `POST
-    .../snapshots/:id/upload`, CLI `upload`, 409 when unconfigured).
+      with prefix `BUNSTATION_S3_PREFIX` (`storage.ts`,
+      `POST .../snapshots/:id/upload`, CLI `upload`, 409 when
+      unconfigured).
 - [x] Backups of the agent's own DB and `apps/<app>/env/*.env`: copy
       the control DB with `VACUUM INTO` and every app's env files into
       `<dataDir>/backups/<id>/` with a manifest; keep the last 5
@@ -183,28 +184,25 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Docs and pages
 
-- [x] README, `docs/design.md`, `docs/m0.md`, `apps/ui/DESIGN.md`,
-      this tracker.
+- [x] README, `docs/design.md`, `docs/m0.md`,
+      `docs/decisions.md`, `apps/ui/DESIGN.md`, this tracker.
 - [x] GitHub Pages is live at `https://rifaldhiaw.github.io/bunstation/`
       (source: GitHub Actions); `.github/workflows/pages.yml` deploys the
       landing page and installer from `site/` and `scripts/install.sh` on
       push to `main`.
 
-## Not built yet
+## Decisions (closed for v1)
 
-### Roadmap leftovers
-
-### Needs a decision
-
-- [ ] API schemas vs service validation: the oRPC contract is type-only
-      and the services validate inputs today; moving validation into
-      schemas or generating an OpenAPI document needs Zod (about 0.7 MB
-      more AOT) or Valibot (about 1 MB more in the AOT probe), or stay
-      type-only.
-- [ ] What "separate per-env secret files" in the README means: env
-      files are already per environment and root-owned; either this is
-      the agent DB/env-file backup item above or a different split of
-      secrets per environment. Clarify before building.
+- [x] API schemas vs service validation: stay type-only; validation
+      stays in the services with the error envelope. Zod (~0.7 MB) or
+      Valibot (~1 MB) would grow the AOT for a check that the build
+      already type-checks and the services enforce. Revisit only if a
+      schema-rich OpenAPI document is needed
+      ([decisions.md](decisions.md#api-schemas-stay-type-only-for-v1)).
+- [x] "Separate per-env secret files": covered by the per-environment
+      root-owned env files (including blue-green colour files) plus the
+      agent DB/env-file backup; no separate secret-file mechanism in v1
+      ([decisions.md](decisions.md#separate-per-env-secret-files-covered-by-env-files--backups)).
 
 ## Out of v1 (per design)
 
