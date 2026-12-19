@@ -394,4 +394,43 @@ describe("CloudflareService", () => {
       }),
     ).rejects.toThrow("Invalid API Token");
   });
+
+  test("shutdown leaves an injected cloudflared runner alone and stop stops it", async () => {
+    const db = openDatabase(":memory:");
+    const apps = new AppService(db);
+    const fake = new FakeCloudflare();
+    const calls: string[] = [];
+    const runner = {
+      running: true,
+      error: null,
+      start: (token: string) => {
+        calls.push(`start:${token}`);
+      },
+      stop: async () => {
+        calls.push("stop");
+      },
+      shutdown: async () => {
+        calls.push("shutdown");
+      },
+    };
+    const service = new CloudflareService(db, SecretBox.ephemeral(), apps, {
+      fetch: fake.fetch,
+      baseUrl: "https://cf.test",
+      cloudflared: runner,
+      log: () => {},
+    });
+    try {
+      await service.connect({
+        apiToken: "good-token",
+        zoneName: "example.com",
+      });
+      await service.shutdown();
+      expect(calls.filter((call) => call === "shutdown")).toHaveLength(1);
+      expect(calls).not.toContain("stop");
+      await service.stop();
+      expect(calls).toContain("stop");
+    } finally {
+      db.close();
+    }
+  });
 });

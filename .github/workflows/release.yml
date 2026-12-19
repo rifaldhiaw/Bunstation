@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    # arm64 uses GitHub's arm64 hosted runner; keep x64 releases working
+    # even when that runner is not available to this repository.
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build agent with embedded dashboard
+        run: bun run build
+
+      - name: Name the AOT artifact
+        run: mv dist/bunstation.aot "bunstation-linux-${{ matrix.arch }}.aot"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bunstation-linux-${{ matrix.arch }}
+          path: bunstation-linux-${{ matrix.arch }}.aot
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bunstation-linux-*
+          path: release
+          merge-multiple: true
+
+      - name: Write checksums
+        run: |
+          cd release
+          ls -1 bunstation-linux-*.aot
+          sha256sum bunstation-linux-*.aot > SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Publish GitHub release
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release/* --clobber
+          else
+            gh release create "$tag" release/* \
+              --title "$tag" \
+              --generate-notes \
+              --verify-tag
+          fi

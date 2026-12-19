@@ -5,7 +5,15 @@ export interface LocalCloudflaredOptions {
   log?: (line: string) => void;
 }
 
-export class LocalCloudflared {
+export interface Cloudflared {
+  readonly running: boolean;
+  readonly error: string | null;
+  start(token: string): void;
+  stop(): Promise<void>;
+  shutdown?(): Promise<void>;
+}
+
+export class LocalCloudflared implements Cloudflared {
   private proc: ReturnType<typeof Bun.spawn> | null = null;
   private token: string | null = null;
   private intentionalStop = false;

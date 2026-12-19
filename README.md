@@ -31,12 +31,29 @@ Working today:
   production only moves to a release that has been live on staging.
   Rolling back picks an older release that was live in production.
 - **Cloudflare Tunnel (prototype):** connect one Cloudflare zone with an
-  API token; BunStation creates/reuses the `bunstation-<zone>` tunnel,
-  runs `cloudflared` as a local child process, pushes tunnel ingress and
-  keeps a proxied CNAME per app environment (`<app>.<zone>` and
-  `<app>-staging.<zone>`) pointed at `<tunnelId>.cfargotunnel.com`.
-  Connection tokens are encrypted at rest, app add/delete resyncs
-  automatically, and the dashboard can sync or disconnect.
+  API token; Bunstation creates/reuses the `bunstation-<zone>` tunnel,
+  runs `cloudflared` (a local child process on dev machines, or
+  `bunstation-cloudflared.service` with systemd on a VPS), pushes tunnel
+  ingress and keeps a proxied CNAME per app environment
+  (`<app>.<zone>` and `<app>-staging.<zone>`) plus `hooks.<zone>` for the
+  webhook and deploy API, all pointed at
+  `<tunnelId>.cfargotunnel.com`. Connection tokens are encrypted at rest,
+  app add/delete resyncs automatically, and the dashboard can sync or
+  disconnect.
+- **systemd supervisor on a VPS:** `bunstation.service` runs the agent;
+  each app environment is a generated
+  `bunstation-app-<name>-<env>.service` running as `app-<name>` with
+  `Restart=always`, a root-owned env file (0600), `ProtectSystem=strict`
+  and write access only to its data directory. Apps and the tunnel keep
+  running when the agent restarts and come back after a reboot. Deleting
+  an app stops and disables its units and removes their unit and env
+  files; release files and app data stay on disk. Dev machines use local
+  child processes instead.
+- **Installer, CI and releases:** `scripts/install.sh` installs pinned
+  Bun 1.5.0, cloudflared, the release AOT program file and
+  `bunstation.service` on a systemd Linux VPS. GitHub Actions runs checks
+  and tests, publishes `linux-x64` and `linux-arm64` AOT assets on `v*`
+  tags, and deploys the landing page and installer to GitHub Pages.
 - SQLite control DB (`bun:sqlite`, WAL) with apps, environments,
   releases, deployments, deploy logs, deploy tokens and the Cloudflare
   connection.
@@ -54,26 +71,73 @@ Working today:
 - Source fetching from GitHub's `codeload.github.com` zip endpoint
   (public repos; `BUNSTATION_GITHUB_TOKEN` for private), or a
   development override that uses a local directory.
-- Local app supervisor for development: each app environment runs as a
-  child process (`bun --aot-program-file`) on `127.0.0.1:<port>` with
+- App supervisor: each app environment runs on `127.0.0.1:<port>` with
   injected `PORT`, `HOST`, `DATA_DIR`, `APP_NAME`, `APP_ENV`, `GIT_SHA`,
-  `RELEASE_ID`, `NODE_ENV=production`.
+  `RELEASE_ID`, `NODE_ENV=production` — as a systemd unit on a VPS or a
+  local child process on a dev machine.
 - Deploy logs stored in SQLite (`deployment_logs`, last 2000 returned)
   and shown in the dashboard; active deploys poll while they run.
 
-Not yet built: SSH tunnel helper, systemd units (including a VPS
-`cloudflared.service`) and the VPS supervisor, Cloudflare token mode and
-custom domains, runtime upgrades, per-app env var editor and secrets,
-blue-green deploys, release pruning, crash auto-restart, app restart after
-an agent reboot, automatic GitHub webhook creation (add the webhook by
-hand for now), and live log streaming (polling for now).
+Not yet built: SSH tunnel helper, Cloudflare token mode and custom
+domains, runtime upgrades, per-app env var editor and secrets, blue-green
+deploys, release pruning, automatic GitHub webhook creation (add the
+webhook by hand for now), builder user separation (builds run as root in
+the prototype), and live log streaming (polling for now).
 
 ## Requirements
 
 - Bun 1.5.0 (`bun --version`). The AOT compiler and shared runtime are
   the reason this project exists.
-- macOS or Linux for development. The VPS target is Linux + systemd.
+- macOS or Linux for development. The VPS target is Linux with systemd
+  (x86_64 or aarch64), root SSH, and outbound access to GitHub and
+  Cloudflare.
 - Network access to GitHub from the agent when using GitHub source.
+
+## Install on a VPS
+
+Enable GitHub Pages first (repository **Settings → Pages → Source: GitHub
+Actions**), then push a release tag so the binary exists:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The Release workflow builds the agent on Linux and attaches
+`bunstation-linux-x64.aot` and `bunstation-linux-arm64.aot` with a
+`SHA256SUMS` file to the GitHub Release. Release assets on a public
+repository are public: no GitHub login is needed to download them.
+(Actions artifacts are different: they expire and need an authenticated
+API call, so the installer uses Release assets, not Actions artifacts.)
+
+On a Linux VPS with systemd and root SSH:
+
+```sh
+curl -fsSL https://rifaldhiaw.github.io/Bunstation/install.sh | ssh root@<vps> bash
+```
+
+The installer installs pinned Bun 1.5.0 at
+`/opt/bun/versions/1.5.0/bun`, cloudflared at
+`/usr/local/bin/cloudflared`, the latest agent at
+`/opt/bunstation/bunstation.aot`, and systemd unit
+`bunstation.service` with `/etc/bunstation/agent.env` (0600). It starts
+the agent and leaves apps and the tunnel as systemd units. Re-running the
+installer updates the agent and restarts only the agent; optional
+`BUNSTATION_RELEASE=v0.1.0` pins a release, and
+`BUNSTATION_WEBHOOK_SECRET` / `BUNSTATION_GITHUB_TOKEN` are written to
+the env file on first install. To change them later, edit
+`/etc/bunstation/agent.env` and run `systemctl restart bunstation`.
+
+Open the dashboard through SSH:
+
+```sh
+ssh -N -L 7777:127.0.0.1:7777 root@<vps>
+open http://127.0.0.1:7777/
+```
+
+The landing page is at
+`https://rifaldhiaw.github.io/Bunstation/` and the installer script is
+served from the same Pages site.
 
 ## Run the agent and dashboard
 
@@ -103,24 +167,28 @@ where the dashboard comes from, where the DB lives, and whether the
 GitHub webhook is configured. `bun run build` measured 3.3 MB and about
 170 ms with React, the dashboard and its fonts included.
 
-| Variable                        | Default            | Meaning                                                                                    |
-| ------------------------------- | ------------------ | ------------------------------------------------------------------------------------------ |
-| `BUNSTATION_DATA_DIR`           | `./.data`          | data directory; DB is `<dir>/bunstation.db`                                                |
-| `BUNSTATION_HOST`               | `127.0.0.1`        | bind address; keep loopback                                                                |
-| `BUNSTATION_PORT`               | `7777`             | management API + dashboard port                                                            |
-| `BUNSTATION_DEPLOY_PORT`        | `7778`             | deploy API + GitHub webhook port                                                           |
-| `BUNSTATION_UI_DIR`             | unset              | **development only:** serve the dashboard from this directory instead of the embedded UI   |
-| `BUNSTATION_BUN`                | `process.execPath` | Bun binary used to install/compile/run apps                                                |
-| `BUNSTATION_SOURCE_DIR`         | unset              | **development only:** copy this directory as every app's source instead of fetching GitHub |
-| `BUNSTATION_GITHUB_TOKEN`       | unset              | bearer token sent to `codeload.github.com` for private repos                               |
-| `BUNSTATION_WEBHOOK_SECRET`     | unset              | GitHub webhook secret; when unset `POST /github` returns 503                               |
-| `BUNSTATION_CLOUDFLARED`        | `cloudflared`      | binary used for the Cloudflare Tunnel child process                                        |
-| `BUNSTATION_HEALTH_TIMEOUT_MS`  | `15000`            | how long to wait for `healthPath` after starting a release                                 |
-| `BUNSTATION_COMMAND_TIMEOUT_MS` | `300000`           | timeout for `bun install` and `bun compile`                                                |
+| Variable                        | Default            | Meaning                                                                                          |
+| ------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
+| `BUNSTATION_DATA_DIR`           | `./.data`          | data directory; DB is `<dir>/bunstation.db`                                                      |
+| `BUNSTATION_HOST`               | `127.0.0.1`        | bind address; keep loopback                                                                      |
+| `BUNSTATION_PORT`               | `7777`             | management API + dashboard port                                                                  |
+| `BUNSTATION_DEPLOY_PORT`        | `7778`             | deploy API + GitHub webhook port                                                                 |
+| `BUNSTATION_SUPERVISOR`         | `auto`             | `auto` uses systemd on Linux with systemd, else child processes; `local` or `systemd` forces one |
+| `BUNSTATION_UI_DIR`             | unset              | **development only:** serve the dashboard from this directory instead of the embedded UI         |
+| `BUNSTATION_BUN`                | `process.execPath` | Bun binary used to install/compile/run apps (resolved with `Bun.which` when not a path)          |
+| `BUNSTATION_SOURCE_DIR`         | unset              | **development only:** copy this directory as every app's source instead of fetching GitHub       |
+| `BUNSTATION_GITHUB_TOKEN`       | unset              | bearer token sent to `codeload.github.com` for private repos                                     |
+| `BUNSTATION_WEBHOOK_SECRET`     | unset              | GitHub webhook secret; when unset `POST /github` returns 503                                     |
+| `BUNSTATION_CLOUDFLARED`        | `cloudflared`      | cloudflared path; resolved with `Bun.which`, or `/usr/local/bin/cloudflared` in systemd mode     |
+| `BUNSTATION_HEALTH_TIMEOUT_MS`  | `15000`            | how long to wait for `healthPath` after starting a release                                       |
+| `BUNSTATION_COMMAND_TIMEOUT_MS` | `300000`           | timeout for `bun install` and `bun compile`                                                      |
 
 Do not bind the management port to a public interface; the SSH tunnel is
-its authentication. The current supervisor is a local child-process
-supervisor; systemd is the next supervisor.
+its authentication. On a Linux VPS with systemd the agent generates and
+manages app units automatically; set `BUNSTATION_SUPERVISOR=local` to
+force the child-process supervisor for debugging. Installer-only env:
+`BUNSTATION_RELEASE`, `BUNSTATION_BUN_VERSION` (default `1.5.0`),
+`BUNSTATION_REPO`.
 
 ## Push to staging, promote to production
 
@@ -195,9 +263,10 @@ open **Cloudflare** in the rail and connect the zone:
    the token, finds the zone, creates (or reuses) the
    `bunstation-<zone>` tunnel, encrypts both the API token and the tunnel
    token with `<BUNSTATION_DATA_DIR>/secrets.key` (0600, AES-256-GCM),
-   starts `cloudflared tunnel --no-autoupdate run --token …` as a child
-   process, pushes ingress rules to the tunnel and creates the DNS
-   records.
+   starts cloudflared (as a child process on a dev machine, or as
+   `bunstation-cloudflared.service` with the token in
+   `/etc/bunstation/cloudflared.env` (0600) on a systemd VPS), pushes
+   ingress rules to the tunnel and creates the DNS records.
 3. Each app environment gets one hostname, one level under the zone:
    `<app>.<zone>` for production and `<app>-staging.<zone>` for staging.
    Both are proxied CNAMEs to `<tunnel-id>.cfargotunnel.com`; ingress
@@ -213,9 +282,10 @@ open **Cloudflare** in the rail and connect the zone:
 5. Adding or deleting an app resyncs the tunnel ingress and DNS
    automatically. **Sync DNS and tunnel** re-applies everything and
    starts `cloudflared` again if it stopped.
-6. **Disconnect** stops the local `cloudflared` process and forgets the
-   stored tokens. The tunnel and DNS records stay in Cloudflare; delete
-   them there if you no longer want them.
+6. **Disconnect** stops cloudflared (and on systemd stops, disables and
+   removes `bunstation-cloudflared.service` with its token file) and
+   forgets the stored tokens. The tunnel and DNS records stay in
+   Cloudflare; delete them there if you no longer want them.
 
 Existing records for a hostname that do not match the expected proxied
 CNAME fail the sync with a message naming the hostname; rename the app or
@@ -224,10 +294,10 @@ is running; the connector status on the Cloudflare view shows whether it
 is. The management dashboard stays on the SSH tunnel and is not routed
 through Cloudflare.
 
-On a VPS the next step is the systemd `cloudflared.service` unit instead
-of the local child process; the current runner is the development
-prototype. Token mode (paste a tunnel token created in the Zero Trust
-dashboard), custom domains and wildcard hostnames come later.
+On a systemd VPS the tunnel is `bunstation-cloudflared.service`, enabled
+at boot and owned by systemd; the agent leaves it (and app units) running
+when it restarts. Token mode (paste a tunnel token created in the Zero
+Trust dashboard), custom domains and wildcard hostnames come later.
 
 ## App build contract
 
@@ -247,10 +317,13 @@ dashboard), custom domains and wildcard hostnames come later.
   come later.
 - Compiled program files do not autoload `.env`; use the environment.
 - The compiled artifact, manifest and data live under
-  `.data/apps/<app>/releases/<releaseId>/` and
-  `.data/apps/<app>/data/`. Build workspaces are removed when the deploy
-  finishes, whether it succeeds or fails. Promoting does not create a
-  new release or touch the build workspace.
+  `<BUNSTATION_DATA_DIR>/apps/<app>/releases/<releaseId>/` and
+  `<BUNSTATION_DATA_DIR>/apps/<app>/data/` (`/var/lib/bunstation` on a
+  VPS). Each environment also has a root-owned
+  `<BUNSTATION_DATA_DIR>/apps/<app>/env/<env>.env` (0600 on systemd) with
+  the runtime env. Build workspaces are removed when the deploy finishes,
+  whether it succeeds or fails. Promoting does not create a new release
+  or touch the build workspace.
 
 ## API
 
@@ -321,11 +394,23 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 51 tests across 11 files, including real compile/run/promote/rollback and Cloudflare sync with a fake API and fake cloudflared
+bun test    # 56 tests across 12 files, including real compile/run/promote/rollback, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run ui:build       # dev static UI into apps/ui/dist (ui:watch uses this)
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
+bash -n scripts/install.sh   # installer syntax check
 ```
+
+GitHub Actions runs the same checks in `.github/workflows/ci.yml`.
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds the
+agent on Linux x64 and arm64 and attaches `bunstation-linux-*.aot` and
+`SHA256SUMS` to the GitHub Release. Pushing to `main` deploys the landing
+page and installer script from `site/` and `scripts/install.sh` with
+`.github/workflows/pages.yml` (enable Pages with **Settings → Pages →
+Source: GitHub Actions** first). Use Release assets for the quick
+install, not Actions artifacts: Release assets on a public repository are
+public and permanent, while Actions artifacts expire and need an
+authenticated API download.
 
 The package scripts do not use the names `check`, `lint`, `fmt` or
 `compile`, so Bun's built-in commands are not shadowed. The intentional
@@ -337,19 +422,23 @@ build fails.
 ## Layout
 
 ```
+.github/workflows/     CI checks/tests, release builds (v* tags), Pages
 apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       deploy tokens, deploy queue, release service, logs,
-                      real pipeline, local supervisor, GitHub/directory
-                      source, GitHub webhook, static dashboard serving,
-                      Cloudflare tunnel service, local cloudflared child
-                      process, secrets encryption
+                      real pipeline, local and systemd supervisors,
+                      GitHub/directory source, GitHub webhook, static
+                      dashboard serving, Cloudflare tunnel service, local
+                      and systemd cloudflared, secrets encryption
 apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       source fetchers, webhook, static UI, versions and
                       promote/rollback, real compile/run/promote,
-                      secrets, cloudflared, Cloudflare sync
+                      secrets, cloudflared, Cloudflare sync, systemd
 apps/ui/src/          React 19 dashboard, custom CSS, self-hosted fonts,
                       Cloudflare connection view
 apps/ui/DESIGN.md     dashboard design direction and tokens
+scripts/install.sh    VPS installer: Bun 1.5.0, cloudflared, agent AOT,
+                      systemd agent unit, env file
+site/                 GitHub Pages landing page (self-hosted fonts)
 examples/hello/       tiny Bun.serve app for the local pipeline demo
 packages/shared/      shared API types
 spikes/aot/           M0 AOT fixtures and runner

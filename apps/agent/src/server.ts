@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import type { AppWithEnvironments } from "@bunstation/shared";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
@@ -38,6 +39,7 @@ export interface AgentCore {
   logs: LogService;
   cloudflare: CloudflareService;
   queue: DeployQueue;
+  cleanupApp: ((app: AppWithEnvironments) => Promise<void>) | null;
 }
 
 export interface CoreServices {
@@ -60,6 +62,7 @@ export function createCore(
     onLog?: (deploymentId: string, line: string) => void;
     secrets?: SecretBox;
     cloudflare?: CloudflareServiceOptions;
+    cleanupApp?: (app: AppWithEnvironments) => Promise<void>;
   } = {},
 ): AgentCore {
   const apps = new AppService(db);
@@ -84,7 +87,15 @@ export function createCore(
       options.onLog?.(deploymentId, line);
     },
   });
-  return { apps, releases, tokens, logs, cloudflare, queue };
+  return {
+    apps,
+    releases,
+    tokens,
+    logs,
+    cloudflare,
+    queue,
+    cleanupApp: options.cleanupApp ?? null,
+  };
 }
 
 export function createServers(
@@ -180,6 +191,13 @@ function buildManagementRouter(config: AgentConfig, core: AgentCore): Router {
 
   router.add("DELETE", "/api/v1/apps/:appId", async (_request, params) => {
     const app = core.apps.get(params.appId!);
+    if (core.cleanupApp) {
+      try {
+        await core.cleanupApp(app);
+      } catch (error) {
+        console.error(`[agent] failed to clean up app ${app.name}`, error);
+      }
+    }
     core.apps.delete(app.id);
     await core.cloudflare.afterAppDeleted(app);
     return noContent();

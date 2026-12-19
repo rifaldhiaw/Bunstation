@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bunstation — push to deploy Bun apps on your VPS</title>
+    <meta
+      name="description"
+      content="Push to deploy Bun 1.5 apps on your own VPS: staging on push, production by promotion, systemd units, SQLite and Cloudflare Tunnel. No Docker."
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="rail">
+      <div class="rail__inner">
+        <a class="brand" href="#top" aria-label="Bunstation home">
+          <svg
+            class="brand__mark"
+            viewBox="0 0 28 28"
+            width="32"
+            height="32"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect
+              x="1.5"
+              y="1.5"
+              width="25"
+              height="25"
+              rx="12.5"
+              stroke="currentColor"
+              stroke-width="1.6"
+            />
+            <circle cx="14" cy="10.5" r="3.2" fill="#e4572e" />
+            <rect
+              x="8"
+              y="17"
+              width="12"
+              height="1.8"
+              rx="0.9"
+              fill="currentColor"
+            />
+            <rect
+              x="11"
+              y="20.4"
+              width="6"
+              height="1.8"
+              rx="0.9"
+              fill="currentColor"
+              opacity="0.55"
+            />
+          </svg>
+          <span class="brand__name">Bunstation</span>
+        </a>
+        <nav class="rail__nav" aria-label="Project links">
+          <a href="https://github.com/rifaldhiaw/Bunstation">GitHub</a>
+          <a href="https://github.com/rifaldhiaw/Bunstation/releases"
+            >Releases</a
+          >
+          <a class="rail__cta" href="#install">Install</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero__copy">
+          <h1 id="hero-title">Push to deploy Bun apps on your own VPS.</h1>
+          <p class="hero__lead">
+            Bunstation builds from GitHub when you push, runs the app on
+            staging, and promotes the same compiled artifact to production. One
+            shared Bun 1.5 runtime, SQLite control DB, systemd units and a
+            Cloudflare Tunnel. No Docker.
+          </p>
+          <div class="hero__actions">
+            <a class="btn btn--primary" href="#install">Install on a VPS</a>
+            <a
+              class="btn btn--quiet"
+              href="https://github.com/rifaldhiaw/Bunstation"
+              >Read the source</a
+            >
+          </div>
+          <dl class="hero__spec">
+            <div>
+              <dt>Runtime</dt>
+              <dd>Bun 1.5, shared</dd>
+            </div>
+            <div>
+              <dt>Storage</dt>
+              <dd>SQLite, no addons</dd>
+            </div>
+            <div>
+              <dt>Ingress</dt>
+              <dd>Cloudflare Tunnel</dd>
+            </div>
+            <div>
+              <dt>Supervisor</dt>
+              <dd>systemd units</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="board" aria-label="Example Bunstation tickets">
+          <div class="ticket ticket--staging">
+            <div class="ticket__stub">
+              <span class="ticket__platform">Staging</span>
+              <span class="ticket__state">
+                <span class="lamp lamp--live" aria-hidden="true"></span>
+                Live
+              </span>
+            </div>
+            <div class="ticket__body">
+              <p class="ticket__host mono">hello-staging.example.com</p>
+              <p class="ticket__port mono">127.0.0.1:20000</p>
+              <p class="ticket__meta">
+                Release <span class="mono">2d4d0728</span> from
+                <span class="mono">refs/heads/main</span>
+              </p>
+            </div>
+          </div>
+          <div class="ticket ticket--production">
+            <div class="ticket__stub">
+              <span class="ticket__platform">Production</span>
+              <span class="ticket__state">
+                <span class="lamp lamp--live" aria-hidden="true"></span>
+                Live
+              </span>
+            </div>
+            <div class="ticket__body">
+              <p class="ticket__host mono">hello.example.com</p>
+              <p class="ticket__port mono">127.0.0.1:20001</p>
+              <p class="ticket__meta">
+                Same artifact, promoted without a rebuild
+              </p>
+            </div>
+          </div>
+          <pre
+            class="board__log"
+          ><span class="log-dim">[deploy]</span> staging build 590 KB in 298 ms
+<span class="log-dim">[deploy]</span> health /health 200, live on 127.0.0.1:20000
+<span class="log-dim">[promote]</span> release 2d4d0728 to production, no build</pre>
+        </div>
+      </section>
+
+      <section class="route" aria-labelledby="flow-title">
+        <div class="section-head">
+          <h2 id="flow-title">One route from commit to production</h2>
+          <p class="section-lead">
+            Staging is automatic. Production is a promotion, so what you tested
+            on staging is what runs in production.
+          </p>
+        </div>
+        <ol class="route__list">
+          <li class="route-row">
+            <span class="route-row__label mono">push</span>
+            <div class="route-row__body">
+              <h3>Push to main</h3>
+              <p>
+                The GitHub webhook queues a staging deploy for the app's staging
+                branch. Tags are ignored; production only moves by promotion or
+                rollback in the dashboard.
+              </p>
+            </div>
+          </li>
+          <li class="route-row">
+            <span class="route-row__label mono">build</span>
+            <div class="route-row__body">
+              <h3>Build on the VPS</h3>
+              <p>
+                Bunstation downloads the commit zip, runs
+                <span class="mono">bun install</span> when there is a
+                <span class="mono">package.json</span>, and compiles
+                <span class="mono">app.aot</span> with
+                <span class="mono">bun compile --no-compile-runtime</span>. Type
+                errors fail the deploy.
+              </p>
+            </div>
+          </li>
+          <li class="route-row">
+            <span class="route-row__label mono">stage</span>
+            <div class="route-row__body">
+              <h3>Start on staging</h3>
+              <p>
+                A generated systemd unit runs the release as its own app user on
+                a loopback port, with the health check gating the deploy. A
+                failed health check restores the previous release.
+              </p>
+            </div>
+          </li>
+          <li class="route-row">
+            <span class="route-row__label mono">promote</span>
+            <div class="route-row__body">
+              <h3>Promote to production</h3>
+              <p>
+                The dashboard promotes the release that is live on staging.
+                Production starts the same artifact and env with no rebuild;
+                rolling back picks an older production-live release.
+              </p>
+            </div>
+          </li>
+          <li class="route-row">
+            <span class="route-row__label mono">route</span>
+            <div class="route-row__body">
+              <h3>Open one Cloudflare zone</h3>
+              <p>
+                Connect a Cloudflare API token and zone once. Bunstation creates
+                the tunnel, runs cloudflared, and keeps a proxied CNAME for
+                <span class="mono">&lt;app&gt;.&lt;zone&gt;</span> and
+                <span class="mono">&lt;app&gt;-staging.&lt;zone&gt;</span>, plus
+                <span class="mono">hooks.&lt;zone&gt;</span> for the webhook and
+                deploy API.
+              </p>
+            </div>
+          </li>
+        </ol>
+      </section>
+
+      <section class="vps" aria-labelledby="vps-title">
+        <div class="vps__copy">
+          <h2 id="vps-title">What lives on the VPS</h2>
+          <p>
+            The agent and dashboard are one compiled program file on the pinned
+            Bun runtime. Each app environment is a systemd unit, and the tunnel
+            is a systemd unit the agent writes when you connect Cloudflare. Apps
+            and the tunnel keep running when the agent restarts and come back
+            after a reboot.
+          </p>
+          <ul class="vps__notes">
+            <li>
+              Dashboard stays on <span class="mono">127.0.0.1:7777</span>; open
+              it through SSH.
+            </li>
+            <li>
+              Deploy API and webhook listen on <span class="mono">7778</span>,
+              routed at <span class="mono">hooks.&lt;zone&gt;</span>.
+            </li>
+            <li>
+              Only port 22 needs to be open inbound; everything else goes out
+              through the tunnel.
+            </li>
+            <li>
+              Each app runs as <span class="mono">app-&lt;name&gt;</span> with a
+              read-only system and write access only to its data directory.
+            </li>
+          </ul>
+        </div>
+        <pre
+          class="vps__tree"
+        ><span class="log-dim">/opt/bun/versions/1.5.0/bun</span>              shared Bun runtime
+<span class="log-dim">/opt/bunstation/bunstation.aot</span>         agent + embedded dashboard
+<span class="log-dim">/etc/systemd/system/bunstation.service</span>  agent unit
+<span class="log-dim">/etc/bunstation/agent.env</span>             0600 config and secrets
+<span class="log-dim">/var/lib/bunstation/</span>                   control DB, secrets.key, apps
+<span class="log-dim">/var/lib/bunstation/apps/&lt;app&gt;/</span>    releases, env, data, logs
+<span class="log-dim">bunstation-cloudflared.service</span>            tunnel connector
+<span class="log-dim">bunstation-app-&lt;app&gt;-&lt;env&gt;.service</span>   one app environment</pre>
+      </section>
+
+      <section id="install" class="install" aria-labelledby="install-title">
+        <div class="section-head">
+          <h2 id="install-title">Install on your VPS</h2>
+          <p class="section-lead">
+            One command on a Linux VPS with systemd, then open the dashboard
+            through an SSH tunnel. The installer downloads Bun 1.5.0,
+            cloudflared, the latest release binary and the systemd units.
+          </p>
+        </div>
+
+        <div class="command">
+          <div class="command__head">
+            <span class="command__label">On your machine</span>
+            <button
+              type="button"
+              class="btn btn--quiet btn--small"
+              data-copy="curl -fsSL https://rifaldhiaw.github.io/Bunstation/install.sh | ssh root@<vps> bash"
+              aria-live="polite"
+            >
+              Copy
+            </button>
+          </div>
+          <pre
+            class="command__code"
+          ><code>curl -fsSL https://rifaldhiaw.github.io/Bunstation/install.sh | ssh root@&lt;vps&gt; bash</code></pre>
+          <p class="command__hint">
+            Replace <span class="mono">&lt;vps&gt;</span> with your server's
+            address. The installer runs as root, installs pinned Bun 1.5.0 and
+            cloudflared, and starts
+            <span class="mono">bunstation.service</span>.
+          </p>
+        </div>
+
+        <div class="install__steps">
+          <div class="install-step">
+            <h3>Open the dashboard</h3>
+            <pre
+              class="command__code command__code--small"
+            ><code>ssh -N -L 7777:127.0.0.1:7777 root@&lt;vps&gt;
+open http://127.0.0.1:7777/</code></pre>
+          </div>
+          <div class="install-step">
+            <h3>Connect Cloudflare</h3>
+            <p>
+              In the Cloudflare view, paste a user API token and the zone name.
+              The token needs Account → Cloudflare Tunnel: Edit, Zone → DNS:
+              Edit and Zone → Zone: Read. The zone's nameservers must already
+              point at Cloudflare.
+            </p>
+          </div>
+          <div class="install-step">
+            <h3>Add an app and deploy</h3>
+            <p>
+              Point an app at a GitHub repo, push a commit SHA or use a deploy
+              token from CI. When staging is live, promote it to production from
+              the dashboard. Add the GitHub webhook at
+              <span class="mono">https://hooks.&lt;zone&gt;/github</span> to
+              deploy on push.
+            </p>
+          </div>
+        </div>
+
+        <p class="install__more">
+          Prefer the binary? Download the AOT program file for
+          <span class="mono">linux-x64</span> or
+          <span class="mono">linux-arm64</span> from
+          <a href="https://github.com/rifaldhiaw/Bunstation/releases"
+            >GitHub Releases</a
+          >, or read the
+          <a
+            href="https://github.com/rifaldhiaw/Bunstation/blob/main/docs/design.md"
+            >design notes</a
+          >.
+        </p>
+      </section>
+
+      <section class="limits" aria-labelledby="limits-title">
+        <div class="section-head">
+          <h2 id="limits-title">Early prototype, clear edges</h2>
+          <p class="section-lead">
+            Bunstation 0.1.0 is built for one developer's apps on one VPS.
+          </p>
+        </div>
+        <div class="limits__grid">
+          <div>
+            <h3>Needs</h3>
+            <ul>
+              <li>Linux VPS with systemd (x86_64 or aarch64), root SSH.</li>
+              <li>
+                Cloudflare zone already active on Cloudflare's nameservers.
+              </li>
+              <li>
+                App must serve HTTP on <span class="mono">HOST</span>/<span
+                  class="mono"
+                  >PORT</span
+                >
+                and answer 2xx on its health path.
+              </li>
+              <li>
+                Private repos need
+                <span class="mono">BUNSTATION_GITHUB_TOKEN</span> in
+                <span class="mono">/etc/bunstation/agent.env</span>.
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h3>Not yet</h3>
+            <ul>
+              <li>
+                Custom domains outside one Cloudflare zone, token mode, and
+                wildcard hostnames.
+              </li>
+              <li>
+                Per-app env editor, blue-green deploys, release pruning, crash
+                auto-restart.
+              </li>
+              <li>
+                Automatic GitHub webhook creation; add the webhook by hand for
+                now.
+              </li>
+              <li>
+                Live log streaming; active deploy logs poll while they run.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="foot__inner">
+        <span>Bunstation 0.1.0</span>
+        <nav aria-label="Footer links">
+          <a href="https://github.com/rifaldhiaw/Bunstation">Source</a>
+          <a href="https://github.com/rifaldhiaw/Bunstation/releases"
+            >Releases</a
+          >
+          <a
+            href="https://github.com/rifaldhiaw/Bunstation/blob/main/docs/design.md"
+            >Design</a
+          >
+          <a href="https://github.com/rifaldhiaw/Bunstation/blob/main/README.md"
+            >Docs</a
+          >
+        </nav>
+      </div>
+    </footer>
+
+    <script src="./main.js" defer></script>
+  </body>
+</html>

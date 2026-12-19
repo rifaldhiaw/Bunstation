@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { CloudflareServiceOptions } from "./cloudflare.ts";
 import { loadConfig } from "./config.ts";
 import { openDatabase } from "./db.ts";
 import { DeployPipeline } from "./pipeline.ts";
@@ -10,12 +11,20 @@ import {
   GitHubSourceFetcher,
   type SourceFetcher,
 } from "./source.ts";
-import { LocalSupervisor } from "./supervisor.ts";
+import { LocalSupervisor, type Supervisor } from "./supervisor.ts";
+import { SystemdCloudflared, SystemdSupervisor } from "./systemd.ts";
 
 const config = loadConfig();
 const db = openDatabase(config.dbPath);
 
-const bunPath = process.env.BUNSTATION_BUN ?? process.execPath;
+const systemdEnabled = shouldUseSystemd();
+const bunPath = resolveExecutable(
+  process.env.BUNSTATION_BUN ?? process.execPath,
+);
+const cloudflaredPath = resolveExecutable(
+  process.env.BUNSTATION_CLOUDFLARED ??
+    (systemdEnabled ? "/usr/local/bin/cloudflared" : "cloudflared"),
+);
 const localSourceDir =
   process.env.BUNSTATION_SOURCE_DIR !== undefined &&
   process.env.BUNSTATION_SOURCE_DIR.trim() !== ""
@@ -31,12 +40,29 @@ const commandTimeoutMs = readPositiveNumber(
   300000,
 );
 
-const supervisor = new LocalSupervisor();
+const supervisor: Supervisor = systemdEnabled
+  ? new SystemdSupervisor({ dataDir: config.dataDir })
+  : new LocalSupervisor();
 const sourceFetcher: SourceFetcher =
   localSourceDir !== null
     ? new DirectorySourceFetcher(localSourceDir)
     : new GitHubSourceFetcher({ token: githubToken });
 const secrets = SecretBox.fromFile(join(config.dataDir, "secrets.key"));
+const cloudflareLog = (line: string): void => console.log(line);
+const cloudflareOptions: CloudflareServiceOptions = systemdEnabled
+  ? {
+      cloudflared: new SystemdCloudflared({
+        path: cloudflaredPath,
+        log: cloudflareLog,
+      }),
+      deployPort: config.publicPort,
+      log: cloudflareLog,
+    }
+  : {
+      cloudflaredPath,
+      deployPort: config.publicPort,
+      log: cloudflareLog,
+    };
 
 const core = createCore(
   db,
@@ -55,11 +81,8 @@ const core = createCore(
     ),
   {
     secrets,
-    cloudflare: {
-      cloudflaredPath: process.env.BUNSTATION_CLOUDFLARED ?? "cloudflared",
-      deployPort: config.publicPort,
-      log: (line) => console.log(line),
-    },
+    cloudflare: cloudflareOptions,
+    cleanupApp: (app) => supervisor.cleanupApp(app),
     onLog: (deploymentId, line) => {
       console.log(`[deploy ${deploymentId}] ${line}`);
     },
@@ -86,7 +109,9 @@ console.log(
   `[agent] ${config.dbPath} — management http://${config.hostname}:${servers.management.port}, deploy API http://${config.hostname}:${servers.deploy.port}`,
 );
 console.log(
-  `[agent] bun ${process.versions.bun} (${bunPath}); source: ${
+  `[agent] bun ${process.versions.bun} (${bunPath}); supervisor: ${
+    systemdEnabled ? "systemd" : "local child processes"
+  }; source: ${
     localSourceDir !== null
       ? `LOCAL DIRECTORY ${localSourceDir} (development override)`
       : `GitHub codeload${githubToken !== null ? " with token" : " (public repos only)"}`
@@ -121,7 +146,7 @@ async function shutdown(signal: string): Promise<void> {
   console.log(`[agent] ${signal} received, shutting down`);
   await core.queue.stop();
   await supervisor.stopAll();
-  await core.cloudflare.stop();
+  await core.cloudflare.shutdown();
   await servers.stop();
   db.close();
   process.exit(0);
@@ -129,6 +154,18 @@ async function shutdown(signal: string): Promise<void> {
 
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+function shouldUseSystemd(): boolean {
+  const mode = process.env.BUNSTATION_SUPERVISOR ?? "auto";
+  if (mode === "local") return false;
+  if (mode === "systemd") return true;
+  return process.platform === "linux" && existsSync("/run/systemd/system");
+}
+
+function resolveExecutable(value: string): string {
+  if (value.includes("/")) return resolve(value);
+  return Bun.which(value) ?? value;
+}
 
 function readPositiveNumber(name: string, fallback: number): number {
   const raw = process.env[name];

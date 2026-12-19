@@ -5,6 +5,7 @@ node_modules/
 spikes/aot/.work/
 apps/ui/dist/
 dist/
+_site/
 *.tsbuildinfo
 .DS_Store
 .env

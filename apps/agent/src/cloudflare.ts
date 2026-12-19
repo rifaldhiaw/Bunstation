@@ -7,6 +7,7 @@ import {
   type EnvironmentName,
 } from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
+import type { Cloudflared } from "./cloudflared.ts";
 import { LocalCloudflared } from "./cloudflared.ts";
 import { badRequest, HttpError } from "./errors.ts";
 import { nowIso } from "./ids.ts";
@@ -22,6 +23,7 @@ export interface CloudflareServiceOptions {
   fetch?: CloudflareFetch;
   baseUrl?: string;
   cloudflaredPath?: string;
+  cloudflared?: Cloudflared;
   deployPort?: number;
   log?: (line: string) => void;
 }
@@ -79,7 +81,7 @@ export class CloudflareService {
   private readonly fetchImpl: CloudflareFetch;
   private readonly baseUrl: string;
   private readonly deployPort: number;
-  private readonly cloudflared: LocalCloudflared;
+  private readonly cloudflared: Cloudflared;
 
   constructor(
     private readonly db: Database,
@@ -92,10 +94,12 @@ export class CloudflareService {
       options.baseUrl ?? "https://api.cloudflare.com/client/v4"
     ).replace(/\/+$/, "");
     this.deployPort = options.deployPort ?? 7778;
-    this.cloudflared = new LocalCloudflared({
-      path: options.cloudflaredPath,
-      log: options.log,
-    });
+    this.cloudflared =
+      options.cloudflared ??
+      new LocalCloudflared({
+        path: options.cloudflaredPath,
+        log: options.log,
+      });
   }
 
   status(): CloudflareStatus {
@@ -145,6 +149,14 @@ export class CloudflareService {
 
   async stop(): Promise<void> {
     await this.cloudflared.stop();
+  }
+
+  async shutdown(): Promise<void> {
+    if (this.cloudflared.shutdown) {
+      await this.cloudflared.shutdown();
+    } else {
+      await this.cloudflared.stop();
+    }
   }
 
   async connect(input: unknown): Promise<CloudflareStatus> {

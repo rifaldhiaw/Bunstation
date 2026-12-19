@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import type {
   App,
+  AppWithEnvironments,
   Environment,
   EnvironmentName,
   Release,
@@ -13,6 +14,7 @@ export interface RunSpec {
   release: Release;
   port: number;
   dataDir: string;
+  envDir: string;
   bunPath: string;
 }
 
@@ -25,6 +27,7 @@ export interface Supervisor {
   start(spec: RunSpec, context: SupervisorContext): Promise<void>;
   stop(appId: string, environment: EnvironmentName): Promise<void>;
   stopAll(): Promise<void>;
+  cleanupApp(app: AppWithEnvironments): Promise<void>;
 }
 
 type ChildProcess = ReturnType<typeof Bun.spawn>;
@@ -87,13 +90,19 @@ export class LocalSupervisor implements Supervisor {
     this.processes.clear();
     await Promise.all(entries.map((entry) => terminate(entry.proc)));
   }
+
+  async cleanupApp(app: AppWithEnvironments): Promise<void> {
+    for (const environment of app.environments) {
+      await this.stop(app.id, environment.name);
+    }
+  }
 }
 
 function keyOf(appId: string, environment: EnvironmentName): string {
   return `${appId}:${environment}`;
 }
 
-function buildAppEnv(spec: RunSpec): Record<string, string> {
+export function buildAppEnv(spec: RunSpec): Record<string, string> {
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     HOME: spec.dataDir,

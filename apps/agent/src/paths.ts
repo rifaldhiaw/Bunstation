@@ -5,6 +5,7 @@ export interface AppPaths {
   buildsDir: string;
   releasesDir: string;
   dataDir: string;
+  envDir: string;
   logsDir: string;
 }
 
@@ -15,6 +16,7 @@ export function appPaths(dataDir: string, appName: string): AppPaths {
     buildsDir: join(root, "builds"),
     releasesDir: join(root, "releases"),
     dataDir: join(root, "data"),
+    envDir: join(root, "env"),
     logsDir: join(root, "logs"),
   };
 }

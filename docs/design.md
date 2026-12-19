@@ -104,48 +104,54 @@ app: "api"
 ## What lives on the VPS
 
 ```
-/opt/bun/versions/1.5.0/bun          pinned Bun runtime, shared by all apps
-/opt/bun/versions/1.5.1/bun          only while an upgrade is rolling out
-/opt/wrapper/wrapper.aot              agent + embedded dashboard (AOT program file)
-/etc/wrapper/wrapper.toml             agent config (loopback port, paths)
-/var/lib/wrapper/wrapper.db           control DB (bun:sqlite, WAL)
-/var/lib/wrapper/secrets.key          0600, encrypts stored secrets
-/var/lib/<app>/releases/<id>/         app.aot, assets, manifest.json
-/var/lib/<app>/env/staging.env        0600, systemd reads it as root
-/var/lib/<app>/env/production.env
-/var/lib/<app>/data/                   persistent data, SQLite files, uploads
-/var/lib/<app>/logs/
+/opt/bun/versions/1.5.0/bun                  pinned Bun runtime, shared by all apps
+/opt/bun/versions/1.5.1/bun                  only while an upgrade is rolling out
+/opt/bunstation/bunstation.aot               agent + embedded dashboard (AOT program file)
+/etc/bunstation/agent.env                    0600, agent env and secrets
+/etc/bunstation/cloudflared.env              0600, tunnel token while connected
+/etc/systemd/system/bunstation.service       agent unit
+/var/lib/bunstation/bunstation.db            control DB (bun:sqlite, WAL)
+/var/lib/bunstation/secrets.key               0600, encrypts stored secrets
+/var/lib/bunstation/apps/<app>/releases/<id>/ app.aot, assets, manifest.json
+/var/lib/bunstation/apps/<app>/env/staging.env       0600, systemd reads it as root
+/var/lib/bunstation/apps/<app>/env/production.env
+/var/lib/bunstation/apps/<app>/data/         persistent data, owned by app-<name>
+/var/lib/bunstation/apps/<app>/logs/
 ```
 
 Services:
 
-| Unit                       | Runs as      | Job                                            |
-| -------------------------- | ------------ | ---------------------------------------------- |
-| `wrapper.service`          | root         | dashboard + API + webhook + deploy API + queue |
-| `cloudflared.service`      | cloudflared  | named tunnel, ingress → app loopback ports     |
-| `app-<name>-<env>.service` | `app-<name>` | one app environment, `Restart=always`          |
+| Unit                                  | Runs as      | Job                                              |
+| ------------------------------------- | ------------ | ------------------------------------------------ |
+| `bunstation.service`                  | root         | dashboard + API + webhook + deploy API + queue   |
+| `bunstation-cloudflared.service`      | root         | named tunnel, ingress → app loopback ports       |
+| `bunstation-app-<name>-<env>.service` | `app-<name>` | one app environment, `Restart=always`, sandboxed |
 
-One system user per app (`useradd --system app-<name>`), one user for
-builds (`wrapper-builder`), root only for the agent. Ports are allocated
-from 20000–29999 and bound to 127.0.0.1; the firewall lets in only 22.
-Everything else is reached outbound through the tunnel, so apps that
-forget to set `hostname: "127.0.0.1"` and bind 0.0.0.0 still are not
-publicly exposed.
+One system user per app (`useradd --system --user-group --no-create-home
+app-<name>`), created by the agent on the first deploy; root only for the
+agent in the prototype (a separate builder user is not built yet). Ports
+are allocated from 20000–29999 and bound to 127.0.0.1; the firewall lets
+in only 22. Everything else is reached outbound through the tunnel, so
+apps that forget to set `hostname: "127.0.0.1"` and bind 0.0.0.0 still
+are not publicly exposed. The app units and tunnel unit are enabled at
+boot and keep running when the agent restarts; deleting an app stops and
+disables its units and removes their unit and env files (releases and
+data stay on disk), while `Disconnect` stops, disables and removes the
+tunnel unit and its token file.
 
 ### Generated systemd unit (restart-based deploy)
 
 ```ini
 [Unit]
-Description=bun-deploy api (production)
+Description=Bunstation api (production)
 After=network.target
 
 [Service]
 User=app-api
 Group=app-api
-WorkingDirectory=/var/lib/api/data
-EnvironmentFile=/var/lib/api/env/production.env
-Environment=NODE_ENV=production PORT=20431 HOST=127.0.0.1 DATA_DIR=/var/lib/api/data APP_ENV=production GIT_SHA=9f3c...
-ExecStart=/opt/bun/versions/1.5.0/bun --aot-program-file /var/lib/api/releases/R124/app.aot
+WorkingDirectory=/var/lib/bunstation/apps/api/data
+EnvironmentFile=/var/lib/bunstation/apps/api/env/production.env
+ExecStart=/opt/bun/versions/1.5.0/bun --aot-program-file /var/lib/bunstation/apps/api/releases/R124/app.aot
 Restart=always
 RestartSec=1
 NoNewPrivileges=yes
@@ -153,7 +159,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-ReadWritePaths=/var/lib/api/data
+ReadWritePaths=/var/lib/bunstation/apps/api/data
 MemoryMax=256M
 CPUQuota=50%
 LimitNOFILE=4096
@@ -162,11 +168,14 @@ LimitNOFILE=4096
 WantedBy=multi-user.target
 ```
 
-The wrapper regenerates the unit on deploy (the Bun version and release
-path are per release), runs `systemctl daemon-reload`, then
-`systemctl restart`. systemd owns restarts, boot ordering, logs
-(journald), env and cgroup limits — the parts a homegrown supervisor
-would have to reimplement.
+The env file holds the runtime env (0600, root-owned): `PORT`, `HOST`,
+`DATA_DIR`, `APP_NAME`, `APP_ENV`, `GIT_SHA`, `RELEASE_ID`,
+`NODE_ENV=production` and `HOME`. The agent regenerates the unit on
+deploy (the Bun version and release path are per release), creates and
+owns the app user and data directory, runs `systemctl daemon-reload`,
+then `systemctl enable` and `systemctl restart`. systemd owns restarts,
+boot ordering, logs (journald), env and cgroup limits — the parts a
+homegrown supervisor would have to reimplement.
 
 ## Deploy pipeline
 
@@ -195,8 +204,8 @@ would have to reimplement.
    needed for private repos) and extract with `Bun.Archive`; no `git`
    needed on the VPS. The extracted source goes in a per-deploy temp
    dir; monorepos use the app's `rootDirectory`.
-4. **Install + build.** Run with the pinned Bun binary, as
-   `wrapper-builder`:
+4. **Install + build.** Run with the pinned Bun binary (as root in the
+   prototype; a separate builder user comes later):
    - `bun install --frozen-lockfile` (global Bun cache, `bun pm cache` is
      shared across apps); skipped when there is no `package.json`.
    - The build command. Zero-config default for a plain Bun server:
@@ -212,8 +221,9 @@ would have to reimplement.
    - A build that writes no `app.aot` fails the deploy; the previous
      environment is untouched.
 5. **Release.** Move `app.aot`, assets and `manifest.json` into
-   `/var/lib/<app>/releases/<id>/`; record it in the control DB. The
-   release directory is root-owned and read-only to the app.
+   `/var/lib/bunstation/apps/<app>/releases/<id>/`; record it in the
+   control DB. The release directory is root-owned and read-only to the
+   app.
    - **Promotion and rollback (no build).** When a deploy already names a
      release (`releaseId`), skip fetch, install, build and release steps.
      Activate that existing artifact on the target environment with its
@@ -383,24 +393,29 @@ compatibility list):
 The dev's flow:
 
 ```sh
-# 1. on the fresh VPS, one line (installs pinned Bun, agent, systemd units,
-#    generates secrets, prints the SSH command and a one-time bootstrap token)
-curl -fsSL https://get.<domain>/install | ssh root@<ip> bash
+# 1. on the fresh VPS, one line (installs pinned Bun 1.5.0, cloudflared,
+#    the release agent, and systemd units)
+curl -fsSL https://rifaldhiaw.github.io/Bunstation/install.sh | ssh root@<ip> bash
 
 # 2. from the dev's PC, open the dashboard through an SSH tunnel
 ssh -N -L 7777:127.0.0.1:7777 root@<ip>
 open http://127.0.0.1:7777
 ```
 
-The agent binds two loopback ports: `7777` for the dashboard and
-management API, and `7778` for the webhook + deploy API. The SSH tunnel
+The installer is built as `scripts/install.sh` and deployed with the
+landing page on GitHub Pages; the GitHub Release workflow publishes the
+agent AOT files for Linux x64 and arm64 with `SHA256SUMS`. It is
+idempotent, keeps an existing `/etc/bunstation/agent.env`, and accepts
+`BUNSTATION_RELEASE`, `BUNSTATION_WEBHOOK_SECRET` and
+`BUNSTATION_GITHUB_TOKEN` from the environment. The agent binds two
+loopback ports: `7777` for the dashboard and management API, and `7778`
+for the webhook + deploy API. The SSH tunnel
 (`ssh -N -L 7777:127.0.0.1:7777 root@<ip>`) reaches the dashboard, so the
 SSH key is the authentication; the only public surface is
-`hooks.<domain>` through `cloudflared`, which forwards to `7778` and only
+`hooks.<zone>` through `cloudflared`, which forwards to `7778` and only
 serves `/github` and `/api/v1/deploy*`. No public control plane, no
-signup, no TLS certificate needed for the dashboard. The installer is
-idempotent and accepts flags such as `--cloudflared`, `--bun <version>`,
-`--no-firewall`.
+signup, no TLS certificate needed for the dashboard, and no bootstrap
+token yet.
 
 Dashboard pages: system overview (CPU/memory/disk, Bun versions),
 apps (add from repo, auto-create webhook via GitHub API), environments
@@ -423,9 +438,11 @@ only mode built so far:
   finds the zone, creates or reuses the `bunstation-<zone>` tunnel
   (`config_src: "cloudflare"`), stores the API token and tunnel token
   encrypted (AES-256-GCM with `<dataDir>/secrets.key`, 0600), starts
-  `cloudflared tunnel --no-autoupdate run --token …` as a local child
-  process, and manages the tunnel through the API: it pushes ingress
-  rules (`<app>.<zone>` and `<app>-staging.<zone>` →
+  `cloudflared tunnel --no-autoupdate run --token …` as a child process
+  on dev machines or as the systemd unit `bunstation-cloudflared.service`
+  (token in `/etc/bunstation/cloudflared.env`, 0600) on a VPS, and
+  manages the tunnel through the API: it pushes ingress rules
+  (`<app>.<zone>`, `<app>-staging.<zone>` and `hooks.<zone>` →
   `http://127.0.0.1:<port>`, plus a `http_status:404` catch-all) and
   creates a proxied CNAME to `<tunnel-id>.cfargotunnel.com` per
   hostname. Hostnames stay one level under the zone (`<app>.<zone>` for
@@ -435,10 +452,11 @@ only mode built so far:
   webhook at `/github` and the deploy API at `/api/v1/deploy`; `hooks`
   is reserved as an app name. Adding or removing an app resyncs ingress
   and DNS; sync is idempotent and fails clearly when an existing DNS
-  record for a hostname does not match. Disconnect stops the local
-  cloudflared and forgets the stored tokens; the tunnel and DNS records
-  stay in Cloudflare. On the VPS, `cloudflared.service` replaces the
-  child process.
+  record for a hostname does not match. Disconnect stops (and on systemd
+  disables and removes) the tunnel unit, deletes its token file, and
+  forgets the stored tokens; the tunnel and DNS records stay in
+  Cloudflare. The agent leaves the tunnel and app units running when it
+  restarts.
 - **Token mode (later).** The dev creates a tunnel in the Cloudflare Zero
   Trust dashboard and pastes its token; the wrapper runs
   `cloudflared tunnel run --token …`, and hostname rules then live in
@@ -474,8 +492,9 @@ hostname routing come later, once the tunnel path is solid.
   storage is a post-MVP option.
 - `Bun.cron()` inside the agent drives scheduled snapshots, release
   pruning and cleanup. Restore is: stop app → replace DB → start app.
-- Back up the wrapper's own DB and `/var/lib/<app>/env/*.env` (encrypted at
-  rest) the same way.
+- Back up the agent's own DB and
+  `/var/lib/bunstation/apps/<app>/env/*.env` (encrypted at rest) the same
+  way.
 - SQLite is the only datastore in the MVP: no Postgres, Redis, or addon
   catalog. Apps that need an external service can point at one via env
   vars; managed addons come later.
@@ -488,10 +507,11 @@ hostname routing come later, once the tunnel path is solid.
   webhook and deploy API (the only paths routed publicly by the tunnel).
   Cloudflare API and tunnel tokens are encrypted at rest with the agent's
   `secrets.key` (AES-256-GCM, 0600) and never returned by the API.
-- Builds run as `wrapper-builder`; each app runs as its own unprivileged
-  `app-<name>` user with `ProtectSystem=strict`, `ProtectHome=yes`,
-  `NoNewPrivileges=yes`, `PrivateTmp=yes`, write access only to its
-  `DATA_DIR`, and cgroup memory/CPU caps.
+- Builds run as root in the prototype (a separate `builder` user is not
+  built yet); each app runs as its own unprivileged `app-<name>` user in
+  a systemd unit with `ProtectSystem=strict`, `ProtectHome=yes`,
+  `NoNewPrivileges=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, write
+  access only to its `DATA_DIR`, and cgroup memory/CPU caps.
 - Env files are 0600 root-owned; systemd reads them before dropping
   privileges. Release dirs are root-owned and read-only to the app.
 - Anyone who can push to a connected repo — or holds a deploy token —
@@ -500,7 +520,7 @@ hostname routing come later, once the tunnel path is solid.
   scoped to an app, a ref prefix, staging, and the deploy action only;
   they are shown once, stored hashed (SHA-256; 256-bit random tokens),
   and revocable. The webhook HMAC secret and GitHub token are
-  stored encrypted (AES-GCM with `/var/lib/wrapper/secrets.key`, 0600);
+  stored encrypted (AES-GCM with `/var/lib/bunstation/secrets.key`, 0600);
   only the bootstrap token's hash is stored.
 - Firewall defaults to 22 only.
 
@@ -513,18 +533,19 @@ hostname routing come later, once the tunnel path is solid.
    env injection (and whether `.env` autoload must be disabled), a type
    error failing the build, a second Bun version refusing the old program
    file, assets via `--asset` vs on-disk files, and RSS/startup numbers.
-2. **M1 agent + installer.** Installer, pinned Bun, control DB, app +
-   environment model, build/activate/rollback, generated systemd units,
-   deploy logs, dashboard/API on loopback, SSH tunnel flow, manual deploy
-   button.
+2. **M1 agent + installer.** Built in the prototype: installer script,
+   pinned Bun, control DB, app + environment model,
+   build/activate/rollback, generated systemd units for the agent, app
+   environments and cloudflared, deploy logs, dashboard/API on loopback,
+   SSH tunnel manual flow, manual deploy button.
 3. **M2 push-to-deploy.** GitHub webhook (`main` → staging),
    promote/rollback staging-tested releases to production from the
    dashboard, deploy API + tokens for staging CI, queue/supersede,
    private repo download.
-4. **M3 tunnel + domains.** Cloudflare Tunnel API mode (prototype in
-   place: connect with token + zone, local `cloudflared`, per-app
-   hostnames), token mode, systemd `cloudflared.service` on the VPS,
-   custom domains, env var editor, SQLite snapshots/restore.
+4. **M3 tunnel + domains.** Cloudflare Tunnel API mode is built (connect
+   with token + zone, per-app hostnames, `hooks.<zone>`, systemd
+   `bunstation-cloudflared.service` on a VPS); token mode, custom
+   domains, env var editor, SQLite snapshots/restore remain.
 5. **M4 polish.** Runtime upgrade rollout, retention/GC, notifications,
    then blue-green prod deploys as the first post-MVP feature.
 

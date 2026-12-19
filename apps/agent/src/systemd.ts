@@ -1,0 +1,380 @@
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import type { AppWithEnvironments, EnvironmentName } from "@bunstation/shared";
+import type { Cloudflared } from "./cloudflared.ts";
+import {
+  buildAppEnv,
+  type RunSpec,
+  type Supervisor,
+  type SupervisorContext,
+} from "./supervisor.ts";
+
+export interface CommandResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export type SystemCommand = (
+  argv: string[],
+  options?: { timeoutMs?: number },
+) => CommandResult;
+
+export function runSystemCommand(
+  argv: string[],
+  options: { timeoutMs?: number } = {},
+): CommandResult {
+  try {
+    const result = Bun.spawnSync({
+      cmd: argv,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: options.timeoutMs ?? 60000,
+    });
+    return {
+      code: result.exitCode ?? 1,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  } catch (error) {
+    return { code: 127, stdout: "", stderr: errorMessage(error) };
+  }
+}
+
+export interface SystemdSupervisorOptions {
+  unitDir?: string;
+  dataDir?: string;
+  run?: SystemCommand;
+}
+
+export class SystemdSupervisor implements Supervisor {
+  private readonly unitDir: string;
+  private readonly dataDir: string;
+  private readonly run: SystemCommand;
+  private readonly units = new Map<string, string>();
+
+  constructor(options: SystemdSupervisorOptions = {}) {
+    this.unitDir = options.unitDir ?? "/etc/systemd/system";
+    this.dataDir = options.dataDir ?? "/var/lib/bunstation";
+    this.run = options.run ?? runSystemCommand;
+  }
+
+  async start(spec: RunSpec, context: SupervisorContext): Promise<void> {
+    const log = context.log;
+    const user = appUserName(spec.app.name);
+    const unitName = appUnitName(spec.app.name, spec.environment.name);
+    const unitPath = join(this.unitDir, unitName);
+    const envFile = join(spec.envDir, `${spec.environment.name}.env`);
+
+    mkdirSync(spec.dataDir, { recursive: true });
+    mkdirSync(spec.envDir, { recursive: true });
+    mkdirSync(this.unitDir, { recursive: true });
+
+    if (this.run(["id", "-u", user]).code !== 0) {
+      runOrThrow(
+        this.run,
+        [
+          "useradd",
+          "--system",
+          "--user-group",
+          "--no-create-home",
+          "--home-dir",
+          spec.dataDir,
+          "--shell",
+          "/usr/sbin/nologin",
+          user,
+        ],
+        `create user ${user}`,
+      );
+    }
+    runOrThrow(
+      this.run,
+      ["chown", "-R", `${user}:${user}`, spec.dataDir],
+      `chown ${spec.dataDir}`,
+    );
+
+    writeFileAtomic(envFile, formatEnvFile(buildAppEnv(spec)), 0o600);
+    writeFileAtomic(unitPath, buildAppUnit(spec, user, envFile), 0o644);
+    this.units.set(keyOf(spec.app.id, spec.environment.name), unitName);
+
+    runOrThrow(
+      this.run,
+      ["systemctl", "daemon-reload"],
+      "systemctl daemon-reload",
+    );
+    runOrThrow(
+      this.run,
+      ["systemctl", "enable", unitName],
+      `systemctl enable ${unitName}`,
+    );
+    runOrThrow(
+      this.run,
+      ["systemctl", "restart", unitName],
+      `systemctl restart ${unitName}`,
+    );
+    log(
+      `SYSTEMD SUPERVISOR: started ${spec.app.name}/${spec.environment.name} release ${spec.release.id} on 127.0.0.1:${spec.port} as ${unitName}`,
+    );
+  }
+
+  async stop(appId: string, environment: EnvironmentName): Promise<void> {
+    const key = keyOf(appId, environment);
+    const unitName = this.units.get(key);
+    if (unitName === undefined) return;
+    this.units.delete(key);
+    this.run(["systemctl", "disable", "--now", unitName], { timeoutMs: 30000 });
+  }
+
+  async stopAll(): Promise<void> {
+    // systemd owns the app units; leave them running when the agent restarts.
+  }
+
+  async cleanupApp(app: AppWithEnvironments): Promise<void> {
+    let changed = false;
+    for (const environment of app.environments) {
+      const unitName = appUnitName(app.name, environment.name);
+      this.units.delete(keyOf(app.id, environment.name));
+      this.run(["systemctl", "disable", "--now", unitName], {
+        timeoutMs: 30000,
+      });
+      const unitPath = join(this.unitDir, unitName);
+      const envFile = join(
+        this.dataDir,
+        "apps",
+        app.name,
+        "env",
+        `${environment.name}.env`,
+      );
+      if (existsSync(unitPath)) {
+        rmSync(unitPath, { force: true });
+        changed = true;
+      }
+      if (existsSync(envFile)) {
+        rmSync(envFile, { force: true });
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.run(["systemctl", "daemon-reload"], { timeoutMs: 30000 });
+    }
+  }
+}
+
+export interface SystemdCloudflaredOptions {
+  path?: string;
+  unitDir?: string;
+  envFile?: string;
+  unitName?: string;
+  log?: (line: string) => void;
+  run?: SystemCommand;
+}
+
+export class SystemdCloudflared implements Cloudflared {
+  private readonly path: string;
+  private readonly unitDir: string;
+  private readonly envFile: string;
+  private readonly unitName: string;
+  private readonly log: (line: string) => void;
+  private readonly run: SystemCommand;
+  private lastError: string | null = null;
+
+  constructor(options: SystemdCloudflaredOptions = {}) {
+    this.path = options.path ?? "/usr/local/bin/cloudflared";
+    this.unitDir = options.unitDir ?? "/etc/systemd/system";
+    this.envFile = options.envFile ?? "/etc/bunstation/cloudflared.env";
+    this.unitName = options.unitName ?? "bunstation-cloudflared.service";
+    this.log = options.log ?? (() => {});
+    this.run = options.run ?? runSystemCommand;
+  }
+
+  get running(): boolean {
+    return this.isActive();
+  }
+
+  get error(): string | null {
+    return this.lastError;
+  }
+
+  start(token: string): void {
+    try {
+      const envContent = `TUNNEL_TOKEN=${quoteEnvValue(token)}\n`;
+      const unitPath = join(this.unitDir, this.unitName);
+      const unitContent = buildTunnelUnit(this.path, this.envFile);
+      mkdirSync(dirname(this.envFile), { recursive: true });
+      mkdirSync(this.unitDir, { recursive: true });
+
+      const envChanged =
+        !existsSync(this.envFile) ||
+        readFileSync(this.envFile, "utf8") !== envContent;
+      const unitChanged =
+        !existsSync(unitPath) || readFileSync(unitPath, "utf8") !== unitContent;
+
+      if (envChanged) writeFileAtomic(this.envFile, envContent, 0o600);
+      if (unitChanged) writeFileAtomic(unitPath, unitContent, 0o644);
+      if (unitChanged) {
+        runOrThrow(
+          this.run,
+          ["systemctl", "daemon-reload"],
+          "systemctl daemon-reload",
+        );
+      }
+      if (envChanged || unitChanged || !this.isActive()) {
+        runOrThrow(
+          this.run,
+          ["systemctl", "enable", this.unitName],
+          `systemctl enable ${this.unitName}`,
+        );
+        runOrThrow(
+          this.run,
+          ["systemctl", "restart", this.unitName],
+          `systemctl restart ${this.unitName}`,
+        );
+      }
+      this.lastError = null;
+    } catch (error) {
+      this.lastError = errorMessage(error);
+      this.log(`[cloudflared] failed to start: ${this.lastError}`);
+    }
+  }
+
+  async stop(): Promise<void> {
+    const unitPath = join(this.unitDir, this.unitName);
+    this.run(["systemctl", "disable", "--now", this.unitName], {
+      timeoutMs: 30000,
+    });
+    rmSync(this.envFile, { force: true });
+    rmSync(unitPath, { force: true });
+    this.run(["systemctl", "daemon-reload"], { timeoutMs: 30000 });
+    this.lastError = null;
+  }
+
+  async shutdown(): Promise<void> {
+    // Keep the tunnel unit running while the agent restarts.
+  }
+
+  private isActive(): boolean {
+    return (
+      this.run(["systemctl", "is-active", "--quiet", this.unitName], {
+        timeoutMs: 15000,
+      }).code === 0
+    );
+  }
+}
+
+export function appUserName(appName: string): string {
+  const name = `app-${appName}`;
+  if (name.length <= 32) return name;
+  const hash = createHash("sha256").update(appName).digest("hex").slice(0, 8);
+  return `app-${appName.slice(0, 19)}-${hash}`;
+}
+
+export function appUnitName(
+  appName: string,
+  environment: EnvironmentName,
+): string {
+  return `bunstation-app-${appName}-${environment}.service`;
+}
+
+function buildAppUnit(spec: RunSpec, user: string, envFile: string): string {
+  return `[Unit]
+Description=Bunstation ${spec.app.name} (${spec.environment.name})
+After=network.target
+
+[Service]
+User=${user}
+Group=${user}
+WorkingDirectory=${quoteExecArg(spec.dataDir)}
+EnvironmentFile=${quoteExecArg(envFile)}
+ExecStart=${quoteExecArg(spec.bunPath)} --aot-program-file ${quoteExecArg(spec.release.artifactPath)}
+Restart=always
+RestartSec=1
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=${quoteExecArg(spec.dataDir)}
+MemoryMax=256M
+CPUQuota=50%
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
+`;
+}
+
+function buildTunnelUnit(path: string, envFile: string): string {
+  return `[Unit]
+Description=Bunstation Cloudflare Tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=${quoteExecArg(envFile)}
+ExecStart=${quoteExecArg(path)} tunnel --no-autoupdate run --token \${TUNNEL_TOKEN}
+Restart=always
+RestartSec=1
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
+`;
+}
+
+function formatEnvFile(env: Record<string, string>): string {
+  return `${Object.entries(env)
+    .map(([key, value]) => `${key}=${quoteEnvValue(value)}`)
+    .join("\n")}\n`;
+}
+
+function quoteEnvValue(value: string): string {
+  if (/[\s"'\\]/.test(value)) {
+    return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  }
+  return value;
+}
+
+function quoteExecArg(value: string): string {
+  if (/[\s"']/.test(value)) {
+    return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  }
+  return value;
+}
+
+function writeFileAtomic(path: string, content: string, mode: number): void {
+  writeFileSync(path, content, { mode });
+  chmodSync(path, mode);
+}
+
+function runOrThrow(
+  run: SystemCommand,
+  argv: string[],
+  label: string,
+): CommandResult {
+  const result = run(argv, { timeoutMs: 30000 });
+  if (result.code !== 0) {
+    const detail = (result.stderr || result.stdout).trim();
+    throw new Error(
+      `${label} failed${detail === "" ? ` with exit code ${result.code}` : `: ${detail}`}`,
+    );
+  }
+  return result;
+}
+
+function keyOf(appId: string, environment: EnvironmentName): string {
+  return `${appId}:${environment}`;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

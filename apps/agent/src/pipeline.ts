@@ -17,7 +17,7 @@ import type {
   DeployRunner,
 } from "./deploy-queue.ts";
 import { newId, nowIso } from "./ids.ts";
-import { appPaths } from "./paths.ts";
+import { appPaths, type AppPaths } from "./paths.ts";
 import type { ReleaseService } from "./releases.ts";
 import type { SourceFetcher } from "./source.ts";
 import type { RunSpec, Supervisor } from "./supervisor.ts";
@@ -85,7 +85,7 @@ export class DeployPipeline implements DeployRunner {
       log(
         `using existing release ${release.id} without a build (${deployment.trigger})`,
       );
-      await this.activate(app, environment, release, paths.dataDir, context);
+      await this.activate(app, environment, release, paths, context);
       log(
         `deploy ${deployment.id} is live on 127.0.0.1:${environment.port}${app.healthPath}`,
       );
@@ -197,7 +197,7 @@ export class DeployPipeline implements DeployRunner {
         `release ${release.id} built: ${formatBytes(artifactBytes)} in ${buildMs} ms`,
       );
 
-      await this.activate(app, environment, release, paths.dataDir, context);
+      await this.activate(app, environment, release, paths, context);
       log(
         `deploy ${deployment.id} is live on 127.0.0.1:${environment.port}${app.healthPath}`,
       );
@@ -248,7 +248,7 @@ export class DeployPipeline implements DeployRunner {
     app: App,
     environment: Environment,
     release: Release,
-    dataDir: string,
+    paths: AppPaths,
     context: DeployContext,
   ): Promise<void> {
     const previous =
@@ -260,7 +260,8 @@ export class DeployPipeline implements DeployRunner {
       environment,
       release: candidate,
       port: environment.port,
-      dataDir,
+      dataDir: paths.dataDir,
+      envDir: paths.envDir,
       bunPath: this.options.bunPath,
     });
 
