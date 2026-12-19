@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import type { CreateAppInput } from "@bunstation/api";
 import type { AppWithEnvironments } from "@bunstation/shared";
 import { api } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
@@ -41,7 +42,7 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
     setBusy(true);
     setError(null);
 
-    const input: Record<string, unknown> = {
+    const input: CreateAppInput = {
       name: name.trim(),
       repoUrl: repoUrl.trim(),
     };

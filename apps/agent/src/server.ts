@@ -24,6 +24,7 @@ import {
 } from "./http.ts";
 import { LogService } from "./logs.ts";
 import { ReleaseService } from "./releases.ts";
+import { API_PREFIX, buildOpenApiHandler } from "./rpc.ts";
 import { SecretBox } from "./secrets.ts";
 import { SnapshotsService } from "./snapshots.ts";
 import {
@@ -149,6 +150,7 @@ export function createServers(
 ): AgentServers {
   const managementRouter = buildManagementRouter(config, core);
   const deployRouter = buildDeployRouter(core, config);
+  const apiHandler = buildOpenApiHandler(core);
   const development =
     config.uiDev === true ? { hmr: true, console: true } : false;
 
@@ -158,7 +160,14 @@ export function createServers(
     development,
     maxRequestBodySize: 1024 * 1024,
     routes: {
-      "/api/*": (request) => managementRouter.handle(request),
+      "/api/*": async (request) => {
+        const { matched, response } = await apiHandler.handle(request, {
+          prefix: API_PREFIX,
+          context: {},
+        });
+        if (matched) return response;
+        return managementRouter.handle(request);
+      },
       "/*": uiIndex,
     },
     fetch: (request) => managementRouter.handle(request),
@@ -185,10 +194,6 @@ export function createServers(
 function buildManagementRouter(config: AgentConfig, core: AgentCore): Router {
   const router = new Router();
 
-  router.add("GET", "/api/v1/health", () =>
-    jsonResponse({ ok: true, name: AGENT_NAME, version: AGENT_VERSION }),
-  );
-
   router.add("GET", "/api/v1/meta", () =>
     jsonResponse({
       name: AGENT_NAME,
@@ -200,17 +205,6 @@ function buildManagementRouter(config: AgentConfig, core: AgentCore): Router {
       deployPort: config.publicPort,
     }),
   );
-
-  router.add("GET", "/api/v1/apps", () =>
-    jsonResponse({ apps: core.apps.list() }),
-  );
-
-  router.add("POST", "/api/v1/apps", async (request) => {
-    const body = await readJson(request);
-    const app = core.apps.create(body);
-    await core.cloudflare.trySync();
-    return jsonResponse({ app }, 201);
-  });
 
   router.add("GET", "/api/v1/apps/:appId", (_request, params) =>
     jsonResponse({ app: core.apps.get(params.appId!) }),

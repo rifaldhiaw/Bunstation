@@ -1,3 +1,5 @@
+import type { ApiContractClient, CreateAppInput } from "@bunstation/api";
+import { contract, parseApiErrorBody } from "@bunstation/api";
 import type {
   AppEnv,
   AppWithEnvironments,
@@ -10,6 +12,9 @@ import type {
   SnapshotRestoreResult,
   VersionInfo,
 } from "@bunstation/shared";
+import { createORPCClient, ORPCError } from "@orpc/client";
+import type { JsonifiedClient } from "@orpc/openapi";
+import { OpenAPILink } from "@orpc/openapi/fetch";
 
 export interface Meta {
   name: string;
@@ -90,6 +95,30 @@ export class ApiError extends Error {
   }
 }
 
+const client: JsonifiedClient<ApiContractClient> = createORPCClient(
+  new OpenAPILink(contract, {
+    url: "/api/v1",
+    errorResponseBodyDecoder: (body, _response, defaultError) => {
+      const parsed = parseApiErrorBody(body);
+      if (parsed !== null) {
+        return new ORPCError(parsed.code, { message: parsed.message });
+      }
+      return defaultError();
+    },
+  }),
+);
+
+async function call<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error instanceof ORPCError) {
+      throw new ApiError(error.message, 0, error.code);
+    }
+    throw error;
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body !== undefined && !headers.has("content-type")) {
@@ -138,13 +167,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   meta: () => request<Meta>("/api/v1/meta"),
 
-  apps: () => request<AppsResponse>("/api/v1/apps"),
+  apps: () => call(() => client.apps.list()),
 
-  createApp: (input: Record<string, unknown>) =>
-    request<AppResponse>("/api/v1/apps", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
+  createApp: (input: CreateAppInput) => call(() => client.apps.create(input)),
 
   deleteApp: (appId: string) =>
     request<void>(`/api/v1/apps/${encodeURIComponent(appId)}`, {

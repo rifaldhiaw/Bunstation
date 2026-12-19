@@ -31,6 +31,13 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 - [x] Deploy API and deploy tokens scoped to one app, a ref prefix,
       staging only, stored hashed (`deploy-tokens.ts`, `/api/v1/deploy`).
 - [x] Deploy logs stored in SQLite and shown in the dashboard.
+- [x] oRPC v2 spike: contract-first REST contract in `packages/api` for
+      `GET /api/v1/health`, `GET /api/v1/apps` and `POST /api/v1/apps`;
+      served through `OpenAPIHandler` inside the existing `/api/*` route
+      with the same REST paths, statuses, JSON error envelope and 405s;
+      the dashboard calls apps list/create through a typed `OpenAPILink`
+      client (oRPC 2.0.0-beta.55 pinned, type-only schemas so validation
+      stays in the services).
 
 ### Data and config
 
@@ -94,7 +101,9 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 ### Next on the bench (landing page order)
 
 - [ ] Live log streaming over SSE while a deploy runs; the dashboard
-      polls every ~1.3 s today (design "Finish", dashboard SSE).
+      polls every ~1.3 s today (design "Finish", dashboard SSE). After
+      the oRPC migration this can use `AsyncIteratorObject` for typed SSE
+      with resume and keep-alive.
 - [ ] Automatic GitHub webhook setup via the GitHub API when an app is
       added and removed, instead of adding the webhook by hand.
 - [ ] Blue-green production deploys: two units and ports per
@@ -104,6 +113,14 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Roadmap leftovers
 
+- [ ] Finish the oRPC v2 migration: move the remaining management and
+      deploy API endpoints into the `packages/api` contract and point the
+      dashboard's remaining `api.ts` wrappers at the typed client (the
+      spike already covers health and apps list/create). Measured in the
+      spike: AOT 5.9 MB from 3.5 MB and dashboard JS 0.31 MB from
+      0.27 MB; adding Zod schemas would add roughly 0.7 MB more, so keep
+      type-only contracts and service validation unless validation moves
+      to schemas.
 - [ ] Cloudflare Tunnel token mode: paste a tunnel token created in the
       Zero Trust dashboard; hostname rules live in Cloudflare (design
       "Domains and Cloudflare Tunnel", M3 remaining).

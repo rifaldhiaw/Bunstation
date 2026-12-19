@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@bunstation/shared": "workspace:*"
+    "@bunstation/api": "workspace:*",
+    "@bunstation/shared": "workspace:*",
+    "@orpc/client": "2.0.0-beta.55",
+    "@orpc/openapi": "2.0.0-beta.55",
+    "@orpc/server": "2.0.0-beta.55"
   }
 }
