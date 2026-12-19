@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import type {
+  AppEnv,
   AppWithEnvironments,
   CloudflareStatus,
   Deployment,
   DeployTokenMeta,
+  EnvVar,
   VersionInfo,
 } from "@bunstation/shared";
 import { openDatabase } from "../src/db.ts";
@@ -762,5 +764,77 @@ describe("deploy API", () => {
     });
     expect(badRef.status).toBe(400);
     expect(badRef.body.error.code).toBe("INVALID_REF");
+  });
+});
+
+describe("Env API", () => {
+  test("reads and saves env vars per environment", async () => {
+    const app = await createApp();
+
+    const empty = await request<{ env: AppEnv }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/env`,
+    );
+    expect(empty.status).toBe(200);
+    expect(empty.body.env).toEqual({ staging: [], production: [] });
+
+    const saved = await request<{ vars: EnvVar[]; applied: boolean }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/staging/env`,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          vars: [
+            { key: "LOG_LEVEL", value: "debug" },
+            { key: "API_KEY", value: "value-1" },
+          ],
+        }),
+      },
+    );
+    expect(saved.status).toBe(200);
+    expect(saved.body.applied).toBe(false);
+    expect(saved.body.vars).toEqual([
+      { key: "API_KEY", value: "value-1" },
+      { key: "LOG_LEVEL", value: "debug" },
+    ]);
+
+    const env = await request<{ env: AppEnv }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/env`,
+    );
+    expect(env.body.env.staging).toEqual(saved.body.vars);
+    expect(env.body.env.production).toEqual([]);
+
+    const prod = await request<{ vars: EnvVar[]; applied: boolean }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/production/env`,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          vars: [{ key: "API_KEY", value: "prod-value" }],
+        }),
+      },
+    );
+    expect(prod.status).toBe(200);
+    expect(prod.body.applied).toBe(false);
+    expect(prod.body.vars).toEqual([{ key: "API_KEY", value: "prod-value" }]);
+
+    const updated = await request<{ env: AppEnv }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/env`,
+    );
+    expect(updated.body.env.staging).toEqual(saved.body.vars);
+    expect(updated.body.env.production).toEqual(prod.body.vars);
+
+    const reserved = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/staging/env`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ vars: [{ key: "PORT", value: "1234" }] }),
+      },
+    );
+    expect(reserved.status).toBe(400);
+    expect(reserved.body.error.code).toBe("RESERVED_ENV_KEY");
   });
 });

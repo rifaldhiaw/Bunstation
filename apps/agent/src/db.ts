@@ -84,6 +84,15 @@ const SCHEMA: string[] = [
     last_sync_at TEXT,
     last_sync_error TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS env_vars (
+    app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    environment TEXT NOT NULL CHECK (environment IN ('staging', 'production')),
+    key TEXT NOT NULL,
+    value_encrypted TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (app_id, environment, key)
+  )`,
 ];
 
 export function openDatabase(path: string): Database {

@@ -18,6 +18,10 @@ export interface DeployRunResult {
 
 export interface DeployRunner {
   run(deployment: Deployment, context: DeployContext): Promise<DeployRunResult>;
+  applyEnvChange?(
+    appId: string,
+    environment: EnvironmentName,
+  ): Promise<boolean>;
 }
 
 export interface EnqueueDeployInput {

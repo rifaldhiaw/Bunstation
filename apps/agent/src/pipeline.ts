@@ -7,7 +7,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
-import type { App, Deployment, Environment, Release } from "@bunstation/shared";
+import type {
+  App,
+  Deployment,
+  Environment,
+  EnvironmentName,
+  Release,
+} from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
 import { resolveEntry } from "./build-config.ts";
 import { runCommand } from "./command-runner.ts";
@@ -16,6 +22,7 @@ import type {
   DeployRunResult,
   DeployRunner,
 } from "./deploy-queue.ts";
+import type { EnvVarsService } from "./env-vars.ts";
 import { newId, nowIso } from "./ids.ts";
 import { appPaths, type AppPaths } from "./paths.ts";
 import type { ReleaseService } from "./releases.ts";
@@ -26,6 +33,7 @@ export interface DeployPipelineDeps {
   db: Database;
   apps: AppService;
   releases: ReleaseService;
+  envs?: EnvVarsService;
 }
 
 export interface DeployPipelineOptions {
@@ -207,6 +215,56 @@ export class DeployPipeline implements DeployRunner {
     }
   }
 
+  async applyEnvChange(
+    appId: string,
+    environment: EnvironmentName,
+  ): Promise<boolean> {
+    const app = this.deps.apps.findById(appId);
+    if (!app) throw new Error(`App not found: ${appId}`);
+    const env = this.deps.apps.findEnvironment(appId, environment);
+    if (!env) throw new Error(`Environment not found: ${environment}`);
+    if (env.releaseId === null) return false;
+    const release = this.deps.releases.get(env.releaseId);
+    if (!release) throw new Error(`Release not found: ${env.releaseId}`);
+
+    const paths = appPaths(this.options.dataDir, app.name);
+    const log = (line: string): void => {
+      console.log(`[env ${app.name}/${environment}] ${line}`);
+    };
+    const signal = new AbortController().signal;
+    await this.options.supervisor.start(
+      {
+        app,
+        environment: env,
+        release,
+        port: env.port,
+        dataDir: paths.dataDir,
+        envDir: paths.envDir,
+        bunPath: this.options.bunPath,
+        extraEnv: this.extraEnvFor(app.id, environment),
+      },
+      { log, signal },
+    );
+    await waitForHealth({
+      port: env.port,
+      path: app.healthPath,
+      timeoutMs: this.healthTimeoutMs,
+      pollMs: this.healthPollMs,
+      signal,
+    });
+    log(
+      `restarted release ${release.id} with updated env on 127.0.0.1:${env.port}${app.healthPath}`,
+    );
+    return true;
+  }
+
+  private extraEnvFor(
+    appId: string,
+    environment: EnvironmentName,
+  ): Record<string, string> {
+    return this.deps.envs?.valuesFor(appId, environment) ?? {};
+  }
+
   private async installDependencies(
     buildRoot: string,
     workspace: string,
@@ -263,6 +321,7 @@ export class DeployPipeline implements DeployRunner {
       dataDir: paths.dataDir,
       envDir: paths.envDir,
       bunPath: this.options.bunPath,
+      extraEnv: this.extraEnvFor(app.id, environment.name),
     });
 
     try {

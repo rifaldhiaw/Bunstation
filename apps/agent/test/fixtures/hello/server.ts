@@ -15,6 +15,7 @@ const server = Bun.serve({
       dataDir: process.env.DATA_DIR ?? null,
       gitSha: process.env.GIT_SHA ?? null,
       releaseId: process.env.RELEASE_ID ?? null,
+      custom: process.env.CUSTOM_KEY ?? null,
       bunVersion: process.versions.bun,
     });
   },

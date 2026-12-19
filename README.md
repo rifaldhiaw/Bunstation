@@ -49,6 +49,15 @@ Working today:
   an app stops and disables its units and removes their unit and env
   files; release files and app data stay on disk. Dev machines use local
   child processes instead.
+- **Env vars:** per app and environment (`staging` / `production`) in
+  the dashboard. Values are encrypted at rest with `secrets.key`,
+  injected into the systemd env file (0600) or local child process, and
+  returned only through the loopback management API. `PORT`, `HOST`,
+  `DATA_DIR`, `APP_NAME`, `APP_ENV`, `GIT_SHA`, `RELEASE_ID`,
+  `NODE_ENV`, `HOME` and `PATH` are reserved. Saving env vars for a live
+  environment rewrites its env file and restarts the release; if the
+  health check fails, the previous env is restored and the environment
+  restarts with it.
 - **Installer, CI and releases:** `scripts/install.sh` installs pinned
   Bun 1.5.0, cloudflared, the release AOT program file and
   `bunstation.service` on a systemd Linux VPS. GitHub Actions runs checks
@@ -79,7 +88,7 @@ Working today:
   and shown in the dashboard; active deploys poll while they run.
 
 Not yet built: SSH tunnel helper, Cloudflare token mode and custom
-domains, runtime upgrades, per-app env var editor and secrets, blue-green
+domains, runtime upgrades, separate per-env secret files, blue-green
 deploys, release pruning, automatic GitHub webhook creation (add the
 webhook by hand for now), builder user separation (builds run as root in
 the prototype), and live log streaming (polling for now).
@@ -164,7 +173,7 @@ dashboard, so there is no UI directory or UI build step on the VPS.
 Open `http://127.0.0.1:7777/` on your machine, or through
 `ssh -N -L 7777:127.0.0.1:7777 root@<vps>` on a VPS. The agent prints
 where the dashboard comes from, where the DB lives, and whether the
-GitHub webhook is configured. `bun run build` measured 3.3 MB and about
+GitHub webhook is configured. `bun run build` measured 3.4 MB and about
 170 ms with React, the dashboard and its fonts included.
 
 | Variable                        | Default            | Meaning                                                                                          |
@@ -313,8 +322,9 @@ Trust dashboard), custom domains and wildcard hostnames come later.
   environment and return 2xx on the app's `healthPath`.
 - Possible env vars at runtime: `PORT`, `HOST=127.0.0.1`,
   `NODE_ENV=production`, `APP_NAME`, `APP_ENV`, `DATA_DIR` (the only
-  persistent data directory), `GIT_SHA`, `RELEASE_ID`. Per-app env vars
-  come later.
+  persistent data directory), `GIT_SHA`, `RELEASE_ID`, `HOME`, `PATH`
+  and the app's stored env vars. The first ten are reserved and set by
+  Bunstation; the dashboard edits the stored vars per environment.
 - Compiled program files do not autoload `.env`; use the environment.
 - The compiled artifact, manifest and data live under
   `<BUNSTATION_DATA_DIR>/apps/<app>/releases/<releaseId>/` and
@@ -331,28 +341,30 @@ Management API (`127.0.0.1:7777`, no auth; SSH tunnel is the auth). It
 also serves the built dashboard for non-`/api/` GETs when
 `apps/ui/dist/index.html` exists.
 
-| Method   | Path                                                | Purpose                                                                                                    |
-| -------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `GET`    | `/api/v1/health`                                    | health                                                                                                     |
-| `GET`    | `/api/v1/meta`                                      | agent version, Bun version, data dir, ports                                                                |
-| `GET`    | `/api/v1/apps`                                      | list apps with environments and ports                                                                      |
-| `POST`   | `/api/v1/apps`                                      | create app (`name`, `repoUrl`; optional `rootDirectory`, `entry`, `healthPath`, `stagingBranch`)           |
-| `GET`    | `/api/v1/apps/:appId`                               | get app with environments and ports                                                                        |
-| `DELETE` | `/api/v1/apps/:appId`                               | delete app and cascade DB rows                                                                             |
-| `GET`    | `/api/v1/apps/:appId/versions`                      | releases with staging/production live and current flags                                                    |
-| `POST`   | `/api/v1/apps/:appId/promote`                       | promote the staging release to production (`releaseId` optional); an older prod-live release is a rollback |
-| `POST`   | `/api/v1/apps/:appId/deploy-tokens`                 | create a staging deploy token (`label`, `refPrefix` optional)                                              |
-| `GET`    | `/api/v1/apps/:appId/deploy-tokens`                 | list tokens (no secrets)                                                                                   |
-| `DELETE` | `/api/v1/deploy-tokens/:tokenId`                    | revoke token                                                                                               |
-| `GET`    | `/api/v1/apps/:appId/deployments`                   | list deployments (`?environment=` optional)                                                                |
-| `POST`   | `/api/v1/apps/:appId/environments/:env/deployments` | manual deploy from a commit (`ref`, `sha`)                                                                 |
-| `GET`    | `/api/v1/deployments`                               | recent deployments across all apps                                                                         |
-| `GET`    | `/api/v1/deployments/:id`                           | get deployment                                                                                             |
-| `GET`    | `/api/v1/deployments/:id/logs`                      | last 2000 deploy log lines                                                                                 |
-| `GET`    | `/api/v1/cloudflare`                                | Cloudflare connection status, hostnames, connector state, last sync                                        |
-| `POST`   | `/api/v1/cloudflare/connect`                        | connect a zone (`apiToken`, `zoneName`): verify token, create/reuse tunnel, start cloudflared, sync        |
-| `POST`   | `/api/v1/cloudflare/sync`                           | re-apply tunnel ingress and DNS records                                                                    |
-| `DELETE` | `/api/v1/cloudflare`                                | stop cloudflared and forget the connection (leaves the tunnel and DNS in Cloudflare)                       |
+| Method   | Path                                                | Purpose                                                                                                                     |
+| -------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/v1/health`                                    | health                                                                                                                      |
+| `GET`    | `/api/v1/meta`                                      | agent version, Bun version, data dir, ports                                                                                 |
+| `GET`    | `/api/v1/apps`                                      | list apps with environments and ports                                                                                       |
+| `POST`   | `/api/v1/apps`                                      | create app (`name`, `repoUrl`; optional `rootDirectory`, `entry`, `healthPath`, `stagingBranch`)                            |
+| `GET`    | `/api/v1/apps/:appId`                               | get app with environments and ports                                                                                         |
+| `DELETE` | `/api/v1/apps/:appId`                               | delete app and cascade DB rows                                                                                              |
+| `GET`    | `/api/v1/apps/:appId/versions`                      | releases with staging/production live and current flags                                                                     |
+| `POST`   | `/api/v1/apps/:appId/promote`                       | promote the staging release to production (`releaseId` optional); an older prod-live release is a rollback                  |
+| `POST`   | `/api/v1/apps/:appId/deploy-tokens`                 | create a staging deploy token (`label`, `refPrefix` optional)                                                               |
+| `GET`    | `/api/v1/apps/:appId/deploy-tokens`                 | list tokens (no secrets)                                                                                                    |
+| `GET`    | `/api/v1/apps/:appId/env`                           | env vars for staging and production (values decrypted over loopback)                                                        |
+| `PUT`    | `/api/v1/apps/:appId/environments/:env/env`         | replace env vars for one environment (`vars`: `[{ key, value }]`); restarts a live release, rolls back env on failed health |
+| `DELETE` | `/api/v1/deploy-tokens/:tokenId`                    | revoke token                                                                                                                |
+| `GET`    | `/api/v1/apps/:appId/deployments`                   | list deployments (`?environment=` optional)                                                                                 |
+| `POST`   | `/api/v1/apps/:appId/environments/:env/deployments` | manual deploy from a commit (`ref`, `sha`)                                                                                  |
+| `GET`    | `/api/v1/deployments`                               | recent deployments across all apps                                                                                          |
+| `GET`    | `/api/v1/deployments/:id`                           | get deployment                                                                                                              |
+| `GET`    | `/api/v1/deployments/:id/logs`                      | last 2000 deploy log lines                                                                                                  |
+| `GET`    | `/api/v1/cloudflare`                                | Cloudflare connection status, hostnames, connector state, last sync                                                         |
+| `POST`   | `/api/v1/cloudflare/connect`                        | connect a zone (`apiToken`, `zoneName`): verify token, create/reuse tunnel, start cloudflared, sync                         |
+| `POST`   | `/api/v1/cloudflare/sync`                           | re-apply tunnel ingress and DNS records                                                                                     |
+| `DELETE` | `/api/v1/cloudflare`                                | stop cloudflared and forget the connection (leaves the tunnel and DNS in Cloudflare)                                        |
 
 Deploy API + webhook (`127.0.0.1:7778`):
 
@@ -394,7 +406,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 56 tests across 12 files, including real compile/run/promote/rollback, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
+bun test    # 60 tests across 13 files, including real compile/run/promote/rollback/env-change, Cloudflare sync with a fake API, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run ui:build       # dev static UI into apps/ui/dist (ui:watch uses this)
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
@@ -425,16 +437,16 @@ build fails.
 .github/workflows/     CI checks/tests, release builds (v* tags), Pages
 apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       deploy tokens, deploy queue, release service, logs,
-                      real pipeline, local and systemd supervisors,
-                      GitHub/directory source, GitHub webhook, static
-                      dashboard serving, Cloudflare tunnel service, local
-                      and systemd cloudflared, secrets encryption
+                      env vars service, real pipeline, local and systemd
+                      supervisors, GitHub/directory source, GitHub webhook,
+                      static dashboard serving, Cloudflare tunnel service,
+                      local and systemd cloudflared, secrets encryption
 apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       source fetchers, webhook, static UI, versions and
-                      promote/rollback, real compile/run/promote,
-                      secrets, cloudflared, Cloudflare sync, systemd
+                      promote/rollback, real compile/run/promote/env
+                      apply, secrets, cloudflared, Cloudflare sync, systemd
 apps/ui/src/          React 19 dashboard, custom CSS, self-hosted fonts,
-                      Cloudflare connection view
+                      Cloudflare connection view, env vars editor
 apps/ui/DESIGN.md     dashboard design direction and tokens
 scripts/install.sh    VPS installer: Bun 1.5.0, cloudflared, agent AOT,
                       systemd agent unit, env file

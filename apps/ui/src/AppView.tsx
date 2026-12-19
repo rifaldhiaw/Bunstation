@@ -12,6 +12,7 @@ import { ErrorBanner } from "./Banner.tsx";
 import { DeployForm } from "./DeployForm.tsx";
 import { DeploymentsTable } from "./DeploymentsTable.tsx";
 import { Dialog } from "./Dialog.tsx";
+import { EnvSection } from "./EnvSection.tsx";
 import { EnvironmentStrip } from "./EnvironmentStrip.tsx";
 import {
   errorMessage,
@@ -275,6 +276,8 @@ export function AppView({
           />
         ) : null}
       </section>
+
+      <EnvSection app={app} />
 
       <VersionsSection
         versions={versions}

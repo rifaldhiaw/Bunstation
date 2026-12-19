@@ -16,6 +16,7 @@ export interface RunSpec {
   dataDir: string;
   envDir: string;
   bunPath: string;
+  extraEnv?: Record<string, string>;
 }
 
 export interface SupervisorContext {
@@ -104,6 +105,7 @@ function keyOf(appId: string, environment: EnvironmentName): string {
 
 export function buildAppEnv(spec: RunSpec): Record<string, string> {
   const env: Record<string, string> = {
+    ...(spec.extraEnv ?? {}),
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     HOME: spec.dataDir,
     NODE_ENV: "production",

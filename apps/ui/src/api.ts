@@ -1,9 +1,11 @@
 import type {
+  AppEnv,
   AppWithEnvironments,
   CloudflareStatus,
   Deployment,
   DeployTokenMeta,
   EnvironmentName,
+  EnvVar,
   VersionInfo,
 } from "@bunstation/shared";
 
@@ -43,6 +45,15 @@ export interface VersionsResponse {
 
 export interface CloudflareResponse {
   cloudflare: CloudflareStatus;
+}
+
+export interface EnvResponse {
+  env: AppEnv;
+}
+
+export interface EnvSavedResponse {
+  vars: EnvVar[];
+  applied: boolean;
 }
 
 export interface TokenCreatedResponse {
@@ -178,6 +189,18 @@ export const api = {
   activity: () => request<DeploymentsResponse>("/api/v1/deployments"),
 
   cloudflare: () => request<CloudflareResponse>("/api/v1/cloudflare"),
+
+  env: (appId: string) =>
+    request<EnvResponse>(`/api/v1/apps/${encodeURIComponent(appId)}/env`),
+
+  saveEnv: (appId: string, environment: EnvironmentName, vars: EnvVar[]) =>
+    request<EnvSavedResponse>(
+      `/api/v1/apps/${encodeURIComponent(appId)}/environments/${environment}/env`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ vars }),
+      },
+    ),
 
   connectCloudflare: (apiToken: string, zoneName: string) =>
     request<CloudflareResponse>("/api/v1/cloudflare/connect", {

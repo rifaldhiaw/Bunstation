@@ -78,7 +78,7 @@ Three nouns, like Coolify/Dokploy:
   `app.aot` + assets + `manifest.json` (git SHA, ref, Bun version, build
   time, sizes, entry). Build once, run the same release in many places.
 - **Environment**: staging or production. Points at a release, has its own
-  env file, data dir, port, domains and systemd unit.
+  env file, stored env vars, data dir, port, domains and systemd unit.
 
 ```
 git push main ─────▶ webhook ────▶ build ──▶ Release R123 ──▶ staging points to R123
@@ -168,14 +168,17 @@ LimitNOFILE=4096
 WantedBy=multi-user.target
 ```
 
-The env file holds the runtime env (0600, root-owned): `PORT`, `HOST`,
-`DATA_DIR`, `APP_NAME`, `APP_ENV`, `GIT_SHA`, `RELEASE_ID`,
-`NODE_ENV=production` and `HOME`. The agent regenerates the unit on
-deploy (the Bun version and release path are per release), creates and
-owns the app user and data directory, runs `systemctl daemon-reload`,
-then `systemctl enable` and `systemctl restart`. systemd owns restarts,
-boot ordering, logs (journald), env and cgroup limits — the parts a
-homegrown supervisor would have to reimplement.
+The env file holds the runtime env and the app's stored env vars (0600,
+root-owned): `PORT`, `HOST`, `DATA_DIR`, `APP_NAME`, `APP_ENV`,
+`GIT_SHA`, `RELEASE_ID`, `NODE_ENV=production`, `HOME`, `PATH` and the
+custom vars. The agent regenerates the unit on deploy (the Bun version
+and release path are per release), creates and owns the app user and data
+directory, runs `systemctl daemon-reload`, then `systemctl enable` and
+`systemctl restart`. Saving env vars for a live environment rewrites the
+env file and restarts the unit; a failed health check restores the
+previous env and restarts with it. systemd owns restarts, boot ordering,
+logs (journald), env and cgroup limits — the parts a homegrown supervisor
+would have to reimplement.
 
 ## Deploy pipeline
 
@@ -364,9 +367,14 @@ into the build):
   `busy_timeout`. Do not put a DB inside the release directory.
 - `GIT_SHA`, `RELEASE_ID`.
 - The app's stored env vars, via the unit's `EnvironmentFile` (0600, read
-  by systemd as root). Compiled executables do not read `.env` by default,
-  so config must come from the environment. Build-time secrets should not
-  be used; `--env` inlining is a deliberate choice per app.
+  by systemd as root) and edited per environment in the dashboard. Values
+  are encrypted at rest in the control DB with `secrets.key` and returned
+  only through the loopback management API. `PORT`, `HOST`, `DATA_DIR`,
+  `APP_NAME`, `APP_ENV`, `GIT_SHA`, `RELEASE_ID`, `NODE_ENV`, `HOME` and
+  `PATH` are reserved and set by Bunstation. Compiled executables do not
+  read `.env` by default, so config must come from the environment.
+  Build-time secrets should not be used; `--env` inlining is a deliberate
+  choice per app.
 
 Behaviour changes to document for app authors (Bun's compiled-mode
 compatibility list):
@@ -513,7 +521,9 @@ hostname routing come later, once the tunnel path is solid.
   `NoNewPrivileges=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, write
   access only to its `DATA_DIR`, and cgroup memory/CPU caps.
 - Env files are 0600 root-owned; systemd reads them before dropping
-  privileges. Release dirs are root-owned and read-only to the app.
+  privileges. App env values are encrypted in the control DB with
+  `secrets.key` and returned only through the loopback management API.
+  Release dirs are root-owned and read-only to the app.
 - Anyone who can push to a connected repo — or holds a deploy token —
   can run code as that app's user on the VPS. That is the intended trust
   model (the dev's own apps, not a multi-tenant PaaS). Deploy tokens are
@@ -544,8 +554,10 @@ hostname routing come later, once the tunnel path is solid.
    private repo download.
 4. **M3 tunnel + domains.** Cloudflare Tunnel API mode is built (connect
    with token + zone, per-app hostnames, `hooks.<zone>`, systemd
-   `bunstation-cloudflared.service` on a VPS); token mode, custom
-   domains, env var editor, SQLite snapshots/restore remain.
+   `bunstation-cloudflared.service` on a VPS), and the per-environment
+   env vars editor is built (encrypted at rest, injected, restart with
+   rollback on failed health); token mode, custom domains, SQLite
+   snapshots/restore remain.
 5. **M4 polish.** Runtime upgrade rollout, retention/GC, notifications,
    then blue-green prod deploys as the first post-MVP feature.
 

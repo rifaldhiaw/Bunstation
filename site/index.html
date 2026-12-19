@@ -182,8 +182,9 @@
               <h3>Start on staging</h3>
               <p>
                 A generated systemd unit runs the release as its own app user on
-                a loopback port, with the health check gating the deploy. A
-                failed health check restores the previous release.
+                a loopback port, with per-environment env vars and the health
+                check gating the deploy. A failed health check restores the
+                previous release.
               </p>
             </div>
           </li>
@@ -368,10 +369,7 @@ open http://127.0.0.1:7777/</code></pre>
                 Custom domains outside one Cloudflare zone, token mode, and
                 wildcard hostnames.
               </li>
-              <li>
-                Per-app env editor, blue-green deploys, release pruning, crash
-                auto-restart.
-              </li>
+              <li>Blue-green deploys, release pruning and SQLite backups.</li>
               <li>
                 Automatic GitHub webhook creation; add the webhook by hand for
                 now.

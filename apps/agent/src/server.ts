@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { AppWithEnvironments } from "@bunstation/shared";
+import type { AppWithEnvironments, EnvironmentName } from "@bunstation/shared";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
@@ -11,6 +11,7 @@ import {
 import type { AgentConfig } from "./config.ts";
 import { DeployQueue, type DeployRunner } from "./deploy-queue.ts";
 import { DeployTokenService } from "./deploy-tokens.ts";
+import { EnvVarsService } from "./env-vars.ts";
 import { HttpError, notFound } from "./errors.ts";
 import {
   Router,
@@ -37,9 +38,14 @@ export interface AgentCore {
   releases: ReleaseService;
   tokens: DeployTokenService;
   logs: LogService;
+  envs: EnvVarsService;
   cloudflare: CloudflareService;
   queue: DeployQueue;
   cleanupApp: ((app: AppWithEnvironments) => Promise<void>) | null;
+  applyEnvChange: (
+    appId: string,
+    environment: EnvironmentName,
+  ) => Promise<boolean>;
 }
 
 export interface CoreServices {
@@ -47,6 +53,7 @@ export interface CoreServices {
   releases: ReleaseService;
   tokens: DeployTokenService;
   logs: LogService;
+  envs: EnvVarsService;
 }
 
 export interface AgentServers {
@@ -70,13 +77,14 @@ export function createCore(
   const tokens = new DeployTokenService(db, apps);
   const logs = new LogService(db);
   const secrets = options.secrets ?? SecretBox.ephemeral();
+  const envs = new EnvVarsService(db, apps, secrets);
   const cloudflare = new CloudflareService(
     db,
     secrets,
     apps,
     options.cloudflare,
   );
-  const runner = createRunner({ apps, releases, tokens, logs });
+  const runner = createRunner({ apps, releases, tokens, logs, envs });
   const queue = new DeployQueue(db, runner, {
     onLog: (deploymentId, line) => {
       try {
@@ -92,9 +100,14 @@ export function createCore(
     releases,
     tokens,
     logs,
+    envs,
     cloudflare,
     queue,
     cleanupApp: options.cleanupApp ?? null,
+    applyEnvChange: async (appId, environment) => {
+      if (!runner.applyEnvChange) return false;
+      return runner.applyEnvChange(appId, environment);
+    },
   };
 }
 
@@ -118,7 +131,7 @@ export function createServers(
           hostname: config.hostname,
           port: config.managementPort,
           development: false,
-          maxRequestBodySize: 64 * 1024,
+          maxRequestBodySize: 1024 * 1024,
           fetch: (request) => {
             const response = serveUi(request, uiRoot);
             if (response !== null) return response;
@@ -129,7 +142,7 @@ export function createServers(
           hostname: config.hostname,
           port: config.managementPort,
           development: false,
-          maxRequestBodySize: 64 * 1024,
+          maxRequestBodySize: 1024 * 1024,
           routes: {
             "/api/*": (request) => managementRouter.handle(request),
             "/*": uiIndex,
@@ -222,6 +235,43 @@ function buildManagementRouter(config: AgentConfig, core: AgentCore): Router {
     const cloudflare = await core.cloudflare.disconnect();
     return jsonResponse({ cloudflare });
   });
+
+  router.add("GET", "/api/v1/apps/:appId/env", (_request, params) =>
+    jsonResponse({ env: core.envs.getAll(params.appId!) }),
+  );
+
+  router.add(
+    "PUT",
+    "/api/v1/apps/:appId/environments/:env/env",
+    async (request, params) => {
+      const environment = parseEnvironment(params.env!);
+      const body = await readJson(request);
+      const app = core.apps.get(params.appId!);
+      const previous = core.envs.listFor(app.id, environment);
+      const vars = core.envs.replace(app.id, environment, body);
+      let applied: boolean;
+      try {
+        applied = await core.applyEnvChange(app.id, environment);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        core.envs.replace(app.id, environment, { vars: previous });
+        try {
+          await core.applyEnvChange(app.id, environment);
+        } catch (rollbackError) {
+          console.error(
+            `[agent] env rollback failed for ${app.name}/${environment}`,
+            rollbackError,
+          );
+        }
+        throw new HttpError(
+          502,
+          "ENV_APPLY_FAILED",
+          `The restart failed with the new env: ${message}. Previous env vars were restored.`,
+        );
+      }
+      return jsonResponse({ vars, applied });
+    },
+  );
 
   router.add(
     "POST",

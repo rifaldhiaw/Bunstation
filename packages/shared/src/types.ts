@@ -102,6 +102,16 @@ export interface CloudflareHostname {
   target: string;
 }
 
+export interface EnvVar {
+  key: string;
+  value: string;
+}
+
+export interface AppEnv {
+  staging: EnvVar[];
+  production: EnvVar[];
+}
+
 export interface CloudflareStatus {
   connected: boolean;
   zoneName: string | null;

@@ -6,8 +6,10 @@ import type { AppWithEnvironments } from "@bunstation/shared";
 import { AppService } from "../src/apps.ts";
 import { openDatabase } from "../src/db.ts";
 import { DeployQueue } from "../src/deploy-queue.ts";
+import { EnvVarsService } from "../src/env-vars.ts";
 import { DeployPipeline } from "../src/pipeline.ts";
 import { ReleaseService } from "../src/releases.ts";
+import { SecretBox } from "../src/secrets.ts";
 import {
   DirectorySourceFetcher,
   type SourceFetchInput,
@@ -36,7 +38,9 @@ interface Harness {
   db: Database;
   apps: AppService;
   releases: ReleaseService;
+  envs: EnvVarsService;
   supervisor: LocalSupervisor;
+  pipeline: DeployPipeline;
   queue: DeployQueue;
   app: AppWithEnvironments;
   dataDir: string;
@@ -53,6 +57,7 @@ function createHarness(
     portEnd: 24099,
   });
   const releases = new ReleaseService(db);
+  const envs = new EnvVarsService(db, apps, SecretBox.ephemeral());
   const supervisor = new LocalSupervisor();
   const app = apps.create({
     name: "hello",
@@ -60,7 +65,7 @@ function createHarness(
     healthPath: "/",
   });
   const pipeline = new DeployPipeline(
-    { db, apps, releases },
+    { db, apps, releases, envs },
     {
       dataDir,
       bunPath: process.execPath,
@@ -72,7 +77,17 @@ function createHarness(
     },
   );
   const queue = new DeployQueue(db, pipeline);
-  return { db, apps, releases, supervisor, queue, app, dataDir };
+  return {
+    db,
+    apps,
+    releases,
+    envs,
+    supervisor,
+    pipeline,
+    queue,
+    app,
+    dataDir,
+  };
 }
 
 async function disposeHarness(harness: Harness): Promise<void> {
@@ -89,6 +104,7 @@ interface AppPayload {
   dataDir: string | null;
   gitSha: string | null;
   releaseId: string | null;
+  custom: string | null;
   bunVersion: string;
 }
 
@@ -318,6 +334,52 @@ describe("DeployPipeline", () => {
       expect(productionPayload.env).toBe("production");
       expect(productionPayload.releaseId).toBe(releaseId);
       expect(productionPayload.port).toBe(String(productionEnvironment.port));
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("applies env changes to a live environment without rebuilding", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      expect(
+        await harness.pipeline.applyEnvChange(harness.app.id, "production"),
+      ).toBe(false);
+
+      const deployment = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: VALID_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      const releaseId = live?.releaseId;
+      if (!releaseId) throw new Error("Expected a release");
+      const environment = harness.apps.findEnvironment(
+        harness.app.id,
+        "staging",
+      );
+      if (!environment) throw new Error("Expected an environment");
+
+      const before = await fetchApp(environment.port);
+      expect(before.custom).toBeNull();
+
+      harness.envs.replace(harness.app.id, "staging", {
+        vars: [{ key: "CUSTOM_KEY", value: "from-env" }],
+      });
+      expect(
+        await harness.pipeline.applyEnvChange(harness.app.id, "staging"),
+      ).toBe(true);
+
+      const after = await fetchApp(environment.port);
+      expect(after.custom).toBe("from-env");
+      expect(after.releaseId).toBe(releaseId);
+      expect(
+        harness.apps.findEnvironment(harness.app.id, "staging")?.releaseId,
+      ).toBe(releaseId);
+      expect(harness.releases.listByApp(harness.app.id)).toHaveLength(1);
     } finally {
       await disposeHarness(harness);
     }

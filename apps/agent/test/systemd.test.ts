@@ -91,6 +91,7 @@ function createRunSpec(dir: string): {
     dataDir: join(dir, "apps", "api", "data"),
     envDir: join(dir, "apps", "api", "env"),
     bunPath: "/opt/bun/versions/1.5.0/bun",
+    extraEnv: { LOG_LEVEL: "debug", PORT: "9999" },
   };
   return { spec, app };
 }
@@ -133,6 +134,8 @@ describe("SystemdSupervisor", () => {
     expect(env).toContain("APP_NAME=api");
     expect(env).toContain("APP_ENV=staging");
     expect(env).toContain(`PORT=${spec.port}`);
+    expect(env).not.toContain("PORT=9999");
+    expect(env).toContain("LOG_LEVEL=debug");
     expect(env).toContain("HOST=127.0.0.1");
     expect(env).toContain(`DATA_DIR=${spec.dataDir}`);
     expect(env).toContain(`HOME=${spec.dataDir}`);
