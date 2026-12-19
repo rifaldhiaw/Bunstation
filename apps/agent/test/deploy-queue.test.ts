@@ -234,6 +234,119 @@ describe("DeployQueue", () => {
     expect(queue.getDeployment(third.id)?.status).toBe("live");
   });
 
+  test("runs deploys for different app environments at the same time", async () => {
+    const other = apps.create({
+      name: "web",
+      repoUrl: "https://github.com/acme/web",
+    });
+    const first = queue.enqueue({
+      appId,
+      environment: "staging",
+      ref: "refs/heads/main",
+      sha: SHA_A,
+      trigger: "api",
+    });
+    const second = queue.enqueue({
+      appId: other.id,
+      environment: "staging",
+      ref: "refs/heads/main",
+      sha: SHA_B,
+      trigger: "api",
+    });
+    const third = queue.enqueue({
+      appId,
+      environment: "production",
+      ref: "refs/tags/v1.0.0",
+      sha: SHA_B,
+      trigger: "api",
+    });
+
+    const firstProcessing = queue.processNext();
+    const secondProcessing = queue.processNext();
+    const thirdProcessing = queue.processNext();
+    expect(runner.calls.map((call) => call.id)).toEqual([
+      first.id,
+      second.id,
+      third.id,
+    ]);
+    expect(queue.getDeployment(first.id)?.status).toBe("building");
+    expect(queue.getDeployment(second.id)?.status).toBe("building");
+    expect(queue.getDeployment(third.id)?.status).toBe("building");
+    expect(await queue.processNext()).toBe(false);
+
+    runner.finish();
+    await firstProcessing;
+    runner.finish();
+    await secondProcessing;
+    runner.finish();
+    await thirdProcessing;
+    expect(queue.getDeployment(first.id)?.status).toBe("live");
+    expect(queue.getDeployment(second.id)?.status).toBe("live");
+    expect(queue.getDeployment(third.id)?.status).toBe("live");
+  });
+
+  test("keeps one active deploy per app environment", async () => {
+    const first = queue.enqueue({
+      appId,
+      environment: "staging",
+      ref: "refs/heads/main",
+      sha: SHA_A,
+      trigger: "api",
+    });
+    const firstProcessing = queue.processNext();
+    const next = queue.enqueue({
+      appId,
+      environment: "staging",
+      ref: "refs/heads/main",
+      sha: SHA_B,
+      trigger: "api",
+    });
+
+    expect(await queue.processNext()).toBe(false);
+    expect(queue.getDeployment(next.id)?.status).toBe("queued");
+
+    runner.finish();
+    await firstProcessing;
+    const nextProcessing = queue.processNext();
+    expect(queue.getDeployment(next.id)?.status).toBe("building");
+    runner.finish();
+    await nextProcessing;
+    expect(queue.getDeployment(first.id)?.status).toBe("live");
+    expect(queue.getDeployment(next.id)?.status).toBe("live");
+  });
+
+  test("background loop dispatches different app environments together", async () => {
+    const other = apps.create({
+      name: "web",
+      repoUrl: "https://github.com/acme/web",
+    });
+    const first = queue.enqueue({
+      appId,
+      environment: "staging",
+      ref: "refs/heads/main",
+      sha: SHA_A,
+      trigger: "api",
+    });
+    const second = queue.enqueue({
+      appId: other.id,
+      environment: "staging",
+      ref: "refs/heads/main",
+      sha: SHA_B,
+      trigger: "api",
+    });
+
+    queue.start();
+    await waitFor(() => runner.calls.length === 2);
+    runner.finish();
+    runner.finish();
+    await waitFor(
+      () =>
+        queue.getDeployment(first.id)?.status === "live" &&
+        queue.getDeployment(second.id)?.status === "live",
+    );
+    await queue.stop();
+  });
+
   test("recoverInterrupted fails deploys left building", () => {
     const deployment = queue.enqueue({
       appId,

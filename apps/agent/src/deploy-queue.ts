@@ -71,7 +71,8 @@ const SELECT_COLUMNS = `id, app_id, environment, ref, sha, trigger, status,
 
 export class DeployQueue {
   private running = false;
-  private processing = false;
+  private readonly active = new Set<string>();
+  private readonly inFlight = new Set<Promise<void>>();
   private loopPromise: Promise<void> | null = null;
   private wake: (() => void) | null = null;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -162,34 +163,43 @@ export class DeployQueue {
   }
 
   async processNext(): Promise<boolean> {
-    if (this.processing) return false;
-
     const deployment = this.claimNext();
     if (!deployment) return false;
-
-    this.processing = true;
-    try {
-      const result = await this.runner.run(deployment, {
-        log: (line) => this.options.onLog?.(deployment.id, line),
-        signal: this.abortController.signal,
-      });
-      this.finishLive(deployment, result.releaseId ?? null);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.finishFailed(deployment.id, message);
-      const failed = this.getDeployment(deployment.id);
-      if (failed !== null && this.options.onFailed) {
-        try {
-          this.options.onFailed(failed);
-        } catch (hookError) {
-          console.error("[agent] deploy failed hook crashed", hookError);
-        }
-      }
-    } finally {
-      this.processing = false;
-    }
-
+    await this.execute(deployment);
     return true;
+  }
+
+  private execute(deployment: Deployment): Promise<void> {
+    const key = deploymentKey(deployment.appId, deployment.environment);
+    this.active.add(key);
+    const task = (async () => {
+      try {
+        const result = await this.runner.run(deployment, {
+          log: (line) => this.options.onLog?.(deployment.id, line),
+          signal: this.abortController.signal,
+        });
+        this.finishLive(deployment, result.releaseId ?? null);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.finishFailed(deployment.id, message);
+        const failed = this.getDeployment(deployment.id);
+        if (failed !== null && this.options.onFailed) {
+          try {
+            this.options.onFailed(failed);
+          } catch (hookError) {
+            console.error("[agent] deploy failed hook crashed", hookError);
+          }
+        }
+      } finally {
+        this.active.delete(key);
+        this.notify();
+      }
+    })();
+    this.inFlight.add(task);
+    void task.finally(() => {
+      this.inFlight.delete(task);
+    });
+    return task;
   }
 
   start(): void {
@@ -200,7 +210,13 @@ export class DeployQueue {
   }
 
   async stop(): Promise<void> {
-    if (!this.running && this.loopPromise === null) return;
+    if (
+      !this.running &&
+      this.loopPromise === null &&
+      this.inFlight.size === 0
+    ) {
+      return;
+    }
     this.running = false;
     this.abortController.abort();
     this.notify();
@@ -209,16 +225,23 @@ export class DeployQueue {
     } finally {
       this.loopPromise = null;
     }
+    await Promise.all([...this.inFlight]);
   }
 
   private claimNext(): Deployment | null {
     return this.db.transaction((): Deployment | null => {
-      const row = this.db
+      const rows = this.db
         .query(
           `SELECT ${SELECT_COLUMNS} FROM deployments
-           WHERE status = 'queued' ORDER BY rowid ASC LIMIT 1`,
+           WHERE status = 'queued' ORDER BY rowid ASC`,
         )
-        .get() as DeploymentRow | null;
+        .all() as DeploymentRow[];
+      const row = rows.find(
+        (candidate) =>
+          !this.active.has(
+            deploymentKey(candidate.app_id, candidate.environment),
+          ),
+      );
       if (!row) return null;
 
       const startedAt = nowIso();
@@ -273,14 +296,22 @@ export class DeployQueue {
   private async runLoop(): Promise<void> {
     try {
       while (this.running) {
-        const didWork = await this.processNext();
-        if (!this.running) break;
-        if (!didWork) await this.waitForWork();
+        if (!this.dispatchNext()) await this.waitForWork();
       }
     } catch (error) {
       console.error("[agent] deploy queue loop crashed", error);
     } finally {
       this.running = false;
+    }
+  }
+
+  private dispatchNext(): boolean {
+    let started = false;
+    for (;;) {
+      const deployment = this.claimNext();
+      if (!deployment) return started;
+      void this.execute(deployment);
+      started = true;
     }
   }
 
@@ -300,6 +331,10 @@ export class DeployQueue {
     this.wake = null;
     wake?.();
   }
+}
+
+function deploymentKey(appId: string, environment: string): string {
+  return `${appId}:${environment}`;
 }
 
 function mapDeployment(row: DeploymentRow): Deployment {
