@@ -14,11 +14,8 @@ import { AppService } from "../src/apps.ts";
 import { openDatabase } from "../src/db.ts";
 import { DeployQueue } from "../src/deploy-queue.ts";
 import { ReleaseService } from "../src/releases.ts";
-import {
-  rebuildAppsOnRuntime,
-  RuntimesService,
-  type RunCommand,
-} from "../src/runtimes.ts";
+import type { SystemCommand } from "../src/command-runner.ts";
+import { rebuildAppsOnRuntime, RuntimesService } from "../src/runtimes.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -104,7 +101,7 @@ function createHarness(
   });
   const downloads = new FakeBunDownloads();
   const reported = new Map<string, string>();
-  const run: RunCommand = (argv) => {
+  const run: SystemCommand = (argv) => {
     const version = reported.get(argv[0] ?? "");
     if (version === undefined) {
       return { code: 1, stdout: "", stderr: "not executable" };

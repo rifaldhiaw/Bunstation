@@ -1,3 +1,4 @@
+import { terminateProcess } from "./command-runner.ts";
 import { streamLines } from "./stream.ts";
 
 export interface LocalCloudflaredOptions {
@@ -83,23 +84,7 @@ export class LocalCloudflared implements Cloudflared {
     this.token = null;
     this.intentionalStop = true;
     if (!proc) return;
-    try {
-      proc.kill("SIGTERM");
-    } catch {
-      // already gone
-    }
-    const stopped = await Promise.race([
-      proc.exited.then(() => true),
-      Bun.sleep(2000).then(() => false),
-    ]);
-    if (!stopped) {
-      try {
-        proc.kill("SIGKILL");
-      } catch {
-        // already gone
-      }
-      await proc.exited;
-    }
+    await terminateProcess(proc);
   }
 
   private stopSync(): void {

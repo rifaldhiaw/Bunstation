@@ -7,6 +7,7 @@ import type {
   EnvironmentName,
   Release,
 } from "@bunstation/shared";
+import { terminateProcess } from "./command-runner.ts";
 import { streamLines } from "./stream.ts";
 
 export interface RunSpec {
@@ -57,7 +58,7 @@ export class LocalSupervisor implements Supervisor {
       stderr: "pipe",
     });
 
-    const key = keyOf(spec.app.id, spec.environment.name, spec.slot);
+    const key = instanceKey(spec.app.id, spec.environment.name, spec.slot);
     this.processes.set(key, { proc, releaseId: spec.release.id });
     const slotLabel = spec.slot === undefined ? "" : ` ${spec.slot}`;
     context.log(
@@ -90,17 +91,17 @@ export class LocalSupervisor implements Supervisor {
     environment: EnvironmentName,
     slot?: ColorSlot,
   ): Promise<void> {
-    const key = keyOf(appId, environment, slot);
+    const key = instanceKey(appId, environment, slot);
     const entry = this.processes.get(key);
     if (!entry) return;
     this.processes.delete(key);
-    await terminate(entry.proc);
+    await terminateProcess(entry.proc);
   }
 
   async stopAll(): Promise<void> {
     const entries = [...this.processes.values()];
     this.processes.clear();
-    await Promise.all(entries.map((entry) => terminate(entry.proc)));
+    await Promise.all(entries.map((entry) => terminateProcess(entry.proc)));
   }
 
   async cleanupApp(app: AppWithEnvironments): Promise<void> {
@@ -112,7 +113,7 @@ export class LocalSupervisor implements Supervisor {
   }
 }
 
-function keyOf(
+export function instanceKey(
   appId: string,
   environment: EnvironmentName,
   slot?: ColorSlot,
@@ -141,24 +142,4 @@ export function buildAppEnv(spec: RunSpec): Record<string, string> {
     env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR;
   }
   return env;
-}
-
-async function terminate(proc: ChildProcess): Promise<void> {
-  try {
-    proc.kill("SIGTERM");
-  } catch {
-    // already exited
-  }
-  const stopped = await Promise.race([
-    proc.exited.then(() => true),
-    Bun.sleep(2000).then(() => false),
-  ]);
-  if (!stopped) {
-    try {
-      proc.kill("SIGKILL");
-    } catch {
-      // already exited
-    }
-    await proc.exited;
-  }
 }

@@ -1,5 +1,8 @@
 import { contract, deployContract } from "@bunstation/api";
-import { isTerminalDeploymentStatus } from "@bunstation/shared";
+import {
+  isTerminalDeploymentStatus,
+  type Deployment,
+} from "@bunstation/shared";
 import { getOpenAPIMeta } from "@orpc/openapi";
 import {
   OpenAPIHandler,
@@ -156,10 +159,7 @@ export function buildManagementApiHandler(
     apps: {
       list: implementer.apps.list.handler(() => ({ apps: core.apps.list() })),
       create: implementer.apps.create.handler(async ({ input }) => {
-        if (input === undefined) {
-          throw new HttpError(400, "EMPTY_BODY", "Request body is required");
-        }
-        const app = core.apps.create(input);
+        const app = core.apps.create(requireInput(input));
         await core.cloudflare.trySync();
         await core.github.trySync();
         return { app };
@@ -383,26 +383,17 @@ export function buildManagementApiHandler(
       list: implementer.deployments.list.handler(() => ({
         deployments: core.queue.listDeployments(),
       })),
-      get: implementer.deployments.get.handler(({ input }) => {
-        const deployment = core.queue.getDeployment(input.deploymentId);
-        if (!deployment) {
-          throw notFound("Deployment not found", "DEPLOYMENT_NOT_FOUND");
-        }
-        return { deployment };
-      }),
-      logs: implementer.deployments.logs.handler(({ input }) => {
-        const deployment = core.queue.getDeployment(input.deploymentId);
-        if (!deployment) {
-          throw notFound("Deployment not found", "DEPLOYMENT_NOT_FOUND");
-        }
-        return { lines: core.logs.list(deployment.id) };
-      }),
+      get: implementer.deployments.get.handler(({ input }) => ({
+        deployment: getDeploymentOrThrow(core, input.deploymentId),
+      })),
+      logs: implementer.deployments.logs.handler(({ input }) => ({
+        lines: core.logs.list(
+          getDeploymentOrThrow(core, input.deploymentId).id,
+        ),
+      })),
       streamLogs: implementer.deployments.streamLogs.handler(
         ({ input, signal, lastEventId }) => {
-          const deployment = core.queue.getDeployment(input.deploymentId);
-          if (!deployment) {
-            throw notFound("Deployment not found", "DEPLOYMENT_NOT_FOUND");
-          }
+          const deployment = getDeploymentOrThrow(core, input.deploymentId);
           return streamDeploymentLogs(core, deployment.id, signal, lastEventId);
         },
       ),
@@ -412,10 +403,7 @@ export function buildManagementApiHandler(
         cloudflare: core.cloudflare.status(),
       })),
       connect: implementer.cloudflare.connect.handler(async ({ input }) => {
-        if (input === undefined) {
-          throw new HttpError(400, "EMPTY_BODY", "Request body is required");
-        }
-        const cloudflare = await core.cloudflare.connect(input);
+        const cloudflare = await core.cloudflare.connect(requireInput(input));
         await core.github.trySync();
         return { cloudflare };
       }),
@@ -468,12 +456,9 @@ export function buildManagementApiHandler(
       status: implementer.github.status.handler(() => ({
         github: core.github.status(),
       })),
-      connect: implementer.github.connect.handler(async ({ input }) => {
-        if (input === undefined) {
-          throw new HttpError(400, "EMPTY_BODY", "Request body is required");
-        }
-        return { github: await core.github.connect(input) };
-      }),
+      connect: implementer.github.connect.handler(async ({ input }) => ({
+        github: await core.github.connect(requireInput(input)),
+      })),
       sync: implementer.github.sync.handler(async () => {
         await core.github.trySync();
         return { github: core.github.status() };
@@ -497,10 +482,7 @@ export function buildDeployApiHandler(
   const router = implementer.router({
     deploy: implementer.deploy.handler(async ({ input, context }) => {
       const token = core.tokens.verify(requireBearer(context.headers));
-      if (input === undefined) {
-        throw new HttpError(400, "EMPTY_BODY", "Request body is required");
-      }
-      const record = asRecord(input);
+      const record = asRecord(requireInput(input));
       const appName = getString(record, "app", { required: true })!.trim();
       const environmentField = record.environment;
       if (
@@ -733,6 +715,24 @@ function parseLastEventId(value: string | undefined): number | null {
   if (!/^\d+$/.test(trimmed)) return null;
   const id = Number(trimmed);
   return Number.isSafeInteger(id) ? id : null;
+}
+
+function requireInput<T>(input: T | undefined): T {
+  if (input === undefined) {
+    throw new HttpError(400, "EMPTY_BODY", "Request body is required");
+  }
+  return input;
+}
+
+function getDeploymentOrThrow(
+  core: AgentCore,
+  deploymentId: string,
+): Deployment {
+  const deployment = core.queue.getDeployment(deploymentId);
+  if (!deployment) {
+    throw notFound("Deployment not found", "DEPLOYMENT_NOT_FOUND");
+  }
+  return deployment;
 }
 
 function isValidationError(value: unknown): value is { invalidData: unknown } {

@@ -174,10 +174,8 @@ export class BackupsService {
 
   private prune(keep: readonly string[]): void {
     const protectedIds = new Set(keep);
-    const backups = this.list();
-    for (const backup of backups) {
-      if (protectedIds.has(backup.id)) continue;
-      if (backups.indexOf(backup) < this.retention) continue;
+    for (const [index, backup] of this.list().entries()) {
+      if (index < this.retention || protectedIds.has(backup.id)) continue;
       rmSync(join(this.backupsDir, backup.id), {
         recursive: true,
         force: true,

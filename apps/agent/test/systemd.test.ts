@@ -12,11 +12,11 @@ import type { AppWithEnvironments } from "@bunstation/shared";
 import { AppService } from "../src/apps.ts";
 import { openDatabase } from "../src/db.ts";
 import type { RunSpec } from "../src/supervisor.ts";
+import type { SystemCommandResult } from "../src/command-runner.ts";
 import {
   appUserName,
   SystemdCloudflared,
   SystemdSupervisor,
-  type CommandResult,
 } from "../src/systemd.ts";
 
 class FakeSystem {
@@ -25,7 +25,7 @@ class FakeSystem {
   active = false;
   failRestart = false;
 
-  run = (argv: string[]): CommandResult => {
+  run = (argv: string[]): SystemCommandResult => {
     this.calls.push(argv);
     if (argv[0] === "id") {
       return this.users.has(argv[2]!)

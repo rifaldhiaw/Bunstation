@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { runSystemCommand, type SystemCommand } from "./systemd.ts";
+import { runSystemCommand, type SystemCommand } from "./command-runner.ts";
+import { ensureSystemUser } from "./systemd.ts";
 
 export interface Builder {
   prepareWorkspace(dir: string, log: (line: string) => void): void;
@@ -100,40 +101,21 @@ export class SystemdBuilder implements Builder {
 
   private ensure(): { uid: string; gid: string } {
     if (this.prepared !== null) return this.prepared;
-    let uid = this.readUid();
-    if (uid === null) {
-      mkdirSync(this.homeDir, { recursive: true });
-      const created = this.run(
-        [
-          "useradd",
-          "--system",
-          "--user-group",
-          "--no-create-home",
-          "--home-dir",
-          this.homeDir,
-          "--shell",
-          "/usr/sbin/nologin",
-          this.user,
-        ],
-        { timeoutMs: 30000 },
-      );
-      if (created.code !== 0) {
-        throw new Error(
-          `create builder user ${this.user} failed: ${
-            (created.stderr || created.stdout).trim() || `exit ${created.code}`
-          }`,
-        );
-      }
-      uid = this.readUid();
-      if (uid === null) {
-        throw new Error(`builder user ${this.user} was not created`);
-      }
+    mkdirSync(this.homeDir, { recursive: true });
+    const user = ensureSystemUser(this.run, this.user, this.homeDir, {
+      label: `builder user ${this.user}`,
+      requireUid: true,
+    });
+    if (user.created) {
       this.log(`BUILDER: created system user ${this.user}`);
+    }
+    const uid = user.uid;
+    if (uid === null) {
+      throw new Error(`builder user ${this.user} was not created`);
     }
     const gid =
       this.run(["id", "-g", this.user], { timeoutMs: 30000 }).stdout.trim() ||
       uid;
-    mkdirSync(this.homeDir, { recursive: true });
     mkdirSync(join(this.homeDir, "tmp"), { recursive: true });
     mkdirSync(join(this.homeDir, ".bun", "install", "cache"), {
       recursive: true,
@@ -141,13 +123,6 @@ export class SystemdBuilder implements Builder {
     this.chownRecursive(this.homeDir, `${uid}:${gid}`, "builder home");
     this.prepared = { uid, gid };
     return this.prepared;
-  }
-
-  private readUid(): string | null {
-    const result = this.run(["id", "-u", this.user], { timeoutMs: 30000 });
-    if (result.code !== 0) return null;
-    const uid = result.stdout.trim();
-    return uid === "" ? null : uid;
   }
 
   private chownRecursive(dir: string, owner: string, label: string): void {

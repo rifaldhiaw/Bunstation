@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
+import { isRecord } from "./validation.ts";
 
 const DEFAULT_ENTRIES = [
   "src/index.ts",
@@ -88,10 +89,6 @@ function isFile(path: string): boolean {
   } catch {
     return false;
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function normalize(path: string): string {

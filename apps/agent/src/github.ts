@@ -288,11 +288,13 @@ export class GitHubService {
           .run(webhook.appId);
       }
 
-      for (const app of apps) {
-        const repo = githubRepoFor(app.repoUrl);
-        if (repo === null) continue;
-        await this.ensureWebhook(token, secret, url, app.id, repo);
-      }
+      await Promise.all(
+        apps.map(async (app) => {
+          const repo = githubRepoFor(app.repoUrl);
+          if (repo === null) return;
+          await this.ensureWebhook(token, secret, url, app.id, repo);
+        }),
+      );
 
       const now = nowIso();
       this.db

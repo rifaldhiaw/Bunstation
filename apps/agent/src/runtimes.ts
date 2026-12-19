@@ -14,21 +14,11 @@ import {
 import { join } from "node:path";
 import type { Deployment, RuntimeInfo } from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
+import { runSystemCommand, type SystemCommand } from "./command-runner.ts";
 import type { DeployQueue } from "./deploy-queue.ts";
 import { badRequest, HttpError, notFound } from "./errors.ts";
 import type { ReleaseService } from "./releases.ts";
 import { asRecord, getString } from "./validation.ts";
-
-export interface RunCommandResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
-export type RunCommand = (
-  argv: string[],
-  options?: { timeoutMs?: number },
-) => RunCommandResult;
 
 export interface RuntimesServiceOptions {
   versionsDir?: string;
@@ -38,7 +28,7 @@ export interface RuntimesServiceOptions {
   arch?: string;
   unitDir?: string;
   fetch?: (input: string | URL) => Promise<Response>;
-  run?: RunCommand;
+  run?: SystemCommand;
   log?: (line: string) => void;
 }
 
@@ -55,7 +45,7 @@ export class RuntimesService {
   private readonly arch: string;
   private readonly unitDir: string;
   private readonly fetchFn: (input: string | URL) => Promise<Response>;
-  private readonly run: RunCommand;
+  private readonly run: SystemCommand;
   private readonly log: (line: string) => void;
 
   constructor(
@@ -71,7 +61,7 @@ export class RuntimesService {
     this.arch = options.arch ?? process.arch;
     this.unitDir = options.unitDir ?? DEFAULT_UNIT_DIR;
     this.fetchFn = options.fetch ?? ((input) => fetch(input));
-    this.run = options.run ?? defaultRun;
+    this.run = options.run ?? runSystemCommand;
     this.log = options.log ?? ((line) => console.log(line));
   }
 
@@ -418,30 +408,4 @@ function compareVersionsDesc(left: string, right: string): number {
     if (diff !== 0) return diff;
   }
   return right.localeCompare(left);
-}
-
-function defaultRun(
-  argv: string[],
-  options: { timeoutMs?: number } = {},
-): RunCommandResult {
-  try {
-    const result = Bun.spawnSync({
-      cmd: argv,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: options.timeoutMs ?? 60000,
-    });
-    return {
-      code: result.exitCode ?? 1,
-      stdout: result.stdout.toString(),
-      stderr: result.stderr.toString(),
-    };
-  } catch (error) {
-    return {
-      code: 127,
-      stdout: "",
-      stderr: error instanceof Error ? error.message : String(error),
-    };
-  }
 }

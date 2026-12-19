@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -14,46 +15,19 @@ import type {
   EnvironmentName,
 } from "@bunstation/shared";
 import type { Cloudflared } from "./cloudflared.ts";
+import {
+  runSystemCommand,
+  type SystemCommand,
+  type SystemCommandResult,
+} from "./command-runner.ts";
 import { errorMessage } from "./errors.ts";
 import {
   buildAppEnv,
+  instanceKey,
   type RunSpec,
   type Supervisor,
   type SupervisorContext,
 } from "./supervisor.ts";
-
-export interface CommandResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
-export type SystemCommand = (
-  argv: string[],
-  options?: { timeoutMs?: number },
-) => CommandResult;
-
-export function runSystemCommand(
-  argv: string[],
-  options: { timeoutMs?: number } = {},
-): CommandResult {
-  try {
-    const result = Bun.spawnSync({
-      cmd: argv,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: options.timeoutMs ?? 60000,
-    });
-    return {
-      code: result.exitCode ?? 1,
-      stdout: result.stdout.toString(),
-      stderr: result.stderr.toString(),
-    };
-  } catch (error) {
-    return { code: 127, stdout: "", stderr: errorMessage(error) };
-  }
-}
 
 export interface SystemdSupervisorOptions {
   unitDir?: string;
@@ -91,23 +65,7 @@ export class SystemdSupervisor implements Supervisor {
     mkdirSync(spec.envDir, { recursive: true });
     mkdirSync(this.unitDir, { recursive: true });
 
-    if (this.run(["id", "-u", user]).code !== 0) {
-      runOrThrow(
-        this.run,
-        [
-          "useradd",
-          "--system",
-          "--user-group",
-          "--no-create-home",
-          "--home-dir",
-          spec.dataDir,
-          "--shell",
-          "/usr/sbin/nologin",
-          user,
-        ],
-        `create user ${user}`,
-      );
-    }
+    ensureSystemUser(this.run, user, spec.dataDir, { label: `user ${user}` });
     runOrThrow(
       this.run,
       ["chown", "-R", `${user}:${user}`, spec.dataDir],
@@ -117,7 +75,7 @@ export class SystemdSupervisor implements Supervisor {
     writeFileAtomic(envFile, formatEnvFile(buildAppEnv(spec)), 0o600);
     writeFileAtomic(unitPath, buildAppUnit(spec, user, envFile), 0o644);
     this.units.set(
-      keyOf(spec.app.id, spec.environment.name, spec.slot),
+      instanceKey(spec.app.id, spec.environment.name, spec.slot),
       unitName,
     );
 
@@ -147,7 +105,7 @@ export class SystemdSupervisor implements Supervisor {
     environment: EnvironmentName,
     slot?: ColorSlot,
   ): Promise<void> {
-    const key = keyOf(appId, environment, slot);
+    const key = instanceKey(appId, environment, slot);
     const unitName = this.units.get(key);
     if (unitName === undefined) return;
     this.units.delete(key);
@@ -164,7 +122,7 @@ export class SystemdSupervisor implements Supervisor {
     for (const environment of app.environments) {
       for (const slot of slots) {
         const unitName = appUnitName(app.name, environment.name, slot);
-        this.units.delete(keyOf(app.id, environment.name, slot));
+        this.units.delete(instanceKey(app.id, environment.name, slot));
         this.run(["systemctl", "disable", "--now", unitName], {
           timeoutMs: 30000,
         });
@@ -384,16 +342,62 @@ function quoteExecArg(value: string): string {
   return value;
 }
 
+export function ensureSystemUser(
+  run: SystemCommand,
+  user: string,
+  homeDir: string,
+  options: { label: string; requireUid?: boolean },
+): { created: boolean; uid: string | null } {
+  const existing = run(["id", "-u", user]);
+  if (existing.code === 0) {
+    const uid = existing.stdout.trim();
+    return { created: false, uid: uid === "" ? null : uid };
+  }
+  const created = run([
+    "useradd",
+    "--system",
+    "--user-group",
+    "--no-create-home",
+    "--home-dir",
+    homeDir,
+    "--shell",
+    "/usr/sbin/nologin",
+    user,
+  ]);
+  if (created.code !== 0) {
+    const detail = (created.stderr || created.stdout).trim();
+    throw new Error(
+      `create ${options.label} failed${
+        detail === "" ? ` with exit code ${created.code}` : `: ${detail}`
+      }`,
+    );
+  }
+  let uid: string | null = null;
+  if (options.requireUid) {
+    const read = run(["id", "-u", user]);
+    const trimmed = read.stdout.trim();
+    uid = read.code === 0 && trimmed !== "" ? trimmed : null;
+  }
+  return { created: true, uid };
+}
+
 function writeFileAtomic(path: string, content: string, mode: number): void {
-  writeFileSync(path, content, { mode });
-  chmodSync(path, mode);
+  const temp = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temp, content, { mode });
+    chmodSync(temp, mode);
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 function runOrThrow(
   run: SystemCommand,
   argv: string[],
   label: string,
-): CommandResult {
+): SystemCommandResult {
   const result = run(argv, { timeoutMs: 30000 });
   if (result.code !== 0) {
     const detail = (result.stderr || result.stdout).trim();
@@ -402,14 +406,4 @@ function runOrThrow(
     );
   }
   return result;
-}
-
-function keyOf(
-  appId: string,
-  environment: EnvironmentName,
-  slot?: ColorSlot,
-): string {
-  return slot === undefined
-    ? `${appId}:${environment}`
-    : `${appId}:${environment}:${slot}`;
 }

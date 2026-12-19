@@ -91,6 +91,7 @@ export class SnapshotsService {
     mkdirSync(snapshotDir, { recursive: true });
 
     const files: SnapshotFile[] = [];
+    let totalBytes: number;
     try {
       for (const path of findDatabases(paths.dataDir)) {
         const source = join(paths.dataDir, ...path.split("/"));
@@ -99,7 +100,7 @@ export class SnapshotsService {
         vacuumInto(source, target, path);
         files.push({ path, bytes: statSync(target).size });
       }
-      const totalBytes = files.reduce((sum, file) => sum + file.bytes, 0);
+      totalBytes = files.reduce((sum, file) => sum + file.bytes, 0);
       writeFileSync(
         join(snapshotDir, "manifest.json"),
         `${JSON.stringify(
@@ -144,7 +145,7 @@ export class SnapshotsService {
       reason,
       releaseId,
       files,
-      totalBytes: files.reduce((sum, file) => sum + file.bytes, 0),
+      totalBytes,
       createdAt,
     };
   }
@@ -364,10 +365,8 @@ export class SnapshotsService {
     const rows = this.db
       .query("SELECT id FROM snapshots WHERE app_id = ? ORDER BY rowid DESC")
       .all(appId) as Array<{ id: string }>;
-    const stale = rows
-      .filter((row) => !protectedIds.has(row.id))
-      .slice(this.retention);
-    for (const row of stale) {
+    for (const [index, row] of rows.entries()) {
+      if (index < this.retention || protectedIds.has(row.id)) continue;
       this.db.query("DELETE FROM snapshots WHERE id = ?").run(row.id);
       rmSync(join(snapshotsDir, row.id), { recursive: true, force: true });
     }

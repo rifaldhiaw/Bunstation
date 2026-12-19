@@ -686,20 +686,22 @@ export class CloudflareService {
     apiToken: string,
   ): Promise<void> {
     const tunnelHost = `${row.tunnel_id}.cfargotunnel.com`;
-    for (const entry of this.desiredHostnames(row.zone_name)) {
-      await this.ensureDnsRecord(
+    await Promise.all([
+      ...this.desiredHostnames(row.zone_name).map((entry) =>
+        this.ensureDnsRecord(
+          apiToken,
+          entry.zoneId ?? row.zone_id,
+          entry.hostname,
+          tunnelHost,
+        ),
+      ),
+      this.ensureDnsRecord(
         apiToken,
-        entry.zoneId ?? row.zone_id,
-        entry.hostname,
+        row.zone_id,
+        hooksHostnameFor(row.zone_name),
         tunnelHost,
-      );
-    }
-    await this.ensureDnsRecord(
-      apiToken,
-      row.zone_id,
-      hooksHostnameFor(row.zone_name),
-      tunnelHost,
-    );
+      ),
+    ]);
   }
 
   private async ensureDnsRecord(

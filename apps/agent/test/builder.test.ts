@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SystemdBuilder } from "../src/builder.ts";
-import type { CommandResult } from "../src/systemd.ts";
+import type { SystemCommandResult } from "../src/command-runner.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -18,7 +18,7 @@ class FakeSystem {
   failUseradd = false;
   failChown = false;
 
-  run = (argv: string[]): CommandResult => {
+  run = (argv: string[]): SystemCommandResult => {
     this.calls.push(argv);
     if (argv[0] === "id") {
       const user = this.users.get(argv[2] ?? "");

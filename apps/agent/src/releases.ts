@@ -109,6 +109,10 @@ export class ReleaseService {
     return stale;
   }
 
+  delete(releaseId: string): void {
+    this.db.query("DELETE FROM releases WHERE id = ?").run(releaseId);
+  }
+
   listWithLiveState(appId: string): VersionInfo[] {
     const releases = this.listByApp(appId);
     if (releases.length === 0) return [];
