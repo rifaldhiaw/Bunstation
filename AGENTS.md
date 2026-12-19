@@ -1,0 +1,211 @@
+# AGENTS.md
+
+Guide for agents/contributors on Bunstation. The code is the source of truth;
+this file is the map, the rules that are easy to break, and how to check work.
+All v1 items are built; there is no open tracker.
+
+## Repo map
+
+- `apps/agent/src/`: Bun agent. Read `index.ts` (wiring/env) and `server.ts`
+  (`createCore`/servers) first. Services: `apps`, `pipeline`, `deploy-queue`,
+  `deploy-tokens`, `env-vars`, `snapshots`, `backups`, `schedules`,
+  `notifications`, `cloudflare`, `github`, `runtimes`, `storage`, `frontdoor`,
+  `supervisor`, `systemd`, `builder`, `source`, `secrets`, `rpc`.
+- `apps/agent/test/`: `bun:test` suites with fake fetch/run/scheduler/systemd;
+  fixtures in `fixtures/`.
+- `apps/ui/src/`: React 19 dashboard, no framework/CSS deps, self-hosted fonts;
+  `api.ts` is the only network layer; `DESIGN.md` is the visual direction.
+- `packages/api/src/index.ts`: oRPC v2 contract (management + deploy APIs).
+  `packages/shared/src/types.ts`: shared JSON types.
+- `bin/bunstation`, `scripts/bunstation-cli.ts`: local CLI (SSH tunnel + JSON
+  over SSH). `scripts/install.sh`: VPS installer.
+- `site/`: GitHub Pages landing page + installer (deployed on push to `main`).
+- `examples/hello/`: local demo app. `spikes/aot/`: M0 spike/runner.
+- `dist/bunstation.aot`: generated, gitignored; do not edit.
+
+## Commands
+
+```sh
+bun fmt && bun check --no-script && bun lint && bun test   # full check
+bun test apps/agent/test/<file>.test.ts    # one suite
+bun run build                               # dist/bunstation.aot (~6.3 MB)
+bun run agent                               # agent + UI dev server (HMR)
+bun run spike                               # M0 spike -> spikes/aot/.work
+bash -n scripts/install.sh                  # installer syntax
+```
+
+Run all before committing. Tests take ~10 s (real `bun compile` in
+`pipeline.test.ts`); keep them offline and deterministic.
+
+## Architecture and invariants
+
+- **Runtime:** Bun 1.5.0; agent + dashboard are one AOT program file. AOT is not
+  portable across Bun versions/platforms; builds run on the target VPS. AOT does
+  not autoload `.env`: config comes from process env (`BUNSTATION_*`).
+- **HTTP:** management API + dashboard on `127.0.0.1:7777` (SSH tunnel only);
+  deploy API + GitHub webhook on `127.0.0.1:7778`. Only `hooks.<zone>` is
+  public (`/github`, `/api/v1/deploy*`).
+- **API contract:** oRPC v2 beta pinned (`2.0.0-beta.55`). Contract-first,
+  type-only schemas (`orpcType<T>()`), `openapi({ method, path, successStatus })`
+  metadata, `OpenAPIHandler` under `/api/v1`, preserving REST paths, statuses,
+  JSON error envelope `{ "error": { "code", "message" } }` and 405s. Only
+  `POST /github` (raw-body HMAC) is hand-written in `server.ts`. Validation
+  stays in services (`validation.ts`, `errors.ts`), not schemas. 204 routes use
+  `.output(orpcType<void>())` and handlers return `undefined`.
+- **Errors:** services throw `HttpError(status, code, message)` or
+  `badRequest`/`notFound`/`conflict`; register new codes in
+  `API_ERROR_STATUSES` (`rpc.ts`).
+- **Control DB:** `bun:sqlite`, `PRAGMA foreign_keys = ON`, WAL on files,
+  `busy_timeout`. `db.ts` is schema truth. New tables: `CREATE TABLE IF NOT
+EXISTS` in `SCHEMA`. New columns: `ensureColumn(db, table, column,
+definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
+  Changing a CHECK constraint needs an explicit migration (see
+  `migrateSnapshotReasons`). Multi-row updates use `db.transaction`.
+- **Apps and ports:** each app gets `staging` and `production` environments;
+  loopback ports `20000–29999` (configurable; span < 10000, `portEnd <= 45535`).
+  Blue port = port + 10000, green = port + 20000. `apps.delete` cascades rows;
+  app name `hooks` is reserved.
+- **Deploy pipeline:** source fetch (GitHub codeload zip with optional token, or
+  local directory) → `bun install` (skipped without `package.json`, frozen when
+  `bun.lock` exists) → `bun compile --no-compile-runtime <entry> --outfile
+app.aot` → manifest + release row → activate → health check → rollback →
+  prune releases. Logs stored (last 2000) and streamed over SSE
+  (`deployments/:id/logs/stream`, `Last-Event-ID` resume, ends on terminal).
+  One active deploy per app-env; newer queued supersedes; `recoverInterrupted`
+  fails interrupted deploys.
+- **Staging vs production:** staging restarts in place on its port. Production is
+  blue-green: `FrontDoor` (`frontdoor.ts`) listens on the environment port and
+  proxies to the active colour port; deploy/promote/rollback/env change starts
+  the idle colour, waits for health, flips, records `activeColor` + colour
+  release ids, stops the old colour; failed health stops the new colour and keeps
+  the old serving. `restoreFrontDoors()` in `createCore` resumes listeners for
+  running production releases. Take a pre-production snapshot before a production
+  switch (fail the switch if snapshot fails).
+- **Supervisors/units:** `LocalSupervisor` (dev child processes) and
+  `SystemdSupervisor` (VPS). Staging/default unit
+  `bunstation-app-<app>-<env>.service` + `apps/<app>/env/<env>.env`; production
+  colours `...-production-blue.service` / `-green` + `production-blue.env` /
+  `production-green.env`. Units run as unprivileged `app-<app>` users,
+  `ProtectSystem=strict`, writable only `DATA_DIR`, env file root-owned 0600;
+  release dirs root-owned and read-only to apps.
+- **Builder:** on a systemd VPS, `SystemdBuilder` creates a `builder` user and
+  runs build commands via `systemd-run --scope --quiet -p MemoryMax=512M -p
+CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
+--no-new-privs -- <cmd>`, with builder HOME/TMPDIR/Bun cache; workspace and
+  release dir chowned while building, release dir handed back to `0:0` after
+  compile. Local dev builds as the agent user (`BUNSTATION_BUILDER_USER=off`
+  disables on systemd).
+- **Cloudflare:** API mode manages one zone + tunnel `bunstation-<zone>` with
+  ingress for generated hostnames, `hooks`, custom domains and proxied CNAMEs.
+  Token mode stores only the tunnel token, runs cloudflared and reports
+  `mode: "token"`. Custom domains require API mode, match the longest zone
+  suffix in the same account, reject duplicates/generated/`hooks` hostnames, and
+  are deleted in `beforeAppDeleted` before the cascade. Non-matching DNS records
+  fail sync naming the hostname. Cloudflare/GitHub tokens are encrypted with
+  `SecretBox`; cloudflared runs locally or via `SystemdCloudflared`.
+- **GitHub:** encrypted token; one webhook per app at
+  `https://hooks.<zone>/github` via API (adopt existing, update on sync/zone
+  change, delete on app delete/disconnect). `POST /github` verifies HMAC-SHA-256
+  with the stored secret or `BUNSTATION_WEBHOOK_SECRET` and queues staging for
+  `main`/stagingBranch.
+- **Runtimes:** installed under `BUNSTATION_BUN_VERSIONS_DIR`
+  (`/opt/bun/versions/<ver>/bun` on systemd). Install downloads
+  `bun-<os>-<arch>.zip` + `SHASUMS256.txt`, verifies SHA-256, extracts with
+  `Bun.Archive`, checks `<bun> --version`, sets `default_bun_version` in
+  `settings`. Builds use the default runtime; releases record `bunVersion` and
+  run on that runtime. Rebuild queues staging deploys (trigger `rebuild`) for
+  apps behind the default runtime. Removal refuses the agent's runtime, default
+  build runtime, releases referencing it, and units pointing at it
+  (`RUNTIME_IN_USE`).
+- **Snapshots:** `VACUUM INTO` every `*.db` in `DATA_DIR` (reasons `manual`,
+  `pre-production`, `pre-restore`, `scheduled`) into `apps/<app>/snapshots/<id>/`
+  with `manifest.json`; last N kept. Restore saves `pre-restore`, stops
+  environments, replaces DB files (removing newer DBs), restarts. Drill opens
+  copies read-only, runs `PRAGMA integrity_check`, counts tables. Upload writes
+  manifest + files via `StorageService`/`Bun.S3Client` to
+  `BUNSTATION_S3_BUCKET` with prefix (`409 STORAGE_NOT_CONFIGURED` without
+  config). Cleanup prunes retention and orphan dirs.
+- **Agent backups:** `VACUUM INTO` control DB + every `apps/<app>/env/*.env`
+  into `<dataDir>/backups/<id>/` with manifest; last N kept. No restore command
+  (stop agent, copy DB manually).
+- **Schedules/notifications:** `Bun.cron` 5 fields (minute hour day month
+  weekday; no seconds). Snapshot `0 3 * * *`, cleanup `30 3 * * *`, agent backup
+  `0 4 * * *`; `off` disables; failures logged, never fatal. Failed-deploy
+  webhook URL in `settings` (`PUT /notifications`, http/https or empty/null);
+  POST `{ event: "deploy.failed", deploymentId, appId, environment, ref, sha,
+trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
+  failures logged, never fail the deploy. Test posts `{ event: "test", ... }`.
+- **Secrets:** `SecretBox` AES-256-GCM (`secrets.key`, 0600) encrypts Cloudflare
+  API/tunnel tokens, GitHub token/secret and app env values. Deploy tokens are
+  random, stored only as SHA-256 hashes, shown once. Never log/return raw secrets.
+
+## Testing rules
+
+- Every feature has `bun:test` coverage in `apps/agent/test/`. Tests are offline:
+  inject fake `fetch`/`run`/scheduler/supervisor via service options; never call
+  real Cloudflare, GitHub, S3, systemd, SSH or `cloudflared`. `pipeline.test.ts`
+  intentionally runs real `bun compile` with local fixtures.
+- Reuse existing fakes (`FakeCloudflare`, `FakeGitHubApi`, fake `RunCommand`,
+  `FakeSystem`, fake storage client/scheduler). Keep port ranges disjoint:
+  pipeline `24000–24099`, systemd `25000–25099`, front door `27101+`; other
+  suites use 20000/20500/21000/22000/23000 ranges. Use `mkdtempSync` dirs and
+  clean up in `afterEach`/`finally`.
+- `pipeline.test.ts`: `disposeHarness` calls `pipeline.shutdown()` (closes
+  front-door listeners) and `supervisor.stopAll()`; keep this or the next test's
+  front door fails to bind. Never leave servers, front doors or child processes
+  running.
+- Type-error fixtures (`spikes/aot/type-error`,
+  `apps/agent/test/fixtures/type-error`) are excluded from root `bun check`; tests
+  compile them to assert failure. Don't import them normally.
+- `expectHttpError` (`test/helpers.ts`) asserts status/code; `waitFor` waits for
+  process conditions; typed-client checks go in `rpc.test.ts`; HTTP shape/405
+  checks in `http.test.ts`. Tests pin REST paths, statuses and envelope.
+
+## Conventions
+
+- TypeScript strict (`strict`, `noUncheckedIndexedAccess`); explicit `.ts`
+  imports, `import type` for types, workspace packages `@bunstation/shared` and
+  `@bunstation/api`. `bun fmt` is the style authority (double quotes,
+  semicolons, 2-space, trailing commas). Services own validation/rules with
+  injected deps; routes stay thin. No new dependencies unless asked; `@orpc/*`
+  stays pinned at `2.0.0-beta.55`; no Zod/Valibot.
+- UI: React function components + hooks, plain CSS in `apps/ui/src/styles.css`,
+  no UI/CSS dependencies. All network calls in `apps/ui/src/api.ts`. Use existing
+  views/classes (`loading-note`, `empty-note`, `ErrorBanner`, `form-error`,
+  `env-saved`); add station views in `App.tsx`/`TopBar.tsx`. Follow
+  `apps/ui/DESIGN.md` (paper/ink/tangerine, one bold env pair, quiet tables;
+  dark only logs/revealed tokens).
+- Adding an API procedure: interfaces in `packages/api/src/index.ts` + procedure
+  with `openapi` metadata/success status → handler + `API_ERROR_STATUSES` in
+  `rpc.ts` → `apps/ui/src/api.ts` method → service test + `rpc.test.ts`
+  typed-client check (`http.test.ts` if status/405/shape matters).
+- Adding a service: construct in `createCore` (`server.ts`), expose on
+  `AgentCore`, pass options/env from `index.ts`, inject fakes in tests. Keep
+  `createCore` sync and side-effect-light (front doors restored once).
+- Use `newId()`/`nowIso()` (`ids.ts`), `appPaths()` for paths, `SecretBox` for
+  secrets, `HttpError` helpers for failures. Never hand-edit `dist/`,
+  `node_modules/`, `.data*`, `.tools/` or spike outputs.
+- Git: don't commit, branch, push or open PRs unless asked. When asked, keep
+  focused commits using `feat: ...`/`fix: ...`/`docs: ...`/`dev: ...`, no
+  signatures or tool attributions.
+
+## Decisions and boundaries
+
+- **Type-only API schemas** (no Zod/Valibot): validation in services keeps AOT
+  small (~6.3 MB); OpenAPI metadata still gives paths/methods/statuses. Revisit
+  only if a schema-rich OpenAPI document is needed.
+- **"Separate per-env secret files"** means existing per-environment root-owned
+  env files (`apps/<app>/env/*.env`, including `production-blue/green.env`),
+  encrypted DB values and agent backups; no separate mechanism in v1.
+- **Out of v1:** container runtimes, managed Postgres/Redis addons,
+  direct-domain HTTPS, one-click catalog, teams/roles, PR previews, autoscaling,
+  non-Bun builds, automated agent-backup restore, automatic snapshot upload.
+
+## Verify outside this repo
+
+Local tests use fakes; verify for real before shipping: systemd VPS
+(`bunstation.service`, app/tunnel units, builder scope/user, chown,
+`cloudflared`), Cloudflare account/tunnel/custom domains, GitHub OAuth/webhooks
+and private codeload downloads, Bun runtime download/SHA-256, S3-compatible
+upload, and GitHub Pages deploy (push `main`; landing page at
+`https://rifaldhiaw.github.io/bunstation/`).
