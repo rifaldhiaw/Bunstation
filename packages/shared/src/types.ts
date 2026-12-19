@@ -58,7 +58,8 @@ export interface VersionInfo extends Release {
   productionCurrent: boolean;
 }
 
-export type SnapshotReason = "manual" | "pre-production" | "pre-restore";
+export type SnapshotReason =
+  "manual" | "pre-production" | "pre-restore" | "scheduled";
 
 export interface SnapshotFile {
   path: string;

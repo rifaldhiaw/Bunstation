@@ -67,6 +67,8 @@ export function snapshotReasonLabel(reason: SnapshotReason): string {
       return "Before production switch";
     case "pre-restore":
       return "Before restore";
+    case "scheduled":
+      return "Scheduled";
     default:
       return "Manual";
   }

@@ -96,7 +96,7 @@ const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS snapshots (
     id TEXT PRIMARY KEY,
     app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
-    reason TEXT NOT NULL CHECK (reason IN ('manual', 'pre-production', 'pre-restore')),
+    reason TEXT NOT NULL CHECK (reason IN ('manual', 'pre-production', 'pre-restore', 'scheduled')),
     release_id TEXT REFERENCES releases(id) ON DELETE SET NULL,
     files_json TEXT NOT NULL,
     total_bytes INTEGER NOT NULL,
@@ -159,8 +159,38 @@ export function openDatabase(path: string): Database {
   );
   ensureColumn(db, "environments", "blue_release_id", "TEXT");
   ensureColumn(db, "environments", "green_release_id", "TEXT");
+  migrateSnapshotReasons(db);
 
   return db;
+}
+
+function migrateSnapshotReasons(db: Database): void {
+  const row = db
+    .query(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'snapshots'",
+    )
+    .get() as { sql: string } | null;
+  if (!row || row.sql.includes("'scheduled'")) return;
+  const columns = `id, app_id, reason, release_id, files_json, total_bytes, created_at`;
+  db.transaction(() => {
+    db.run(`CREATE TABLE snapshots_new (
+      id TEXT PRIMARY KEY,
+      app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+      reason TEXT NOT NULL CHECK (reason IN ('manual', 'pre-production', 'pre-restore', 'scheduled')),
+      release_id TEXT REFERENCES releases(id) ON DELETE SET NULL,
+      files_json TEXT NOT NULL,
+      total_bytes INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    )`);
+    db.run(
+      `INSERT INTO snapshots_new (${columns}) SELECT ${columns} FROM snapshots`,
+    );
+    db.run("DROP TABLE snapshots");
+    db.run("ALTER TABLE snapshots_new RENAME TO snapshots");
+    db.run(
+      "CREATE INDEX IF NOT EXISTS idx_snapshots_app ON snapshots (app_id)",
+    );
+  })();
 }
 
 function ensureColumn(

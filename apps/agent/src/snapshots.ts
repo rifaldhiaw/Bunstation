@@ -25,6 +25,7 @@ const SNAPSHOT_REASONS: readonly SnapshotReason[] = [
   "manual",
   "pre-production",
   "pre-restore",
+  "scheduled",
 ];
 
 export interface SnapshotsServiceOptions {
@@ -199,6 +200,47 @@ export class SnapshotsService {
         rmSync(entry.temp, { force: true });
       }
     }
+  }
+
+  cleanup(): { pruned: number; orphans: number } {
+    let pruned = 0;
+    let orphans = 0;
+    for (const app of this.apps.list()) {
+      const paths = appPaths(this.dataDir, app.name);
+      const before = this.db
+        .query("SELECT COUNT(*) AS count FROM snapshots WHERE app_id = ?")
+        .get(app.id) as { count: number };
+      this.prune(app.id, paths.snapshotsDir, []);
+      const after = this.db
+        .query("SELECT COUNT(*) AS count FROM snapshots WHERE app_id = ?")
+        .get(app.id) as { count: number };
+      pruned += before.count - after.count;
+
+      if (
+        existsSync(paths.snapshotsDir) &&
+        statSync(paths.snapshotsDir).isDirectory()
+      ) {
+        const known = new Set(
+          (
+            this.db
+              .query("SELECT id FROM snapshots WHERE app_id = ?")
+              .all(app.id) as Array<{ id: string }>
+          ).map((row) => row.id),
+        );
+        for (const entry of readdirSync(paths.snapshotsDir, {
+          withFileTypes: true,
+        })) {
+          if (!entry.isDirectory()) continue;
+          if (known.has(entry.name)) continue;
+          rmSync(join(paths.snapshotsDir, entry.name), {
+            recursive: true,
+            force: true,
+          });
+          orphans += 1;
+        }
+      }
+    }
+    return { pruned, orphans };
   }
 
   private prune(

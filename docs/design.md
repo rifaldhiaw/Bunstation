@@ -525,8 +525,14 @@ routing come later, once the tunnel path is solid.
   as a `pre-restore` snapshot → replace the `*.db` files (removing
   databases created since) → start the app on its current release.
   Uploading snapshots to object storage is a post-MVP option.
-- `Bun.cron()` inside the agent drives scheduled snapshots, release
-  pruning and cleanup (scheduled snapshots are not built yet).
+- `Bun.cron()` inside the agent drives scheduled snapshots and cleanup
+  (built): snapshots of every app with reason `scheduled`
+  (`BUNSTATION_SNAPSHOT_CRON`, default `0 3 * * *`) and a cleanup job
+  (`BUNSTATION_CLEANUP_CRON`, default `30 3 * * *`) that prunes
+  snapshots beyond retention and removes orphaned snapshot dirs. Both
+  five-field cron expressions can be set to `off`; a failure is logged
+  and does not stop the other apps or jobs. Release pruning still runs
+  after each deploy.
 - Back up the agent's own DB and
   `/var/lib/bunstation/apps/<app>/env/*.env` (encrypted at rest) the same
   way.
@@ -593,10 +599,11 @@ routing come later, once the tunnel path is solid.
    and an ingress rule, removed with the domain or the app); blue-green
    production deploys are built (in-agent front door, two units/ports
    per production environment, flip after health, rollback as a flip);
-   scheduled snapshots remain.
-5. **M4 polish.** Runtime upgrade rollout, scheduled snapshots and agent
-   DB backups, notifications; blue-green prod deploys are built (the
-   first post-MVP feature). Release pruning is built (last 5 per app,
+   scheduled snapshots and cleanup are built (`Bun.cron`,
+   `BUNSTATION_SNAPSHOT_CRON` / `BUNSTATION_CLEANUP_CRON`).
+5. **M4 polish.** Runtime upgrade rollout and agent DB backups remain;
+   notifications, scheduled snapshots/cleanup and blue-green prod deploys
+   are built. Release pruning is built (last 5 per app,
    `BUNSTATION_RELEASE_RETENTION`; live and in-flight releases kept).
 
 Leave out of v1: container runtimes, managed database addons, direct

@@ -67,6 +67,13 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       `DATA_DIR` before a production release switch, manual snapshots,
       restore (with a `pre-restore` snapshot) and per-app retention
       (`snapshots.ts`, `BUNSTATION_SNAPSHOT_RETENTION`).
+- [x] Scheduled snapshots and cleanup: `Bun.cron` jobs inside the agent
+      take a `scheduled` snapshot of every app
+      (`BUNSTATION_SNAPSHOT_CRON`, default `0 3 * * *`) and prune old
+      snapshots plus orphaned snapshot directories
+      (`BUNSTATION_CLEANUP_CRON`, default `30 3 * * *`); either can be
+      set to `off`, failures are logged, and the snapshots table CHECK
+      migrates existing DBs (`schedules.ts`, `snapshots.ts` `cleanup`).
 - [x] Release pruning: after a deploy finishes, releases beyond the last
       `BUNSTATION_RELEASE_RETENTION` (default 5) per app are deleted from
       the control DB and disk, keeping any release an environment points
@@ -121,8 +128,8 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 - [x] React dashboard embedded in the agent AOT: app switcher, staging
       and production cards, versions with promote and rollback, deploy
       form and logs, activity, Cloudflare view, env editor, deploy
-      tokens, data snapshots with restore, custom domains, add/delete
-      app
+      tokens, data snapshots with restore (manual and scheduled),
+      custom domains, add/delete app
       (`apps/ui/src/`).
 - [x] Dashboard dev loop uses Bun's fullstack dev server: the HTML import
       route is shared with production, `BUNSTATION_UI_DEV=1` (set by
@@ -143,8 +150,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Roadmap leftovers
 
-- [ ] Scheduled snapshots with `Bun.cron` and cleanup jobs (design
-      "SQLite, data and backups").
 - [ ] Runtime upgrades: install a new Bun under
       `/opt/bun/versions/<ver>`, rebuild apps onto it with health
       checks, delete unused versions (design "Runtime upgrades").

@@ -4,6 +4,12 @@ import type { CloudflareServiceOptions } from "./cloudflare.ts";
 import { loadConfig } from "./config.ts";
 import { openDatabase } from "./db.ts";
 import { DeployPipeline } from "./pipeline.ts";
+import {
+  DEFAULT_CLEANUP_CRON,
+  DEFAULT_SNAPSHOT_CRON,
+  parseCronSetting,
+  Schedules,
+} from "./schedules.ts";
 import { SecretBox } from "./secrets.ts";
 import { createCore, createServers, type AgentServers } from "./server.ts";
 import {
@@ -44,6 +50,14 @@ const snapshotRetention = readPositiveNumber(
   5,
 );
 const releaseRetention = readPositiveNumber("BUNSTATION_RELEASE_RETENTION", 5);
+const snapshotCron = parseCronSetting(
+  process.env.BUNSTATION_SNAPSHOT_CRON,
+  DEFAULT_SNAPSHOT_CRON,
+);
+const cleanupCron = parseCronSetting(
+  process.env.BUNSTATION_CLEANUP_CRON,
+  DEFAULT_CLEANUP_CRON,
+);
 const uiDev = config.uiDev === true && !isAotProgram();
 
 const supervisor: Supervisor = systemdEnabled
@@ -100,6 +114,15 @@ const core = createCore(
 
 core.queue.recoverInterrupted();
 core.cloudflare.resume();
+const schedules = new Schedules(
+  { apps: core.apps, snapshots: core.snapshots },
+  {
+    snapshotCron,
+    cleanupCron,
+    log: (line) => console.log(line),
+  },
+);
+schedules.start();
 const cloudflare = core.cloudflare.status();
 
 let servers: AgentServers;
@@ -153,6 +176,7 @@ async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`[agent] ${signal} received, shutting down`);
+  schedules.stop();
   await core.queue.stop();
   await supervisor.stopAll();
   await core.cloudflare.shutdown();

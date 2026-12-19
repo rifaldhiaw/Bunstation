@@ -99,7 +99,13 @@ Working today:
   running environments, saves the current SQLite files as a
   `pre-restore` snapshot, replaces them with the snapshot (removing
   databases created since) and starts the app again on its current
-  releases.
+  releases. Two `Bun.cron` jobs run inside the agent: a scheduled
+  snapshot of every app (`BUNSTATION_SNAPSHOT_CRON`, default
+  `0 3 * * *`, reason `scheduled`) and a cleanup job
+  (`BUNSTATION_CLEANUP_CRON`, default `30 3 * * *`) that prunes
+  snapshots beyond retention and removes orphaned snapshot directories.
+  Set either variable to `off` to disable that job; a failed scheduled
+  snapshot is logged and skipped.
 - **Release pruning:** after a deploy finishes, releases beyond the last
   5 per app (`BUNSTATION_RELEASE_RETENTION`) are pruned from the control
   DB and disk. A release an environment still points at or an in-flight
@@ -140,8 +146,7 @@ Working today:
 
 Not yet built: SSH tunnel helper, runtime upgrades, separate per-env
 secret files, builder user separation (builds run as root in the
-prototype), scheduled snapshots (Bun.cron) and backups of the agent's
-own DB and env files.
+prototype) and backups of the agent's own DB and env files.
 
 ## Requirements
 
@@ -241,6 +246,8 @@ oRPC contract and handlers included.
 | `BUNSTATION_HEALTH_TIMEOUT_MS`  | `15000`            | how long to wait for `healthPath` after starting a release                                                                      |
 | `BUNSTATION_COMMAND_TIMEOUT_MS` | `300000`           | timeout for `bun install` and `bun compile`                                                                                     |
 | `BUNSTATION_SNAPSHOT_RETENTION` | `5`                | SQLite data snapshots kept per app; older ones are pruned                                                                       |
+| `BUNSTATION_SNAPSHOT_CRON`      | `0 3 * * *`        | `Bun.cron` schedule (minute hour day month weekday) for snapshots of every app; `off` disables it                               |
+| `BUNSTATION_CLEANUP_CRON`       | `30 3 * * *`       | `Bun.cron` schedule for pruning old snapshots and orphaned snapshot dirs; `off` disables it                                     |
 | `BUNSTATION_RELEASE_RETENTION`  | `5`                | releases kept per app; older ones are pruned unless live or in flight                                                           |
 
 Do not bind the management port to a public interface; the SSH tunnel is
@@ -505,7 +512,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 94 tests across 18 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, and systemd unit generation with a fake runner
+bun test    # 97 tests across 19 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
@@ -537,7 +544,8 @@ apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       deploy tokens, deploy queue, release service, logs,
                       env vars service, SQLite data snapshots, real
                       pipeline, in-agent front door for blue-green
-                      production, local and systemd supervisors,
+                      production, Bun.cron snapshot/cleanup schedules,
+                      local and systemd supervisors,
                       GitHub/directory source, GitHub webhook, static
                       dashboard serving, oRPC OpenAPI handlers for the
                       management and deploy APIs, GitHub webhook service,
@@ -546,7 +554,8 @@ apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
 apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       source fetchers, webhook, static UI, versions,
                       promote/rollback and release pruning, blue-green
-                      flips and the front door, real
+                      flips and the front door, scheduled snapshots,
+                      real
                       compile/run/promote/env apply, snapshots and
                       restore, secrets, cloudflared, Cloudflare sync,
                       GitHub webhook sync (fake GitHub API), systemd
