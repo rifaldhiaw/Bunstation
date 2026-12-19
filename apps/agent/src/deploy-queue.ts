@@ -43,6 +43,7 @@ export interface EnqueueDeployInput {
 
 export interface DeployQueueOptions {
   onLog?: (deploymentId: string, line: string) => void;
+  onFailed?: (deployment: Deployment) => void;
 }
 
 export interface ListDeploymentsFilter {
@@ -176,6 +177,14 @@ export class DeployQueue {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.finishFailed(deployment.id, message);
+      const failed = this.getDeployment(deployment.id);
+      if (failed !== null && this.options.onFailed) {
+        try {
+          this.options.onFailed(failed);
+        } catch (hookError) {
+          console.error("[agent] deploy failed hook crashed", hookError);
+        }
+      }
     } finally {
       this.processing = false;
     }

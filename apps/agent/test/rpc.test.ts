@@ -325,6 +325,29 @@ describe("oRPC API", () => {
     );
     expect(baseRemoval.code).toBe("RUNTIME_IN_USE");
 
+    expect((await client.notifications.status()).notifications).toEqual({
+      webhookUrl: null,
+    });
+    const badWebhook = await expectError(() =>
+      client.notifications.configure({ webhookUrl: "ftp://example.org" }),
+    );
+    expect(badWebhook.code).toBe("INVALID_NOTIFICATION_URL");
+    const unconfiguredTest = await expectError(() =>
+      client.notifications.test(),
+    );
+    expect(unconfiguredTest.code).toBe("NOTIFICATIONS_NOT_CONFIGURED");
+    expect(
+      (
+        await client.notifications.configure({
+          webhookUrl: "https://hooks.example.org/abc",
+        })
+      ).notifications,
+    ).toEqual({ webhookUrl: "https://hooks.example.org/abc" });
+    expect(
+      (await client.notifications.configure({ webhookUrl: null }))
+        .notifications,
+    ).toEqual({ webhookUrl: null });
+
     expect(await client.apps.delete({ appId: app.id })).toBeUndefined();
     const deleted = await expectError(() => client.apps.get({ appId: app.id }));
     expect(deleted.code).toBe("APP_NOT_FOUND");

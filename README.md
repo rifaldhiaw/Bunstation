@@ -120,6 +120,12 @@ Working today:
   snapshots beyond retention and removes orphaned snapshot directories.
   Set either variable to `off` to disable that job; a failed scheduled
   snapshot is logged and skipped.
+- **Failed deploy notifications:** set a webhook URL in **Activity** and
+  Bunstation POSTs JSON (`event: "deploy.failed"` with the deployment,
+  app, environment, ref, sha, trigger and error) when a deploy fails.
+  Delivery failures are logged and never fail a deploy; **Send test**
+  posts a `test` payload. The URL is stored in the control DB and
+  cleared by saving it empty.
 - **Release pruning:** after a deploy finishes, releases beyond the last
   5 per app (`BUNSTATION_RELEASE_RETENTION`) are pruned from the control
   DB and disk. A release an environment still points at or an in-flight
@@ -485,6 +491,9 @@ unchanged from the hand-written router.
 | `POST`   | `/api/v1/runtimes`                                  | install a Bun version (`version`) with checksum and make it the build runtime                                               |
 | `POST`   | `/api/v1/runtimes/:version/rebuild`                 | queue staging rebuilds on the build runtime for apps behind it                                                              |
 | `DELETE` | `/api/v1/runtimes/:version`                         | remove an unused Bun runtime                                                                                                |
+| `GET`    | `/api/v1/notifications`                             | failed deploy notification webhook status                                                                                   |
+| `PUT`    | `/api/v1/notifications`                             | set or clear the notification webhook (`webhookUrl`)                                                                        |
+| `POST`   | `/api/v1/notifications/test`                        | send a test payload to the configured webhook                                                                               |
 | `DELETE` | `/api/v1/cloudflare`                                | stop cloudflared and forget the connection (leaves the tunnel and DNS in Cloudflare)                                        |
 | `GET`    | `/api/v1/github`                                    | GitHub connection status and managed app webhooks                                                                           |
 | `POST`   | `/api/v1/github/connect`                            | connect a GitHub token (`token`): verify, store encrypted, sync app webhooks                                                |
@@ -531,7 +540,7 @@ Cloudflare Tunnel the deploy API is at
 bun check   # type check, Bun 1.5 built-in
 bun lint    # lint, Bun 1.5 built-in
 bun fmt     # format, Bun 1.5 built-in
-bun test    # 102 tests across 20 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, Bun runtime installs/rebuilds and removal checks with fake downloads, and systemd unit generation with a fake runner
+bun test    # 106 tests across 21 files, including real compile/run/promote/rollback/env-change, SQLite snapshots and restore, release pruning, typed oRPC management and deploy clients, SSE deploy log streaming, GitHub webhook sync with a fake API, Cloudflare API and token modes with a fake API, custom domains in a second zone with a fake API, blue-green production flips through the front door, scheduled snapshots and cleanup on a fake scheduler, Bun runtime installs/rebuilds and removal checks with fake downloads, failed deploy notifications with a fake webhook, and systemd unit generation with a fake runner
 bun run build          # dist/bunstation.aot, agent + dashboard in one program file
 bun run spike          # M0 AOT spike; writes spikes/aot/.work/report.json
 bash -n scripts/install.sh   # installer syntax check
@@ -564,8 +573,8 @@ apps/agent/src/       agent: Bun.serve servers, bun:sqlite, app service,
                       env vars service, SQLite data snapshots, real
                       pipeline, in-agent front door for blue-green
                       production, Bun.cron snapshot/cleanup schedules,
-                      Bun runtime installs and rebuilds, local and
-                      systemd supervisors,
+                      Bun runtime installs and rebuilds, failed deploy
+                      notifications, local and systemd supervisors,
                       GitHub/directory source, GitHub webhook, static
                       dashboard serving, oRPC OpenAPI handlers for the
                       management and deploy APIs, GitHub webhook service,
@@ -575,7 +584,7 @@ apps/agent/test/      bun:test tests for services, queue, HTTP API, logs,
                       source fetchers, webhook, static UI, versions,
                       promote/rollback and release pruning, blue-green
                       flips and the front door, scheduled snapshots,
-                      runtime installs, real
+                      runtime installs, notifications, real
                       compile/run/promote/env apply, snapshots and
                       restore, secrets, cloudflared, Cloudflare sync,
                       GitHub webhook sync (fake GitHub API), systemd

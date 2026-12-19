@@ -84,6 +84,12 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       the agent's runtime, the build runtime, releases in the control
       DB and systemd units that point at it (`runtimes.ts`, Runtime
       view, management API).
+- [x] Notifications on failed deploys: the deploy queue posts a JSON
+      webhook (`event: "deploy.failed"` with the deployment, app,
+      environment, ref, sha, trigger and error) to the URL set in
+      Activity (`GET/PUT /notifications`, `POST /notifications/test`);
+      delivery failures are logged and never fail a deploy
+      (`notifications.ts`, `deploy-queue.ts` `onFailed`, `settings`).
 - [x] Release pruning: after a deploy finishes, releases beyond the last
       `BUNSTATION_RELEASE_RETENTION` (default 5) per app are deleted from
       the control DB and disk, keeping any release an environment points
@@ -140,7 +146,7 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
       form and logs, activity, Cloudflare view, env editor, deploy
       tokens, data snapshots with restore (manual and scheduled),
       custom domains, Runtime view with Bun installs and rebuilds,
-      add/delete app
+      Activity notifications webhook, add/delete app
       (`apps/ui/src/`).
 - [x] Dashboard dev loop uses Bun's fullstack dev server: the HTML import
       route is shared with production, `BUNSTATION_UI_DEV=1` (set by
@@ -161,7 +167,6 @@ Legend: `[x]` built and tested in this repo, `[ ]` not built yet.
 
 ### Roadmap leftovers
 
-- [ ] Notifications on failed deploys (design M4).
 - [ ] Builder user separation: builds run as root in the prototype; run
       `bun install` and `bun compile` as a separate `builder` user in a
       transient systemd scope with memory/CPU caps (design "Deploy

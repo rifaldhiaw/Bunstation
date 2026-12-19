@@ -714,6 +714,11 @@ ul {
   margin-top: 22px;
 }
 
+.activity-view .notify-section {
+  margin-top: 28px;
+  max-width: 820px;
+}
+
 .danger-card {
   display: flex;
   flex-wrap: wrap;

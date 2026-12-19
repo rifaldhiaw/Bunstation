@@ -18,6 +18,10 @@ import { DeployTokenService } from "./deploy-tokens.ts";
 import { EnvVarsService } from "./env-vars.ts";
 import { HttpError } from "./errors.ts";
 import { GitHubService, type GitHubServiceOptions } from "./github.ts";
+import {
+  NotificationsService,
+  type NotificationsServiceOptions,
+} from "./notifications.ts";
 import { Router, jsonResponse } from "./http.ts";
 import { LogService } from "./logs.ts";
 import { ReleaseService } from "./releases.ts";
@@ -45,6 +49,7 @@ export interface AgentCore {
   snapshots: SnapshotsService;
   cloudflare: CloudflareService;
   github: GitHubService;
+  notifications: NotificationsService;
   runtimes: RuntimesService;
   queue: DeployQueue;
   rebuildOnRuntime: (version: string) => Deployment[];
@@ -85,6 +90,7 @@ export function createCore(
     secrets?: SecretBox;
     cloudflare?: CloudflareServiceOptions;
     github?: GitHubServiceOptions;
+    notifications?: NotificationsServiceOptions;
     cleanupApp?: (app: AppWithEnvironments) => Promise<void>;
     dataDir?: string;
     snapshotRetention?: number;
@@ -101,6 +107,7 @@ export function createCore(
     retention: options.snapshotRetention,
   });
   const runtimes = new RuntimesService(db, apps, releases, options.runtimes);
+  const notifications = new NotificationsService(db, options.notifications);
   const cloudflare = new CloudflareService(
     db,
     secrets,
@@ -136,6 +143,9 @@ export function createCore(
       }
       options.onLog?.(deploymentId, line);
     },
+    onFailed: (deployment) => {
+      void notifications.notifyDeployFailed(deployment);
+    },
   });
   return {
     apps,
@@ -146,6 +156,7 @@ export function createCore(
     snapshots,
     cloudflare,
     github,
+    notifications,
     runtimes,
     queue,
     rebuildOnRuntime: (version) =>

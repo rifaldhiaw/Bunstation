@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AppWithEnvironments, Deployment } from "@bunstation/shared";
+import type { FormEvent } from "react";
+import type {
+  AppWithEnvironments,
+  Deployment,
+  NotificationStatus,
+} from "@bunstation/shared";
 import { api } from "./api.ts";
 import { ErrorBanner } from "./Banner.tsx";
 import {
@@ -20,6 +25,12 @@ interface ActivityViewProps {
 export function ActivityView({ apps, onOpenApp }: ActivityViewProps) {
   const [deployments, setDeployments] = useState<Deployment[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notify, setNotify] = useState<NotificationStatus | null>(null);
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [savingNotify, setSavingNotify] = useState(false);
+  const [testingNotify, setTestingNotify] = useState(false);
+  const [notifyError, setNotifyError] = useState<string | null>(null);
+  const [notifyNote, setNotifyNote] = useState<string | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -35,6 +46,60 @@ export function ActivityView({ apps, onOpenApp }: ActivityViewProps) {
     setDeployments(null);
     void load();
   }, [load]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const data = await api.notifications();
+        setNotify(data.notifications);
+        setWebhookUrl(data.notifications.webhookUrl ?? "");
+      } catch (caught) {
+        setNotifyError(errorMessage(caught));
+      }
+    })();
+  }, []);
+
+  async function handleSaveNotify(
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> {
+    event.preventDefault();
+    if (savingNotify) return;
+    setSavingNotify(true);
+    setNotifyError(null);
+    setNotifyNote(null);
+    const trimmed = webhookUrl.trim();
+    try {
+      const data = await api.configureNotifications(
+        trimmed === "" ? null : trimmed,
+      );
+      setNotify(data.notifications);
+      setWebhookUrl(data.notifications.webhookUrl ?? "");
+      setNotifyNote(
+        data.notifications.webhookUrl === null
+          ? "Failed deploy notifications are off."
+          : "Failed deploy notifications are on.",
+      );
+    } catch (caught) {
+      setNotifyError(errorMessage(caught));
+    } finally {
+      setSavingNotify(false);
+    }
+  }
+
+  async function handleTestNotify(): Promise<void> {
+    if (testingNotify) return;
+    setTestingNotify(true);
+    setNotifyError(null);
+    setNotifyNote(null);
+    try {
+      await api.testNotification();
+      setNotifyNote("Test notification sent to the webhook.");
+    } catch (caught) {
+      setNotifyError(errorMessage(caught));
+    } finally {
+      setTestingNotify(false);
+    }
+  }
 
   const active =
     deployments?.some((deployment) => isActiveDeployment(deployment.status)) ??
@@ -124,6 +189,83 @@ export function ActivityView({ apps, onOpenApp }: ActivityViewProps) {
           </table>
         </div>
       )}
+
+      <section
+        className="sheet-section notify-section"
+        aria-labelledby="notify-title"
+      >
+        <div className="section-head">
+          <div>
+            <h2 id="notify-title" className="section-title">
+              Failed deploy notifications
+            </h2>
+            <p className="section-note">
+              Bunstation POSTs a JSON webhook when a deploy fails. Leave the URL
+              empty to turn notifications off.
+            </p>
+          </div>
+        </div>
+
+        {notifyError ? (
+          <p className="form-error" role="alert">
+            {notifyError}
+          </p>
+        ) : null}
+        {notifyNote ? (
+          <p className="env-saved" role="status">
+            {notifyNote}
+          </p>
+        ) : null}
+
+        <form
+          className="token-form"
+          onSubmit={(event) => void handleSaveNotify(event)}
+        >
+          <label className="field">
+            <span className="field__label">Webhook URL</span>
+            <input
+              className="field__input mono"
+              value={webhookUrl}
+              onChange={(event) => setWebhookUrl(event.target.value)}
+              placeholder="https://hooks.example.org/bunstation"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+            <span className="field__hint">
+              The payload has <span className="mono">event</span>{" "}
+              <span className="mono">deploy.failed</span>,{" "}
+              <span className="mono">deploymentId</span>,{" "}
+              <span className="mono">appId</span>,{" "}
+              <span className="mono">environment</span>,{" "}
+              <span className="mono">ref</span>,{" "}
+              <span className="mono">sha</span>,{" "}
+              <span className="mono">trigger</span> and{" "}
+              <span className="mono">error</span>. Delivery failures are logged
+              and never fail a deploy.
+            </span>
+          </label>
+          <div className="token-form__action">
+            <button
+              type="submit"
+              className="btn btn--primary"
+              disabled={savingNotify}
+            >
+              {savingNotify ? "Saving..." : "Save webhook"}
+            </button>
+            <button
+              type="button"
+              className="btn btn--quiet"
+              onClick={() => void handleTestNotify()}
+              disabled={
+                testingNotify || notify?.webhookUrl === null || notify === null
+              }
+            >
+              {testingNotify ? "Sending..." : "Send test"}
+            </button>
+          </div>
+        </form>
+      </section>
     </div>
   );
 }

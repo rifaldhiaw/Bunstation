@@ -17,6 +17,7 @@ import type {
   EnvironmentName,
   EnvVar,
   GitHubStatus,
+  NotificationStatus,
   RuntimeInfo,
   SnapshotInfo,
   SnapshotRestoreResult,
@@ -68,6 +69,18 @@ interface CustomDomainIdInput {
 
 interface AppOutput {
   app: AppWithEnvironments;
+}
+
+interface NotificationOutput {
+  notifications: NotificationStatus;
+}
+
+interface UpdateNotificationsInput {
+  webhookUrl: string | null;
+}
+
+interface NotificationTestOutput {
+  ok: boolean;
 }
 
 interface RuntimeOutput {
@@ -414,6 +427,18 @@ export const contract = {
     disconnect: oc
       .meta(openapi({ method: "DELETE", path: "/github" }))
       .output(orpcType<GitHubOutput>()),
+  },
+  notifications: {
+    status: oc
+      .meta(openapi({ method: "GET", path: "/notifications" }))
+      .output(orpcType<NotificationOutput>()),
+    configure: oc
+      .meta(openapi({ method: "PUT", path: "/notifications" }))
+      .input(orpcType<UpdateNotificationsInput>())
+      .output(orpcType<NotificationOutput>()),
+    test: oc
+      .meta(openapi({ method: "POST", path: "/notifications/test" }))
+      .output(orpcType<NotificationTestOutput>()),
   },
   runtimes: {
     list: oc

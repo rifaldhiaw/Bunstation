@@ -93,6 +93,9 @@ const API_ERROR_STATUSES: Record<string, number> = {
   METHOD_NOT_ALLOWED: 405,
   NO_PORTS_AVAILABLE: 503,
   INVALID_BUN_VERSION: 400,
+  INVALID_NOTIFICATION_URL: 400,
+  NOTIFICATIONS_NOT_CONFIGURED: 409,
+  NOTIFICATION_FAILED: 502,
   RUNTIME_DOWNLOAD_FAILED: 502,
   RUNTIME_IN_USE: 409,
   RUNTIME_INSTALL_FAILED: 502,
@@ -411,6 +414,17 @@ export function buildManagementApiHandler(
       disconnect: implementer.cloudflare.disconnect.handler(async () => ({
         cloudflare: await core.cloudflare.disconnect(),
       })),
+    },
+    notifications: {
+      status: implementer.notifications.status.handler(() => ({
+        notifications: core.notifications.status(),
+      })),
+      configure: implementer.notifications.configure.handler(({ input }) => ({
+        notifications: core.notifications.configure(input),
+      })),
+      test: implementer.notifications.test.handler(async () => {
+        return core.notifications.test();
+      }),
     },
     runtimes: {
       list: implementer.runtimes.list.handler(() => ({

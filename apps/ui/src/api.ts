@@ -166,6 +166,13 @@ export const api = {
   removeCustomDomain: (domainId: string) =>
     call(() => client.domains.remove({ domainId })),
 
+  notifications: () => call(() => client.notifications.status()),
+
+  configureNotifications: (webhookUrl: string | null) =>
+    call(() => client.notifications.configure({ webhookUrl })),
+
+  testNotification: () => call(() => client.notifications.test()),
+
   runtimes: () => call(() => client.runtimes.list()),
 
   installRuntime: (version: string) =>

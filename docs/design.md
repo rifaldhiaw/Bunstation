@@ -382,6 +382,19 @@ program file would refuse to start under the new version. Instead:
 Multiple versions on disk during a rollout is still "one runtime per
 version"; it is what keeps rollbacks and in-flight releases working.
 
+## Notifications
+
+Built: a failed deploy calls `NotificationsService.notifyDeployFailed`
+from the queue (after the deployment is recorded failed), which POSTs
+JSON `{ event: "deploy.failed", deploymentId, appId, environment, ref,
+sha, trigger, error, startedAt, finishedAt, sentAt }` to the webhook URL
+stored in `settings` (`PUT /notifications` validates http(s) URLs; empty
+or `null` clears it). The Activity view sets the URL and sends a test
+payload (`POST /notifications/test`). Delivery errors and non-2xx
+responses are logged and never fail a deploy; the request times out
+after 5 seconds. Recovery of deployments interrupted by an agent
+restart does not notify.
+
 ## App contract
 
 What an app can rely on, injected by the wrapper at runtime (never baked

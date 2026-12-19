@@ -162,6 +162,10 @@ export interface CloudflareStatus {
   lastSyncError: string | null;
 }
 
+export interface NotificationStatus {
+  webhookUrl: string | null;
+}
+
 export interface RuntimeInfo {
   version: string;
   path: string;
