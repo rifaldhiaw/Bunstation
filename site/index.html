@@ -6,7 +6,7 @@
     <title>Bunstation — a deploy button for the apps you build alone</title>
     <meta
       name="description"
-      content="Push-to-deploy for Bun apps on your own VPS. Push to main and staging goes live; promote the same compiled app to production in one click. Bun 1.5, SQLite, systemd and Cloudflare Tunnel. No Docker."
+      content="Push-to-deploy for Bun apps, Vite and React Router SPAs on your own VPS. Push to main and staging goes live; promote the same compiled app to production in one click. Bun 1.5, SQLite, systemd and Cloudflare Tunnel. No Docker."
     />
     <meta name="theme-color" content="#f3f4ef" />
     <meta property="og:title" content="Bunstation" />
@@ -288,9 +288,10 @@
               <span class="chip mono">bun compile</span>
               <h3>Staging comes up</h3>
               <p>
-                Bunstation compiles <code>app.aot</code> on the VPS, starts the
-                systemd unit on its own port and waits for the health check. If
-                it fails, the last release comes back.
+                Bunstation installs, runs <code>bun run build</code> when the
+                package has one, compiles <code>app.aot</code> on the VPS,
+                starts the systemd unit on its own port and waits for the health
+                check. If it fails, the last release comes back.
               </p>
             </li>
             <li>
@@ -427,10 +428,13 @@ open http://127.0.0.1:7777/</code></pre>
               <span class="chip mono">deploy</span>
               <h3>Add your app</h3>
               <p>
-                Connect GitHub once and point an app at a GitHub repo: its
-                webhook at <code>https://hooks.&lt;zone&gt;/github</code> is
-                created for you, then push. When staging is live, promote it to
-                production from the dashboard.
+                Connect GitHub once and point an app at a GitHub repo: a Bun
+                server, a fullstack <code>bun init</code> app, or a Vite / React
+                Router SPA with its build output folder (<code>dist</code>,
+                <code>build/client</code>). Its webhook at
+                <code>https://hooks.&lt;zone&gt;/github</code> is created for
+                you, then push. When staging is live, promote it to production
+                from the dashboard.
               </p>
             </div>
           </div>
@@ -478,6 +482,16 @@ open http://127.0.0.1:7777/</code></pre>
                 Works today
               </h3>
               <ul>
+                <li>
+                  Bun fullstack apps from <code>bun init</code> — HTML imports
+                  and <code>Bun.serve</code> routes — and any Bun server entry.
+                </li>
+                <li>
+                  Vite and React Router SPAs: <code>bun run build</code> runs
+                  first, then the output folder (<code>dist</code> or
+                  <code>build/client</code>) is served as a static site with an
+                  <code>index.html</code> fallback.
+                </li>
                 <li>Push to deploy to staging from a GitHub webhook.</li>
                 <li>
                   Promote the staging release to production without a rebuild.
