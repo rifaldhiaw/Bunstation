@@ -55,19 +55,19 @@
 
     <main id="main">
       <section class="hero" aria-labelledby="hero-title">
-        <div class="wrap">
-          <a class="hero__tag" href="#built">
-            <span class="dot" aria-hidden="true"></span>
-            <strong>v0.1.0</strong>
-            <span class="hero__tag-note">open source, built in public</span>
-          </a>
+        <div class="wrap hero__inner">
+          <div class="hero__intro">
+            <a class="hero__tag" href="#built">
+              <span class="dot" aria-hidden="true"></span>
+              <strong>v0.1.0</strong>
+              <span class="hero__tag-note">open source, built in public</span>
+            </a>
 
-          <h1 id="hero-title">
-            <span>A deploy button</span> <span>for the apps you</span>
-            <span>build alone.</span>
-          </h1>
+            <h1 id="hero-title">
+              <span>A deploy button</span> <span>for the apps you</span>
+              <span>build alone.</span>
+            </h1>
 
-          <div class="hero__grid">
             <div class="hero__copy">
               <p class="hero__lead">
                 Push to <code>main</code> and Bunstation builds your app on your
@@ -115,150 +115,149 @@
                 </div>
               </dl>
             </div>
+          </div>
+          <div class="demo">
+            <div
+              class="console"
+              data-console
+              aria-label="Interactive deploy demo for a sample app"
+            >
+              <div class="console__bar">
+                <span class="console__name">notes</span>
+                <span class="console__path mono">apps/notes</span>
+                <span class="console__try">
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="12"
+                    height="12"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M3.4 2.1 12.6 7l-4.1 1.2L7.2 12z"
+                      fill="currentColor"
+                    />
+                  </svg>
+                  Try it
+                </span>
+              </div>
 
-            <div class="demo">
-              <div
-                class="console"
-                data-console
-                aria-label="Interactive deploy demo for a sample app"
-              >
-                <div class="console__bar">
-                  <span class="console__name">notes</span>
-                  <span class="console__path mono">apps/notes</span>
-                  <span class="console__try">
-                    <svg
-                      viewBox="0 0 16 16"
-                      width="12"
-                      height="12"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M3.4 2.1 12.6 7l-4.1 1.2L7.2 12z"
-                        fill="currentColor"
-                      />
-                    </svg>
-                    Try it
+              <div class="lane" data-lane="staging" data-status="live">
+                <div class="lane__row">
+                  <span class="lane__title">
+                    <span class="lane__env">Staging</span>
+                    <span class="lane__sign lane__sign--preview">
+                      <svg
+                        viewBox="0 0 16 16"
+                        width="13"
+                        height="13"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.35"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M1.6 8c1.5-2.5 3.8-3.9 6.4-3.9S12.9 5.5 14.4 8c-1.5 2.5-3.8 3.9-6.4 3.9S3.1 10.5 1.6 8Z"
+                        />
+                        <circle cx="8" cy="8" r="2.1" />
+                      </svg>
+                      Preview
+                    </span>
+                  </span>
+                  <span class="lane__state">
+                    <span class="lamp" aria-hidden="true"></span>
+                    <span data-state>Live</span>
                   </span>
                 </div>
+                <p class="lane__host mono">notes-staging.yourzone.dev</p>
+                <p class="lane__facts mono">
+                  <span>127.0.0.1:20000</span>
+                  <span>release <strong data-sha>8f2a1c04</strong></span>
+                </p>
+              </div>
 
-                <div class="lane" data-lane="staging" data-status="live">
-                  <div class="lane__row">
-                    <span class="lane__title">
-                      <span class="lane__env">Staging</span>
-                      <span class="lane__sign lane__sign--preview">
-                        <svg
-                          viewBox="0 0 16 16"
-                          width="13"
-                          height="13"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.35"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path
-                            d="M1.6 8c1.5-2.5 3.8-3.9 6.4-3.9S12.9 5.5 14.4 8c-1.5 2.5-3.8 3.9-6.4 3.9S3.1 10.5 1.6 8Z"
-                          />
-                          <circle cx="8" cy="8" r="2.1" />
-                        </svg>
-                        Preview
-                      </span>
+              <div class="lane" data-lane="production" data-status="live">
+                <div class="lane__row">
+                  <span class="lane__title">
+                    <span class="lane__env">Production</span>
+                    <span class="lane__sign lane__sign--public">
+                      <svg
+                        viewBox="0 0 16 16"
+                        width="13"
+                        height="13"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.3"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <circle cx="8" cy="8" r="5.9" />
+                        <ellipse cx="8" cy="8" rx="2.6" ry="5.9" />
+                        <path d="M2.1 8h11.8" />
+                      </svg>
+                      Public
                     </span>
-                    <span class="lane__state">
-                      <span class="lamp" aria-hidden="true"></span>
-                      <span data-state>Live</span>
-                    </span>
-                  </div>
-                  <p class="lane__host mono">notes-staging.yourzone.dev</p>
-                  <p class="lane__facts mono">
-                    <span>127.0.0.1:20000</span>
-                    <span>release <strong data-sha>8f2a1c04</strong></span>
-                  </p>
+                  </span>
+                  <span class="lane__state">
+                    <span class="lamp" aria-hidden="true"></span>
+                    <span data-state>Live</span>
+                  </span>
                 </div>
+                <p class="lane__host mono">notes.yourzone.dev</p>
+                <p class="lane__facts mono">
+                  <span>127.0.0.1:20001</span>
+                  <span>release <strong data-sha>3c91e7aa</strong></span>
+                </p>
+              </div>
 
-                <div class="lane" data-lane="production" data-status="live">
-                  <div class="lane__row">
-                    <span class="lane__title">
-                      <span class="lane__env">Production</span>
-                      <span class="lane__sign lane__sign--public">
-                        <svg
-                          viewBox="0 0 16 16"
-                          width="13"
-                          height="13"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.3"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          aria-hidden="true"
-                        >
-                          <circle cx="8" cy="8" r="5.9" />
-                          <ellipse cx="8" cy="8" rx="2.6" ry="5.9" />
-                          <path d="M2.1 8h11.8" />
-                        </svg>
-                        Public
-                      </span>
-                    </span>
-                    <span class="lane__state">
-                      <span class="lamp" aria-hidden="true"></span>
-                      <span data-state>Live</span>
-                    </span>
-                  </div>
-                  <p class="lane__host mono">notes.yourzone.dev</p>
-                  <p class="lane__facts mono">
-                    <span>127.0.0.1:20001</span>
-                    <span>release <strong data-sha>3c91e7aa</strong></span>
-                  </p>
-                </div>
-
-                <div class="console__actions">
-                  <button class="cbtn" type="button" data-action="commit">
-                    Push a commit
-                  </button>
-                  <button
-                    class="cbtn cbtn--go"
-                    type="button"
-                    data-action="promote"
-                  >
-                    Promote to production
-                  </button>
-                  <button class="cbtn" type="button" data-action="rollback">
-                    Roll back
-                  </button>
-                </div>
-
-                <div
-                  class="console__log"
-                  data-log
-                  aria-live="polite"
-                  aria-label="Deploy log"
+              <div class="console__actions">
+                <button class="cbtn" type="button" data-action="commit">
+                  Push a commit
+                </button>
+                <button
+                  class="cbtn cbtn--go"
+                  type="button"
+                  data-action="promote"
                 >
-                  <p class="log">
-                    <span class="log__tag">[push]</span>
-                    <span class="log__text"
-                      >main 8f2a1c04 · rifaldhiaw/notes</span
-                    >
-                  </p>
-                  <p class="log">
-                    <span class="log__tag">[build]</span>
-                    <span class="log__text"
-                      >app.aot ~600 KB, no runtime bundled</span
-                    >
-                  </p>
-                  <p class="log log--ok">
-                    <span class="log__tag">[stage]</span>
-                    <span class="log__text"
-                      >/health 200, live on 127.0.0.1:20000</span
-                    >
-                  </p>
-                  <p class="log">
-                    <span class="log__tag">[prod]</span>
-                    <span class="log__text"
-                      >production is on the older release 3c91e7aa</span
-                    >
-                  </p>
-                </div>
+                  Promote to production
+                </button>
+                <button class="cbtn" type="button" data-action="rollback">
+                  Roll back
+                </button>
+              </div>
+
+              <div
+                class="console__log"
+                data-log
+                aria-live="polite"
+                aria-label="Deploy log"
+              >
+                <p class="log">
+                  <span class="log__tag">[push]</span>
+                  <span class="log__text"
+                    >main 8f2a1c04 · rifaldhiaw/notes</span
+                  >
+                </p>
+                <p class="log">
+                  <span class="log__tag">[build]</span>
+                  <span class="log__text"
+                    >app.aot ~600 KB, no runtime bundled</span
+                  >
+                </p>
+                <p class="log log--ok">
+                  <span class="log__tag">[stage]</span>
+                  <span class="log__text"
+                    >/health 200, live on 127.0.0.1:20000</span
+                  >
+                </p>
+                <p class="log">
+                  <span class="log__tag">[prod]</span>
+                  <span class="log__text"
+                    >production is on the older release 3c91e7aa</span
+                  >
+                </p>
               </div>
             </div>
           </div>

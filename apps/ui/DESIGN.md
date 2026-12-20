@@ -120,9 +120,9 @@ dialogs (promote, delete, disconnect) stay `560px`.
 
 Type:
 
-- **Bricolage Grotesque** 200–800 for the wordmark, app and view titles,
+- **Archivo** 100–900 for the wordmark, app and view titles,
   section titles, environment names, dialog titles and the brand mark.
-  It is the voice of the product, not a neutral admin face.
+  It is a neutral grotesk, quieter than a display face.
 - **Instrument Sans** 400–700 for body, labels, buttons, table cells and
   hints.
 - **JetBrains Mono** 400/500 for ports, refs, SHAs, tokens, release IDs
