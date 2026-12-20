@@ -211,6 +211,71 @@ describe("SnapshotsService", () => {
     expect(readNotes(join(stagingDir, "staging.db"))).toEqual(["staging"]);
   });
 
+  test("migrates old snapshots tables and keeps their rows", () => {
+    const dbPath = join(dataDir, "control.db");
+    const first = openDatabase(dbPath);
+    const firstApps = new AppService(first, {
+      portStart: 25000,
+      portEnd: 25099,
+    });
+    const legacyApp = firstApps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    first.transaction(() => {
+      first.run("DROP TABLE snapshots");
+      first.run(`CREATE TABLE snapshots (
+        id TEXT PRIMARY KEY,
+        app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        reason TEXT NOT NULL CHECK (reason IN ('manual', 'pre-production', 'pre-restore', 'scheduled')),
+        release_id TEXT REFERENCES releases(id) ON DELETE SET NULL,
+        files_json TEXT NOT NULL,
+        total_bytes INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      )`);
+      first
+        .query(
+          `INSERT INTO snapshots
+            (id, app_id, reason, release_id, files_json, total_bytes, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "legacy",
+          legacyApp.id,
+          "manual",
+          null,
+          "[]",
+          0,
+          "2026-01-01T00:00:00.000Z",
+        );
+    })();
+    first.close();
+
+    const second = openDatabase(dbPath);
+    try {
+      const migratedApps = new AppService(second, {
+        portStart: 25000,
+        portEnd: 25099,
+      });
+      const migratedSnapshots = new SnapshotsService(
+        second,
+        migratedApps,
+        dataDir,
+      );
+      const legacy = migratedSnapshots.get(legacyApp.id, "legacy");
+      expect(legacy.id).toBe("legacy");
+      expect(legacy.environment).toBe("production");
+      const table = second
+        .query(
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'snapshots'",
+        )
+        .get() as { sql: string };
+      expect(table.sql).toContain("'pre-staging'");
+    } finally {
+      second.close();
+    }
+  });
+
   test("rejects files that are not SQLite databases and leaves no snapshot behind", () => {
     const paths = appPaths(dataDir, "api");
     const productionDir = envDir("production");

@@ -32,6 +32,7 @@ const DEFAULT_RETENTION = 5;
 const SNAPSHOT_REASONS: readonly SnapshotReason[] = [
   "manual",
   "pre-production",
+  "pre-staging",
   "pre-restore",
   "scheduled",
 ];

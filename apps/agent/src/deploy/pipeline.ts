@@ -687,6 +687,19 @@ export class DeployPipeline implements DeployRunner {
       await this.flipProduction(app, environment, release, paths, context);
       return;
     }
+    context.log("snapshotting staging SQLite data before switching staging");
+    try {
+      const snapshot = this.deps.snapshots.create(app.id, {
+        reason: "pre-staging",
+        environment: "staging",
+      });
+      context.log(
+        `snapshot ${snapshot.id} taken: ${describeSnapshot(snapshot)}`,
+      );
+    } catch (error) {
+      context.log(`snapshot failed: ${errorMessage(error)}`);
+      throw error;
+    }
     const previous =
       environment.releaseId === null
         ? null

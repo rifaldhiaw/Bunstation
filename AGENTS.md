@@ -136,8 +136,10 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
   (`envDataDir`: `apps/<app>/data/<environment>`) into
   `apps/<app>/snapshots/<id>/` with `manifest.json` and an `environment`
   column (`production` by default) and reasons `manual`, `pre-production`,
-  `pre-restore`, `scheduled`; last N kept per environment. Scheduled snapshots
-  cover both environments; `pre-production` snapshots cover production. Restore
+  `pre-staging`, `pre-restore`, `scheduled`; last N kept per environment,
+  always keeping the newest `pre-production`/`pre-staging`. Scheduled snapshots
+  cover both environments; staging deploys take a staging `pre-staging` snapshot
+  and production switches a production `pre-production` one. Restore
   saves `pre-restore` for the same environment, stops it, replaces DB files
   (removing newer DBs in that environment), restarts only it. Restore and env
   changes return `409 DEPLOY_IN_PROGRESS` while that environment has an active

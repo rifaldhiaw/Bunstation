@@ -96,7 +96,7 @@ const SCHEMA: string[] = [
     id TEXT PRIMARY KEY,
     app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     environment TEXT NOT NULL DEFAULT 'production',
-    reason TEXT NOT NULL CHECK (reason IN ('manual', 'pre-production', 'pre-restore', 'scheduled')),
+    reason TEXT NOT NULL CHECK (reason IN ('manual', 'pre-production', 'pre-staging', 'pre-restore', 'scheduled')),
     release_id TEXT REFERENCES releases(id) ON DELETE SET NULL,
     files_json TEXT NOT NULL,
     total_bytes INTEGER NOT NULL,
@@ -190,21 +190,37 @@ function migrateSnapshotReasons(db: Database): void {
       "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'snapshots'",
     )
     .get() as { sql: string } | null;
-  if (!row || row.sql.includes("'scheduled'")) return;
-  const columns = `id, app_id, reason, release_id, files_json, total_bytes, created_at`;
+  if (!row || row.sql.includes("'pre-staging'")) return;
+  const existing = new Set(
+    (
+      db.query("PRAGMA table_info(snapshots)").all() as Array<{
+        name: string;
+      }>
+    ).map((column) => column.name),
+  );
+  const columns = [
+    "id",
+    "app_id",
+    "environment",
+    "reason",
+    "release_id",
+    "files_json",
+    "total_bytes",
+    "created_at",
+  ].filter((column) => existing.has(column));
+  const list = columns.join(", ");
   db.transaction(() => {
     db.run(`CREATE TABLE snapshots_new (
       id TEXT PRIMARY KEY,
       app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
-      reason TEXT NOT NULL CHECK (reason IN ('manual', 'pre-production', 'pre-restore', 'scheduled')),
+      environment TEXT NOT NULL DEFAULT 'production',
+      reason TEXT NOT NULL CHECK (reason IN ('manual', 'pre-production', 'pre-staging', 'pre-restore', 'scheduled')),
       release_id TEXT REFERENCES releases(id) ON DELETE SET NULL,
       files_json TEXT NOT NULL,
       total_bytes INTEGER NOT NULL,
       created_at TEXT NOT NULL
     )`);
-    db.run(
-      `INSERT INTO snapshots_new (${columns}) SELECT ${columns} FROM snapshots`,
-    );
+    db.run(`INSERT INTO snapshots_new (${list}) SELECT ${list} FROM snapshots`);
     db.run("DROP TABLE snapshots");
     db.run("ALTER TABLE snapshots_new RENAME TO snapshots");
     db.run(
