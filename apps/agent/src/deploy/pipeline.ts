@@ -141,7 +141,6 @@ export class DeployPipeline implements DeployRunner {
       bunPath: this.options.bunPath,
     };
     log(`building with Bun ${buildRuntime.version} (${buildRuntime.bunPath})`);
-    this.builder.prepareWorkspace(workspace, log);
 
     try {
       const sourceRoot = await this.options.sourceFetcher.fetch({
@@ -161,6 +160,9 @@ export class DeployPipeline implements DeployRunner {
           entry ?? "built-in static server"
         }`,
       );
+      // The agent fetches as its own user (root on systemd), so hand the
+      // fetched tree to the builder only once it is on disk.
+      this.builder.prepareWorkspace(workspace, log);
 
       await this.installDependencies(
         buildRoot,

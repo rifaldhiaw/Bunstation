@@ -320,7 +320,14 @@ describe("DeployPipeline", () => {
       env: () => ({ BUILDER_HOME: "/tmp/builder-home" }),
       describe: () => "fake builder",
     };
-    const harness = createHarness(new ByShaSourceFetcher(), { builder });
+    const fetcher: SourceFetcher = {
+      async fetch(input) {
+        const root = await new ByShaSourceFetcher().fetch(input);
+        events.push("fetch");
+        return root;
+      },
+    };
+    const harness = createHarness(fetcher, { builder });
     try {
       const deployment = harness.queue.enqueue({
         appId: harness.app.id,
@@ -332,6 +339,7 @@ describe("DeployPipeline", () => {
       expect(await harness.queue.processNext()).toBe(true);
       expect(harness.queue.getDeployment(deployment.id)?.status).toBe("live");
       expect(events).toEqual([
+        "fetch",
         "workspace:true",
         "prepare-release",
         "wrap:compile",
