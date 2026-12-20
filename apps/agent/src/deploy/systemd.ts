@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
+  App,
   AppWithEnvironments,
   ColorSlot,
   EnvironmentName,
@@ -23,7 +24,6 @@ import {
 import { errorMessage } from "../lib/errors.ts";
 import {
   buildAppEnv,
-  instanceKey,
   type RunSpec,
   type Supervisor,
   type SupervisorContext,
@@ -39,7 +39,6 @@ export class SystemdSupervisor implements Supervisor {
   private readonly unitDir: string;
   private readonly dataDir: string;
   private readonly run: SystemCommand;
-  private readonly units = new Map<string, string>();
 
   constructor(options: SystemdSupervisorOptions = {}) {
     this.unitDir = options.unitDir ?? "/etc/systemd/system";
@@ -74,10 +73,6 @@ export class SystemdSupervisor implements Supervisor {
 
     writeFileAtomic(envFile, formatEnvFile(buildAppEnv(spec)), 0o600);
     writeFileAtomic(unitPath, buildAppUnit(spec, user, envFile), 0o644);
-    this.units.set(
-      instanceKey(spec.app.id, spec.environment.name, spec.slot),
-      unitName,
-    );
 
     runOrThrow(
       this.run,
@@ -101,14 +96,11 @@ export class SystemdSupervisor implements Supervisor {
   }
 
   async stop(
-    appId: string,
+    app: Pick<App, "id" | "name">,
     environment: EnvironmentName,
     slot?: ColorSlot,
   ): Promise<void> {
-    const key = instanceKey(appId, environment, slot);
-    const unitName = this.units.get(key);
-    if (unitName === undefined) return;
-    this.units.delete(key);
+    const unitName = appUnitName(app.name, environment, slot);
     this.run(["systemctl", "disable", "--now", unitName], { timeoutMs: 30000 });
   }
 
@@ -122,7 +114,6 @@ export class SystemdSupervisor implements Supervisor {
     for (const environment of app.environments) {
       for (const slot of slots) {
         const unitName = appUnitName(app.name, environment.name, slot);
-        this.units.delete(instanceKey(app.id, environment.name, slot));
         this.run(["systemctl", "disable", "--now", unitName], {
           timeoutMs: 30000,
         });

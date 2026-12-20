@@ -183,7 +183,7 @@ describe("SystemdSupervisor", () => {
       logs.some((line) => line.includes("SYSTEMD SUPERVISOR: started")),
     ).toBe(true);
 
-    await supervisor.stop(spec.app.id, "staging");
+    await supervisor.stop(spec.app, "staging");
     expect(fake.calls.at(-1)).toEqual([
       "systemctl",
       "disable",
@@ -200,6 +200,31 @@ describe("SystemdSupervisor", () => {
     expect(existsSync(envFile)).toBe(false);
     expect(fake.calls.at(-1)).toEqual(["systemctl", "daemon-reload"]);
     expect(appUserName("a".repeat(40)).length).toBeLessThanOrEqual(32);
+  });
+
+  test("stops units the current agent process did not start", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
+    dirs.push(dir);
+    const fake = new FakeSystem();
+    const { app } = createRunSpec(dir);
+    const supervisor = new SystemdSupervisor({
+      unitDir: join(dir, "systemd"),
+      dataDir: dir,
+      run: fake.run,
+    });
+
+    await supervisor.stop(app, "staging");
+    expect(fake.calls).toEqual([
+      ["systemctl", "disable", "--now", "bunstation-app-api-staging.service"],
+    ]);
+
+    await supervisor.stop(app, "production", "green");
+    expect(fake.calls.at(-1)).toEqual([
+      "systemctl",
+      "disable",
+      "--now",
+      "bunstation-app-api-production-green.service",
+    ]);
   });
 
   test("writes -blue and -green units and env files for production slots", async () => {
@@ -245,7 +270,7 @@ describe("SystemdSupervisor", () => {
       "bunstation-app-api-production-green.service",
     ]);
 
-    await supervisor.stop(app.id, "production", "green");
+    await supervisor.stop(app, "production", "green");
     expect(fake.calls.at(-1)).toEqual([
       "systemctl",
       "disable",

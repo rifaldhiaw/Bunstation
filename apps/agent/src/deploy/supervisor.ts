@@ -30,7 +30,7 @@ export interface SupervisorContext {
 export interface Supervisor {
   start(spec: RunSpec, context: SupervisorContext): Promise<void>;
   stop(
-    appId: string,
+    app: Pick<App, "id" | "name">,
     environment: EnvironmentName,
     slot?: ColorSlot,
   ): Promise<void>;
@@ -47,7 +47,7 @@ export class LocalSupervisor implements Supervisor {
   >();
 
   async start(spec: RunSpec, context: SupervisorContext): Promise<void> {
-    await this.stop(spec.app.id, spec.environment.name, spec.slot);
+    await this.stop(spec.app, spec.environment.name, spec.slot);
     mkdirSync(spec.dataDir, { recursive: true });
 
     const proc = Bun.spawn({
@@ -87,11 +87,11 @@ export class LocalSupervisor implements Supervisor {
   }
 
   async stop(
-    appId: string,
+    app: Pick<App, "id" | "name">,
     environment: EnvironmentName,
     slot?: ColorSlot,
   ): Promise<void> {
-    const key = instanceKey(appId, environment, slot);
+    const key = instanceKey(app.id, environment, slot);
     const entry = this.processes.get(key);
     if (!entry) return;
     this.processes.delete(key);
@@ -106,9 +106,9 @@ export class LocalSupervisor implements Supervisor {
 
   async cleanupApp(app: AppWithEnvironments): Promise<void> {
     for (const environment of app.environments) {
-      await this.stop(app.id, environment.name);
-      await this.stop(app.id, environment.name, "blue");
-      await this.stop(app.id, environment.name, "green");
+      await this.stop(app, environment.name);
+      await this.stop(app, environment.name, "blue");
+      await this.stop(app, environment.name, "green");
     }
   }
 }

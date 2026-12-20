@@ -342,7 +342,7 @@ export class DeployPipeline implements DeployRunner {
     const slot =
       environment.name === "production" ? environment.activeColor : undefined;
     if (release !== null) {
-      await this.options.supervisor.stop(app.id, environment.name, slot);
+      await this.options.supervisor.stop(app, environment.name, slot);
       log(`stopped ${environment.name}`);
     }
 
@@ -391,7 +391,7 @@ export class DeployPipeline implements DeployRunner {
         log(`starting ${environment.name} failed: ${message}`);
         failures.push(`${environment.name}: ${message}`);
         await this.options.supervisor
-          .stop(app.id, environment.name, slot)
+          .stop(app, environment.name, slot)
           .catch(() => {});
       }
     }
@@ -461,7 +461,7 @@ export class DeployPipeline implements DeployRunner {
     } catch (error) {
       context.log(`activation failed: ${errorMessage(error)}`);
       await this.options.supervisor
-        .stop(app.id, environment.name, targetColor)
+        .stop(app, environment.name, targetColor)
         .catch((stopError: unknown) => {
           context.log(
             `failed to stop release ${release.id} on ${targetColor}: ${errorMessage(stopError)}`,
@@ -505,7 +505,7 @@ export class DeployPipeline implements DeployRunner {
     });
     if (previousReleaseId !== null) {
       await this.options.supervisor
-        .stop(app.id, environment.name, previousColor)
+        .stop(app, environment.name, previousColor)
         .catch((stopError: unknown) => {
           context.log(
             `failed to stop ${previousColor}: ${errorMessage(stopError)}`,
@@ -697,7 +697,7 @@ export class DeployPipeline implements DeployRunner {
     } catch (error) {
       context.log(`activation failed: ${errorMessage(error)}`);
       await this.options.supervisor
-        .stop(app.id, environment.name)
+        .stop(app, environment.name)
         .catch((stopError: unknown) => {
           context.log(
             `failed to stop release ${release.id}: ${errorMessage(stopError)}`,
