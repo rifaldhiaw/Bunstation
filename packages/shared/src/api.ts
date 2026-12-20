@@ -19,6 +19,7 @@ import type {
   SnapshotRestoreResult,
   SnapshotUploadResult,
   SystemHealthStatus,
+  UpdateAppInput,
   VersionInfo,
 } from "./types.ts";
 
@@ -76,6 +77,11 @@ export interface ManagementRoutes {
   };
   "GET /apps/:appId": {
     params: { appId: string };
+    response: { app: AppWithEnvironments };
+  };
+  "PUT /apps/:appId": {
+    params: { appId: string };
+    body: UpdateAppInput;
     response: { app: AppWithEnvironments };
   };
   "DELETE /apps/:appId": {

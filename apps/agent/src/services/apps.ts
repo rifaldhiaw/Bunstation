@@ -118,29 +118,14 @@ export class AppService {
       "INVALID_OUTPUT_DIRECTORY",
     );
 
-    const healthPath = getString(record, "healthPath")?.trim() || "/";
-    if (
-      !healthPath.startsWith("/") ||
-      /\s/.test(healthPath) ||
-      healthPath.length > 200
-    ) {
-      throw badRequest(
-        "healthPath must be an absolute path like /health",
-        "INVALID_HEALTH_PATH",
-      );
-    }
-
-    const stagingBranch = getString(record, "stagingBranch")?.trim() || "main";
-    if (
-      stagingBranch.length > 200 ||
-      !BRANCH_RE.test(stagingBranch) ||
-      stagingBranch.includes("..")
-    ) {
-      throw badRequest(
-        "stagingBranch must be a plain git branch name",
-        "INVALID_STAGING_BRANCH",
-      );
-    }
+    const healthPath = normalizeHealthPath(
+      getString(record, "healthPath"),
+      "/",
+    );
+    const stagingBranch = normalizeStagingBranch(
+      getString(record, "stagingBranch"),
+      "main",
+    );
 
     const existing = this.db
       .query("SELECT id FROM apps WHERE name = ?")
@@ -217,6 +202,62 @@ export class AppService {
     })();
 
     return app;
+  }
+
+  update(appId: string, input: unknown): AppWithEnvironments {
+    const existing = this.findById(appId);
+    if (!existing) throw notFound("App not found", "APP_NOT_FOUND");
+    const record = asRecord(input);
+    const rootDirectory = hasField(record, "rootDirectory")
+      ? normalizeRelativePath(
+          getString(record, "rootDirectory"),
+          "rootDirectory",
+          "INVALID_ROOT_DIRECTORY",
+        )
+      : existing.rootDirectory;
+    const entry = hasField(record, "entry")
+      ? normalizeRelativePath(
+          getString(record, "entry"),
+          "entry",
+          "INVALID_ENTRY",
+        )
+      : existing.entry;
+    const outputDirectory = hasField(record, "outputDirectory")
+      ? normalizeRelativePath(
+          getString(record, "outputDirectory"),
+          "outputDirectory",
+          "INVALID_OUTPUT_DIRECTORY",
+        )
+      : existing.outputDirectory;
+    const healthPath = hasField(record, "healthPath")
+      ? normalizeHealthPath(
+          getString(record, "healthPath"),
+          existing.healthPath,
+        )
+      : existing.healthPath;
+    const stagingBranch = hasField(record, "stagingBranch")
+      ? normalizeStagingBranch(
+          getString(record, "stagingBranch"),
+          existing.stagingBranch,
+        )
+      : existing.stagingBranch;
+
+    this.db
+      .query(
+        `UPDATE apps
+         SET root_directory = ?, entry = ?, output_directory = ?,
+             health_path = ?, staging_branch = ?
+         WHERE id = ?`,
+      )
+      .run(
+        rootDirectory,
+        entry,
+        outputDirectory,
+        healthPath,
+        stagingBranch,
+        appId,
+      );
+    return this.get(appId);
   }
 
   list(): AppWithEnvironments[] {
@@ -333,6 +374,43 @@ export class AppService {
       .all(appId) as EnvironmentRow[];
     return rows.map(mapEnvironment);
   }
+}
+
+function hasField(record: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function normalizeHealthPath(value: string | null, fallback: string): string {
+  const healthPath = value?.trim() || fallback;
+  if (
+    !healthPath.startsWith("/") ||
+    /\s/.test(healthPath) ||
+    healthPath.length > 200
+  ) {
+    throw badRequest(
+      "healthPath must be an absolute path like /health",
+      "INVALID_HEALTH_PATH",
+    );
+  }
+  return healthPath;
+}
+
+function normalizeStagingBranch(
+  value: string | null,
+  fallback: string,
+): string {
+  const stagingBranch = value?.trim() || fallback;
+  if (
+    stagingBranch.length > 200 ||
+    !BRANCH_RE.test(stagingBranch) ||
+    stagingBranch.includes("..")
+  ) {
+    throw badRequest(
+      "stagingBranch must be a plain git branch name",
+      "INVALID_STAGING_BRANCH",
+    );
+  }
+  return stagingBranch;
 }
 
 function normalizeRelativePath(

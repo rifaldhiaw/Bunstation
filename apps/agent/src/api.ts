@@ -58,6 +58,9 @@ export function buildManagementApi(
     "GET /apps/:appId": ({ params }) => ({
       app: core.apps.get(params.appId),
     }),
+    "PUT /apps/:appId": ({ params, input }) => ({
+      app: core.apps.update(params.appId, input),
+    }),
     "DELETE /apps/:appId": {
       status: 204,
       handler: async ({ params }) => {

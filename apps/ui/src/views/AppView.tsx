@@ -10,6 +10,7 @@ import type {
 import { api } from "../lib/api.ts";
 import { ErrorBanner } from "../components/Banner.tsx";
 import { CustomDomainsSection } from "../sections/CustomDomainsSection.tsx";
+import { AppSettingsSection } from "../sections/AppSettingsSection.tsx";
 import { DeployForm } from "../sections/DeployForm.tsx";
 import { DeploymentsTable } from "../sections/DeploymentsTable.tsx";
 import { Dialog } from "../components/Dialog.tsx";
@@ -343,46 +344,7 @@ export function AppView({
         </div>
       ) : (
         <div className="min-w-0" role="region" aria-label="Settings">
-          <section
-            className="sheet-section mt-26"
-            aria-labelledby="settings-title"
-          >
-            <div className="section-head">
-              <div>
-                <h2 id="settings-title" className="section-title">
-                  App settings
-                </h2>
-                <p className="section-note">
-                  How Bunstation builds {app.name} and checks that it is
-                  healthy.
-                </p>
-              </div>
-            </div>
-            <dl className="facts grid-cols-5 gap-16 card p-16 px-20 pb-18 lt-1020:grid-cols-2 lt-520:grid-cols-1 lt-520:gap-12">
-              <SpecItem
-                label="Root"
-                value={app.rootDirectory ?? "Repository root"}
-                mono={app.rootDirectory !== null}
-              />
-              <SpecItem
-                label="Entry"
-                value={
-                  app.entry ??
-                  (app.outputDirectory !== null
-                    ? "Built-in static server"
-                    : "Auto-detected")
-                }
-                mono={app.entry !== null}
-              />
-              <SpecItem
-                label="Build output"
-                value={app.outputDirectory ?? "None"}
-                mono={app.outputDirectory !== null}
-              />
-              <SpecItem label="Health path" value={app.healthPath} mono />
-              <SpecItem label="Staging branch" value={app.stagingBranch} mono />
-            </dl>
-          </section>
+          <AppSettingsSection app={app} onAppsChanged={onAppsChanged} />
 
           <EnvSection app={app} />
 
@@ -596,21 +558,4 @@ function productionActionLabel(
     return "Production is up to date";
   }
   return "Nothing to promote yet";
-}
-
-function SpecItem({
-  label,
-  value,
-  mono = false,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-}) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd className={mono ? "mono" : "text-ink-2"}>{value}</dd>
-    </div>
-  );
 }

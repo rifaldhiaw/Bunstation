@@ -309,6 +309,14 @@ export interface CreateAppInput {
   stagingBranch?: string;
 }
 
+export interface UpdateAppInput {
+  rootDirectory?: string | null;
+  entry?: string | null;
+  outputDirectory?: string | null;
+  healthPath?: string;
+  stagingBranch?: string;
+}
+
 export interface CreateDeployTokenInput {
   label?: string;
   refPrefix?: string | null;

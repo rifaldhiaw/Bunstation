@@ -94,6 +94,12 @@ describe("dashboard api client", () => {
         repoUrl: "https://github.com/acme/ui-client",
       });
       expect(app.name).toBe("ui-client-app");
+      const updatedApp = await api.updateApp(app.id, {
+        outputDirectory: "dist",
+        healthPath: "/health",
+      });
+      expect(updatedApp.app.outputDirectory).toBe("dist");
+      expect(updatedApp.app.healthPath).toBe("/health");
       const duplicate = await expectApiError(() =>
         api.createApp({
           name: "ui-client-app",

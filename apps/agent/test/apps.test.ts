@@ -98,6 +98,52 @@ describe("AppService", () => {
     );
   });
 
+  test("updates build settings and clears optional paths", () => {
+    const app = apps.create({ ...baseInput, entry: "server.ts" });
+
+    const updated = apps.update(app.id, {
+      outputDirectory: "./build/client/",
+      entry: null,
+      healthPath: "/health",
+      stagingBranch: "develop",
+    });
+    expect(updated.outputDirectory).toBe("build/client");
+    expect(updated.entry).toBeNull();
+    expect(updated.rootDirectory).toBe("apps/api");
+    expect(updated.healthPath).toBe("/health");
+    expect(updated.stagingBranch).toBe("develop");
+    expect(updated.environments).toHaveLength(2);
+    expect(apps.findById(app.id)?.outputDirectory).toBe("build/client");
+
+    const partial = apps.update(app.id, { rootDirectory: null });
+    expect(partial.rootDirectory).toBeNull();
+    expect(partial.outputDirectory).toBe("build/client");
+    expect(partial.stagingBranch).toBe("develop");
+
+    expectHttpError(() => apps.update("missing", {}), 404, "APP_NOT_FOUND");
+    expectHttpError(
+      () => apps.update(app.id, { outputDirectory: "/dist" }),
+      400,
+      "INVALID_OUTPUT_DIRECTORY",
+    );
+    expectHttpError(
+      () => apps.update(app.id, { entry: "../server.ts" }),
+      400,
+      "INVALID_ENTRY",
+    );
+    expectHttpError(
+      () => apps.update(app.id, { healthPath: "health" }),
+      400,
+      "INVALID_HEALTH_PATH",
+    );
+    expectHttpError(
+      () => apps.update(app.id, { stagingBranch: "feat branch" }),
+      400,
+      "INVALID_STAGING_BRANCH",
+    );
+    expect(apps.findById(app.id)?.outputDirectory).toBe("build/client");
+  });
+
   test("lists apps and environments", () => {
     apps.create({ ...baseInput, name: "zeta" });
     apps.create({ ...baseInput, name: "alpha" });
@@ -233,6 +279,61 @@ describe("AppService", () => {
         const migratedApps = new AppService(migrated);
         expect(migratedApps.list().map((app) => app.name)).toEqual(["old"]);
         expect(migratedApps.create(baseInput).name).toBe("api");
+      } finally {
+        migrated.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("adds output_directory when opening an old DB and keeps existing apps", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bunstation-db-"));
+    try {
+      const path = join(dir, "control.db");
+      const legacy = new Database(path, { create: true });
+      legacy.run(
+        `CREATE TABLE apps (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          repo_url TEXT NOT NULL,
+          root_directory TEXT,
+          entry TEXT,
+          health_path TEXT NOT NULL,
+          staging_branch TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )`,
+      );
+      legacy
+        .query(
+          `INSERT INTO apps
+            (id, name, repo_url, root_directory, entry, health_path, staging_branch, created_at)
+           VALUES (?, ?, ?, NULL, NULL, '/', 'main', ?)`,
+        )
+        .run(
+          "old-app",
+          "old",
+          "https://github.com/acme/old",
+          "2026-01-01T00:00:00Z",
+        );
+      legacy.close();
+
+      const migrated = openDatabase(path);
+      try {
+        const columns = migrated
+          .query("PRAGMA table_info(apps)")
+          .all() as Array<{
+          name: string;
+        }>;
+        expect(
+          columns.some((column) => column.name === "output_directory"),
+        ).toBe(true);
+        const migratedApps = new AppService(migrated);
+        expect(migratedApps.findById("old-app")?.outputDirectory).toBeNull();
+        expect(
+          migratedApps.update("old-app", { outputDirectory: "dist" })
+            .outputDirectory,
+        ).toBe("dist");
       } finally {
         migrated.close();
       }

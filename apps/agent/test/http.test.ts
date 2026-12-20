@@ -219,6 +219,49 @@ describe("management API", () => {
     expect(got.status).toBe(200);
     expect(got.body.app.id).toBe(app.id);
 
+    const updated = await request<AppResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ outputDirectory: "build/client" }),
+      },
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body.app.outputDirectory).toBe("build/client");
+    expect(updated.body.app.rootDirectory).toBe("apps/api");
+
+    const cleared = await request<AppResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ outputDirectory: null, entry: "server.ts" }),
+      },
+    );
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.app.outputDirectory).toBeNull();
+    expect(cleared.body.app.entry).toBe("server.ts");
+
+    const badUpdate = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ outputDirectory: "/dist" }),
+      },
+    );
+    expect(badUpdate.status).toBe(400);
+    expect(badUpdate.body.error.code).toBe("INVALID_OUTPUT_DIRECTORY");
+
+    const missingUpdate = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/apps/missing-app",
+      { method: "PUT", body: JSON.stringify({ healthPath: "/health" }) },
+    );
+    expect(missingUpdate.status).toBe(404);
+    expect(missingUpdate.body.error.code).toBe("APP_NOT_FOUND");
+
     const list = await request<AppsResponse>(managementBase, "/api/v1/apps");
     expect(list.status).toBe(200);
     expect(list.body.apps.some((item) => item.id === app.id)).toBe(true);

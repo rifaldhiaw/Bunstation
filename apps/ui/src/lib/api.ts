@@ -8,9 +8,10 @@ import {
   type ParamsOf,
   type PathParams,
   type RoutePath,
+  type UpdateAppInput,
 } from "@bunstation/shared";
 
-export type { CreateAppInput, CreateDeployTokenInput };
+export type { CreateAppInput, CreateDeployTokenInput, UpdateAppInput };
 
 type RouteKey = keyof ApiRoutes & string;
 
@@ -203,6 +204,9 @@ export const api = {
   apps: () => request("GET /apps", {}),
 
   createApp: (input: CreateAppInput) => request("POST /apps", { body: input }),
+
+  updateApp: (appId: string, input: UpdateAppInput) =>
+    request("PUT /apps/:appId", { params: { appId }, body: input }),
 
   deleteApp: (appId: string) =>
     request("DELETE /apps/:appId", { params: { appId } }),
