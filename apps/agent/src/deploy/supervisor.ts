@@ -1,5 +1,4 @@
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
 import type {
   App,
   AppWithEnvironments,
@@ -22,6 +21,23 @@ export interface RunSpec {
   bunPath: string;
   extraEnv?: Record<string, string>;
   slot?: ColorSlot;
+  /** The app's bunfig.toml inside the release, when it has one. */
+  bunfigPath: string | null;
+  /** Build output the app may serve itself (outputDirectory or Nitro public). */
+  publicDir: string | null;
+}
+
+/** Runs a release with the shared Bun runtime; older releases are AOT files. */
+export function appCommand(spec: RunSpec): string[] {
+  if (spec.release.artifactPath.endsWith(".aot")) {
+    return [spec.bunPath, "--aot-program-file", spec.release.artifactPath];
+  }
+  const command = [spec.bunPath];
+  if (spec.bunfigPath !== null) {
+    command.push(`--config=${spec.bunfigPath}`);
+  }
+  command.push(spec.release.artifactPath);
+  return command;
 }
 
 export interface SupervisorContext {
@@ -58,7 +74,7 @@ export class LocalSupervisor implements Supervisor {
     mkdirSync(spec.dataDir, { recursive: true });
 
     const proc = Bun.spawn({
-      cmd: [spec.bunPath, "--aot-program-file", spec.release.artifactPath],
+      cmd: appCommand(spec),
       cwd: spec.dataDir,
       env: buildAppEnv(spec),
       stdout: "pipe",
@@ -152,8 +168,8 @@ export function buildAppEnv(spec: RunSpec): Record<string, string> {
   if (process.env.BUN_INSTALL_CACHE_DIR !== undefined) {
     env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR;
   }
-  if (spec.app.outputDirectory !== null) {
-    env.PUBLIC_DIR = join(dirname(spec.release.artifactPath), "public");
+  if (spec.publicDir !== null) {
+    env.PUBLIC_DIR = spec.publicDir;
   }
   return env;
 }

@@ -8,16 +8,19 @@ no Docker, SQLite by default.
 
 - **Deploy pipeline:** GitHub source archive (zipball API with a token, codeload
   for public repos) or local directory → `bun install` → `bun run build` (when
-  the package has a build script) → `bun compile --no-compile-runtime` for Bun
-  server apps (type errors fail the build) → release → health check → rollback;
-  logs stored and streamed live over SSE. A Vite or React Router SPA deploys as
-  a static site: set its build output folder (`dist`, `build/client`) and
-  Bunstation serves it directly from the agent — no extra process, `index.html`
-  fallback for SPA routes. Staging is restart-based for Bun servers. Production
-  is blue-green behind an in-agent front door (units and ports `-blue`/`-green`
-  for Bun servers, a static root swap for static sites; health-checked before
-  the flip); promotion reuses a staging-live release without rebuilding,
-  rollback picks an older prod-live one.
+  the package has a build script) → release (build tree with production
+  dependencies) → health check → rollback; logs stored and streamed live over
+  SSE. Bun server apps run with the shared Bun runtime, no compile step: a
+  Nitro build (`.output/server/index.mjs`) is detected and served as-is, and
+  native modules, `{ dir }` routes and `import.meta.dir` work as under
+  `bun run start`. A Vite or React Router SPA deploys as a static site: set
+  its build output folder (`dist`, `build/client`) and Bunstation serves it
+  directly from the agent — no extra process, `index.html` fallback for SPA
+  routes. Staging is restart-based for Bun servers. Production is blue-green
+  behind an in-agent front door (units and ports `-blue`/`-green` for Bun
+  servers, a static root swap for static sites; health-checked before the
+  flip); promotion reuses a staging-live release without rebuilding, rollback
+  picks an older prod-live one.
 - **Dashboard:** React 19 app embedded in the agent (`127.0.0.1:7777`, SSH tunnel
   only): deploy/promote/rollback, live deploy and running app logs, env vars,
   deploy tokens, SQLite snapshots (restore, drill, S3-compatible upload), custom
@@ -177,23 +180,22 @@ Each environment has its own `DATA_DIR`: production uses
 directory that snapshots cover. Staging and production never share a database
 file.
 
-Bunstation does not run migrations. The pipeline installs, compiles, starts the
+Bunstation does not run migrations. The pipeline installs, builds, starts the
 release and waits for its health path, so your app migrates itself at startup
 before it starts listening: the health check only passes once the schema is
 ready, and a migration that throws keeps the old production colour serving.
 
-Bun server apps run as a compiled `app.aot`, built with `Bun.build` and the
-app's `[serve.static] plugins` from `bunfig.toml` (so Tailwind CSS and other
-HTML import transforms match `bun run dev`). The pipeline embeds the app's
-`public/` directory (when it has no `outputDirectory`) and every file the
-compiler warns the app reads from its own tree, so `Bun.file(path.join(import.meta.dir,
-"../public/..."))` works as it does under `bun run start`. A `Bun.serve` route
-with `{ dir }` does not work on the embedded folder: serve individual files with
-`Bun.file` routes, or point at `PUBLIC_DIR` (set when the app has an
-`outputDirectory`). A static site (`outputDirectory` without `entry`) skips the
-compile: the pipeline copies its build output into the release and the agent
-serves it directly, falling back to `index.html` for paths without a file
-extension.
+Bun server apps run from the release with the shared Bun runtime: the pipeline
+moves the built tree (with production dependencies only) into
+`releases/<id>/app` and runs its entry with `bun`, passing the app's
+`bunfig.toml` (`--config`) so `[serve.static]` plugins such as Tailwind match
+`bun run dev`. `import.meta.dir` is the real release directory, so files beside
+your code and `Bun.serve` routes with `{ dir }` work as they do under
+`bun run start`. Without an explicit entry, a build that writes
+`.output/server/index.mjs` (Nitro) runs that server; otherwise an
+`outputDirectory` makes it a static site, served directly by the agent with an
+`index.html` fallback for paths without a file extension (and passed to the app
+as `PUBLIC_DIR` when it does have an entry).
 
 Production is blue-green: the old colour keeps serving the same database while
 the new colour starts and migrates, and rollback runs an older release against

@@ -15,6 +15,48 @@ const DEFAULT_ENTRIES = [
   "index.html",
 ];
 
+const NITRO_ENTRIES = [".output/server/index.mjs", ".output/server/index.js"];
+
+export type ReleasePlan =
+  | { kind: "static"; outputDirectory: string }
+  | { kind: "server"; entry: string; outputDirectory: string | null };
+
+export function resolveReleasePlan(
+  buildRoot: string,
+  app: { entry: string | null; outputDirectory: string | null },
+): ReleasePlan {
+  if (app.entry !== null) {
+    const entry = resolveEntry(buildRoot, app.entry, app.outputDirectory);
+    if (entry === null) {
+      throw new Error(`Entry '${app.entry}' was not found`);
+    }
+    return { kind: "server", entry, outputDirectory: app.outputDirectory };
+  }
+
+  // A Nitro build writes its server entry to .output/server and its client
+  // assets to .output/public; run the server and let it serve its own output.
+  for (const candidate of NITRO_ENTRIES) {
+    if (isFile(join(resolve(buildRoot), candidate))) {
+      return {
+        kind: "server",
+        entry: candidate,
+        outputDirectory: app.outputDirectory,
+      };
+    }
+  }
+
+  // An output directory without an explicit entry is a static site served
+  // directly by the agent; package files such as a Vite index.html are build
+  // inputs, not Bun entries.
+  if (app.outputDirectory !== null) {
+    return { kind: "static", outputDirectory: app.outputDirectory };
+  }
+
+  const entry = resolveEntry(buildRoot, null, null);
+  if (entry === null) throw new Error("No entry point found");
+  return { kind: "server", entry, outputDirectory: null };
+}
+
 export function resolveEntry(
   buildRoot: string,
   configuredEntry: string | null,
@@ -33,9 +75,8 @@ export function resolveEntry(
     return normalize(relative(root, resolved));
   }
 
-  // An output directory without an explicit entry is a static site served
-  // directly by the agent; package files such as a Vite index.html are build
-  // inputs, not Bun entries.
+  // An output directory without an explicit entry may be a static site; the
+  // pipeline resolves the final plan after the build (Nitro output included).
   if (outputDirectory !== null) return null;
 
   const fromPackage = entryFromPackageJson(root);

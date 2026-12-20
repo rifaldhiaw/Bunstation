@@ -170,8 +170,9 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
                 spellCheck={false}
               />
               <span className="field__hint">
-                Optional. Folder the build writes (dist, build/client); without
-                an entry file it is served as a static site.
+                Optional. Folder the build writes (dist, build/client). Without
+                an entry file, Nitro's .output or this folder is served by
+                Bunstation.
               </span>
             </label>
 

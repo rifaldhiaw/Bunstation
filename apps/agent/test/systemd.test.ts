@@ -90,7 +90,7 @@ function createRunSpec(
         gitSha: "a".repeat(40),
         gitRef: "refs/heads/main",
         bunVersion: "1.5.0",
-        artifactPath: join(dir, "releases", "release-1", "app.aot"),
+        artifactPath: join(dir, "releases", "release-1", "app", "server.ts"),
         artifactBytes: 1234,
         createdAt: "2026-12-19T00:00:00.000Z",
       },
@@ -99,6 +99,8 @@ function createRunSpec(
       envDir: join(dir, "apps", "api", "env"),
       bunPath: "/opt/bun/versions/1.5.0/bun",
       extraEnv: { LOG_LEVEL: "debug", PORT: "9999" },
+      bunfigPath: null,
+      publicDir: null,
     },
   };
 }
@@ -125,7 +127,7 @@ describe("SystemdSupervisor", () => {
       "User=app-api",
       `WorkingDirectory=${spec.dataDir}`,
       `EnvironmentFile=${envFile}`,
-      `ExecStart=/opt/bun/versions/1.5.0/bun --aot-program-file ${spec.release.artifactPath}`,
+      `ExecStart=/opt/bun/versions/1.5.0/bun ${spec.release.artifactPath}`,
       `ReadWritePaths=${spec.dataDir}`,
       "ProtectSystem=strict",
     ]) {
@@ -208,13 +210,14 @@ describe("SystemdSupervisor", () => {
       run: fake.run,
     });
     const { spec, app } = createRunSpec(dir, { outputDirectory: "dist" });
-    await supervisor.start(spec, {
-      log: () => {},
-      signal: new AbortController().signal,
-    });
+    const publicDir = join(dir, "releases", "release-1", "public");
+    await supervisor.start(
+      { ...spec, publicDir },
+      { log: () => {}, signal: new AbortController().signal },
+    );
     expect(
       readFileSync(join(dir, "apps", "api", "env", "staging.env"), "utf8"),
-    ).toContain(`PUBLIC_DIR=${join(dir, "releases", "release-1", "public")}`);
+    ).toContain(`PUBLIC_DIR=${publicDir}`);
 
     const production = app.environments.find(
       (environment) => environment.name === "production",
@@ -222,6 +225,7 @@ describe("SystemdSupervisor", () => {
     await supervisor.start(
       {
         ...spec,
+        publicDir,
         environment: production,
         port: production.port + 20000,
         slot: "green",
@@ -244,6 +248,48 @@ describe("SystemdSupervisor", () => {
     expect(
       fake.calls.some((call) => call[3]?.includes("production-blue")),
     ).toBe(true);
+  });
+
+  test("passes the release bunfig and runs legacy aot releases", async () => {
+    const dir = makeDir();
+    const fake = new FakeSystem();
+    const supervisor = new SystemdSupervisor({
+      unitDir: join(dir, "systemd"),
+      dataDir: dir,
+      run: fake.run,
+    });
+    const { spec } = createRunSpec(dir);
+    const bunfigPath = join(dir, "releases", "release-1", "app", "bunfig.toml");
+    await supervisor.start(
+      { ...spec, bunfigPath },
+      { log: () => {}, signal: new AbortController().signal },
+    );
+    expect(
+      readFileSync(
+        join(dir, "systemd", "bunstation-app-api-staging.service"),
+        "utf8",
+      ),
+    ).toContain(
+      `ExecStart=/opt/bun/versions/1.5.0/bun --config=${bunfigPath} ${spec.release.artifactPath}`,
+    );
+
+    const aotPath = join(dir, "releases", "release-1", "app.aot");
+    await supervisor.start(
+      {
+        ...spec,
+        release: { ...spec.release, artifactPath: aotPath },
+        bunfigPath: null,
+      },
+      { log: () => {}, signal: new AbortController().signal },
+    );
+    expect(
+      readFileSync(
+        join(dir, "systemd", "bunstation-app-api-staging.service"),
+        "utf8",
+      ),
+    ).toContain(
+      `ExecStart=/opt/bun/versions/1.5.0/bun --aot-program-file ${aotPath}`,
+    );
   });
 
   test("follows unit logs through journalctl and builds the follow command", () => {

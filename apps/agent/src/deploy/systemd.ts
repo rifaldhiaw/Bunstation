@@ -25,6 +25,7 @@ import { errorMessage } from "../lib/errors.ts";
 import { streamLines } from "../lib/stream.ts";
 import type { RuntimeLogTarget } from "../services/runtime-logs.ts";
 import {
+  appCommand,
   buildAppEnv,
   type RunSpec,
   type Supervisor,
@@ -342,7 +343,7 @@ User=${user}
 Group=${user}
 WorkingDirectory=${quoteExecArg(spec.dataDir)}
 EnvironmentFile=${quoteExecArg(envFile)}
-ExecStart=${quoteExecArg(spec.bunPath)} --aot-program-file ${quoteExecArg(spec.release.artifactPath)}
+ExecStart=${appCommand(spec).map(quoteExecArg).join(" ")}
 Restart=always
 RestartSec=1
 NoNewPrivileges=yes

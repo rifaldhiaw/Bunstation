@@ -34,20 +34,22 @@ import { waitFor } from "./helpers.ts";
 const FIXTURES = join(import.meta.dir, "fixtures");
 const VALID_SHA = "a".repeat(40);
 const BROKEN_SHA = "b".repeat(40);
-const TYPE_ERROR_SHA = "c".repeat(40);
+const BROKEN_BUILD_SHA = "c".repeat(40);
 const SQLITE_SHA = "d".repeat(40);
 const PROD_BROKEN_SHA = "e".repeat(40);
 const STATIC_SHA = "f".repeat(40);
 const ASSETS_SHA = "1".repeat(40);
 const PLUGIN_SHA = "2".repeat(40);
+const PACKAGED_SHA = "3".repeat(40);
+const NITRO_SHA = "4".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
     const dir =
       input.sha === BROKEN_SHA
         ? join(FIXTURES, "broken")
-        : input.sha === TYPE_ERROR_SHA
-          ? join(FIXTURES, "type-error")
+        : input.sha === BROKEN_BUILD_SHA
+          ? join(FIXTURES, "broken-build")
           : input.sha === SQLITE_SHA
             ? join(FIXTURES, "sqlite")
             : input.sha === PROD_BROKEN_SHA
@@ -58,7 +60,11 @@ class ByShaSourceFetcher implements SourceFetcher {
                   ? join(FIXTURES, "assets")
                   : input.sha === PLUGIN_SHA
                     ? join(FIXTURES, "plugin")
-                    : join(FIXTURES, "hello");
+                    : input.sha === PACKAGED_SHA
+                      ? join(FIXTURES, "packaged")
+                      : input.sha === NITRO_SHA
+                        ? join(FIXTURES, "nitro-site")
+                        : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -274,9 +280,15 @@ describe("DeployPipeline", () => {
       });
       expect(release!.artifactBytes).toBeGreaterThan(0);
       expect(existsSync(release!.artifactPath)).toBe(true);
-      expect(
-        existsSync(join(dirname(release!.artifactPath), "manifest.json")),
-      ).toBe(true);
+      const releaseDir = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "releases",
+        releaseId,
+      );
+      expect(release!.artifactPath).toBe(join(releaseDir, "app", "server.ts"));
+      expect(existsSync(join(releaseDir, "manifest.json"))).toBe(true);
 
       const environment = harness.apps.findEnvironment(
         harness.apps.findByName("hello")!.id,
@@ -357,12 +369,14 @@ describe("DeployPipeline", () => {
     };
     const harness = createHarness(fetcher, { builder });
     try {
-      await deployRelease(harness, VALID_SHA);
+      await deployRelease(harness, PACKAGED_SHA);
       expect(events).toEqual([
         "fetch",
         "workspace",
+        "wrap:install",
+        "wrap:run",
         "prepare-release",
-        "wrap:bunstation-compile.ts",
+        "wrap:install",
         "finish-release",
       ]);
     } finally {
@@ -370,7 +384,134 @@ describe("DeployPipeline", () => {
     }
   });
 
-  test("embeds files the app reads from its own tree", async () => {
+  test("runs a packaged app from its release tree with production dependencies", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const deployment = harness.queue.enqueue({
+        appId: harness.apps.findByName("hello")!.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: PACKAGED_SHA,
+        trigger: "api",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live, live?.error ?? undefined).toMatchObject({
+        status: "live",
+        error: null,
+      });
+      const release = harness.releases.get(live!.releaseId!)!;
+      const releaseDir = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "releases",
+        release.id,
+      );
+      const appDir = join(releaseDir, "app");
+      expect(release.artifactPath).toBe(join(appDir, "server.ts"));
+      expect(existsSync(join(releaseDir, "app.aot"))).toBe(false);
+      expect(existsSync(join(releaseDir, "manifest.json"))).toBe(true);
+      const manifest = JSON.parse(
+        readFileSync(join(releaseDir, "manifest.json"), "utf8"),
+      ) as { entry: string | null; artifact: string };
+      expect(manifest).toMatchObject({ entry: "server.ts", artifact: "entry" });
+
+      const environment = harness.apps.findEnvironment(
+        deployment.appId,
+        "staging",
+      )!;
+      const payload = (await (
+        await fetch(`http://127.0.0.1:${environment.port}/`)
+      ).json()) as {
+        dir: string;
+        publicDir: string | null;
+        appEnv: string | null;
+      };
+      expect(payload).toEqual({
+        dir: appDir,
+        publicDir: null,
+        appEnv: "staging",
+      });
+      const logs = harness.logs.list(deployment.id).join("\n");
+      expect(logs).toContain("running bun run build");
+      expect(logs).toContain("installing production dependencies");
+      expect(logs).toContain(
+        "entry: server.ts (run by the shared Bun runtime)",
+      );
+      expect(logs).not.toContain("compiling app.aot");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("detects a Nitro build and runs its server with its .output public folder", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const deployment = harness.queue.enqueue({
+        appId: harness.apps.findByName("hello")!.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: NITRO_SHA,
+        trigger: "api",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live, live?.error ?? undefined).toMatchObject({
+        status: "live",
+        error: null,
+      });
+      const release = harness.releases.get(live!.releaseId!)!;
+      const releaseDir = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "releases",
+        release.id,
+      );
+      const outputDir = join(releaseDir, "app", ".output");
+      expect(release.artifactPath).toBe(join(outputDir, "server", "index.mjs"));
+      const manifest = JSON.parse(
+        readFileSync(join(releaseDir, "manifest.json"), "utf8"),
+      ) as { entry: string | null; artifact: string };
+      expect(manifest).toMatchObject({
+        entry: ".output/server/index.mjs",
+        artifact: "entry",
+      });
+
+      const environment = harness.apps.findEnvironment(
+        deployment.appId,
+        "staging",
+      )!;
+      const base = `http://127.0.0.1:${environment.port}`;
+      const api = await fetch(`${base}/api/hello`);
+      expect(api.status).toBe(200);
+      expect(await api.json()).toMatchObject({
+        ssr: true,
+        releaseId: release.id,
+        publicDir: join(outputDir, "public"),
+        bunVersion: process.versions.bun,
+      });
+      const page = await fetch(`${base}/`);
+      expect(page.headers.get("content-type")).toContain("text/html");
+      expect(await page.text()).toContain("nitro fixture");
+      const asset = await fetch(`${base}/assets/app.js`);
+      expect(await asset.text()).toContain("nitro fixture asset");
+      const spa = await fetch(`${base}/some/route`);
+      expect(spa.status).toBe(200);
+      expect(await spa.text()).toContain("nitro fixture");
+
+      const logs = harness.logs.list(deployment.id).join("\n");
+      expect(logs).toContain(
+        "entry: .output/server/index.mjs (run by the shared Bun runtime)",
+      );
+      expect(logs).not.toContain("compiling app.aot");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("runs the app from its release tree so files beside the code resolve", async () => {
     const harness = createHarness(new ByShaSourceFetcher());
     try {
       const deployment = harness.queue.enqueue({
@@ -383,6 +524,17 @@ describe("DeployPipeline", () => {
       expect(await harness.queue.processNext()).toBe(true);
       const live = harness.queue.getDeployment(deployment.id);
       expect(live).toMatchObject({ status: "live", error: null });
+      const release = harness.releases.get(live!.releaseId!)!;
+      const appDir = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "releases",
+        release.id,
+        "app",
+      );
+      expect(existsSync(join(appDir, "public", "greeting.txt"))).toBe(true);
+      expect(existsSync(join(appDir, "data-files", "note.txt"))).toBe(true);
 
       const environment = harness.apps.findEnvironment(
         harness.apps.findByName("hello")!.id,
@@ -396,20 +548,12 @@ describe("DeployPipeline", () => {
       const note = await fetch(`http://127.0.0.1:${environment.port}/note`);
       expect(note.status).toBe(200);
       expect(await note.text()).toBe("catatan\n");
-
-      const logs = harness.logs.list(deployment.id);
-      expect(
-        logs.some((line) => line.includes("embedding app assets: public")),
-      ).toBe(true);
-      expect(logs.some((line) => line.includes("data-files/note.txt"))).toBe(
-        true,
-      );
     } finally {
       await disposeHarness(harness);
     }
   });
 
-  test("applies the app's bunfig serve.static plugins when compiling", async () => {
+  test("applies the app's bunfig serve.static plugins at runtime", async () => {
     const harness = createHarness(new ByShaSourceFetcher());
     try {
       await deployRelease(harness, PLUGIN_SHA);
@@ -457,18 +601,18 @@ describe("DeployPipeline", () => {
       expect(harness.releases.listByApp(appId)).toHaveLength(1);
       expect((await fetchApp(environment.port)).releaseId).toBe(firstReleaseId);
 
-      const typeError = harness.queue.enqueue({
+      const brokenBuild = harness.queue.enqueue({
         appId,
         environment: "staging",
         ref: "refs/heads/main",
-        sha: TYPE_ERROR_SHA,
+        sha: BROKEN_BUILD_SHA,
         trigger: "api",
       });
       expect(await harness.queue.processNext()).toBe(true);
-      const failedBuild = harness.queue.getDeployment(typeError.id);
+      const failedBuild = harness.queue.getDeployment(brokenBuild.id);
       expect(failedBuild?.status).toBe("failed");
       expect(failedBuild?.error).toContain(
-        "bun compile failed with exit code 1",
+        "bun run build failed with exit code 1",
       );
       expect(harness.releases.listByApp(appId)).toHaveLength(1);
       expect((await fetchApp(environment.port)).releaseId).toBe(firstReleaseId);

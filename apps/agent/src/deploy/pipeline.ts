@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -24,8 +25,7 @@ import {
 } from "@bunstation/shared";
 import type { AppService } from "../services/apps.ts";
 import { LocalBuilder, type Builder } from "./builder.ts";
-import { resolveEntry } from "./build-config.ts";
-import { COMPILE_SCRIPT_SOURCE } from "./compile-script.ts";
+import { resolveReleasePlan } from "./build-config.ts";
 import { runCommand } from "../lib/command-runner.ts";
 import type {
   DeployContext,
@@ -157,12 +157,7 @@ export class DeployPipeline implements DeployRunner {
       checkAborted(context.signal);
 
       const buildRoot = resolveBuildRoot(sourceRoot, app.rootDirectory);
-      const entry = resolveEntry(buildRoot, app.entry, app.outputDirectory);
-      log(
-        `build root: ${relative(workspace, buildRoot) || "."}; entry: ${
-          entry ?? "static site"
-        }`,
-      );
+      log(`build root: ${relative(workspace, buildRoot) || "."}`);
       // The agent fetches as its own user (root on systemd), so hand the
       // fetched tree to the builder only once it is on disk.
       this.builder.prepareWorkspace(workspace, log);
@@ -183,78 +178,58 @@ export class DeployPipeline implements DeployRunner {
       );
       checkAborted(context.signal);
 
+      const plan = resolveReleasePlan(buildRoot, app);
+      log(
+        plan.kind === "static"
+          ? `static site: output directory ${plan.outputDirectory}`
+          : `entry: ${plan.entry} (run by the shared Bun runtime)`,
+      );
+
       const releaseId = newId();
       const releaseDir = join(paths.releasesDir, releaseId);
       mkdirSync(releaseDir, { recursive: true });
-      const publicDir = join(releaseDir, "public");
       const buildStarted = performance.now();
       let artifactPath: string;
-      if (entry === null) {
-        if (app.outputDirectory === null) {
-          throw new Error("Static app has no outputDirectory");
-        }
+      if (plan.kind === "static") {
         try {
-          this.copyOutput(buildRoot, releaseDir, app.outputDirectory, log);
+          this.copyOutput(buildRoot, releaseDir, plan.outputDirectory, log);
         } catch (error) {
           rmSync(releaseDir, { recursive: true, force: true });
           throw error;
         }
-        artifactPath = publicDir;
+        artifactPath = join(releaseDir, "public");
         log(
           "static site: served by the agent from public/, no process to start",
         );
       } else {
-        artifactPath = join(releaseDir, "app.aot");
+        const appDir = join(releaseDir, "app");
         this.builder.prepareReleaseDir(releaseDir, log);
-        const compileScript = join(workspace, "bunstation-compile.ts");
-        writeFileSync(compileScript, COMPILE_SCRIPT_SOURCE);
-        log("compiling app.aot with Bun.build");
-        let compileCode: number;
-        const assets =
-          app.outputDirectory === null && isDirectory(join(buildRoot, "public"))
-            ? ["public"]
-            : [];
-        if (assets.length > 0)
-          log(`embedding app assets: ${assets.join(", ")}`);
         try {
-          compileCode = await this.compileArtifact({
-            buildRoot,
-            workspace,
-            context,
-            bunPath: buildRuntime.bunPath,
-            compileScript,
-            compileEntry: entry,
-            artifactPath,
-            assets,
-            log,
-          });
+          // Same filesystem: move the fetched/built tree into the release.
+          renameSync(buildRoot, appDir);
         } catch (error) {
           rmSync(releaseDir, { recursive: true, force: true });
           throw error;
         }
-        if (compileCode !== 0) {
-          rmSync(releaseDir, { recursive: true, force: true });
-          throw new Error(`bun compile failed with exit code ${compileCode}`);
-        }
-        if (!existsSync(artifactPath)) {
-          rmSync(releaseDir, { recursive: true, force: true });
-          throw new Error("bun compile exited 0 but wrote no artifact");
-        }
         try {
-          if (app.outputDirectory !== null) {
-            this.copyOutput(buildRoot, releaseDir, app.outputDirectory, log);
+          await this.installProductionDependencies(
+            appDir,
+            workspace,
+            context,
+            buildRuntime.bunPath,
+          );
+          if (plan.outputDirectory !== null) {
+            this.copyOutput(appDir, releaseDir, plan.outputDirectory, log);
           }
         } catch (error) {
           rmSync(releaseDir, { recursive: true, force: true });
           throw error;
         }
         this.builder.finishReleaseDir(releaseDir, log);
+        artifactPath = join(appDir, plan.entry);
       }
       const buildMs = Math.round(performance.now() - buildStarted);
-      const artifactBytes =
-        entry === null
-          ? directoryBytes(artifactPath)
-          : statSync(artifactPath).size;
+      const artifactBytes = directoryBytes(releaseDir);
       const bunVersion = buildRuntime.version;
       const createdAt = nowIso();
       writeFileSync(
@@ -268,9 +243,9 @@ export class DeployPipeline implements DeployRunner {
             ref: deployment.ref,
             sha: deployment.sha,
             bunVersion,
-            entry,
+            entry: plan.kind === "static" ? null : plan.entry,
             outputDirectory: app.outputDirectory,
-            artifact: entry === null ? "public" : "app.aot",
+            artifact: plan.kind === "static" ? "public" : "entry",
             artifactBytes,
             buildMs,
             createdAt,
@@ -801,6 +776,8 @@ export class DeployPipeline implements DeployRunner {
     paths: AppPaths,
     overrides: { port?: number; slot?: ColorSlot } = {},
   ): RunSpec {
+    const releaseDir = join(paths.releasesDir, release.id);
+    const bunfigPath = join(releaseDir, "app", "bunfig.toml");
     return {
       app,
       environment,
@@ -813,6 +790,8 @@ export class DeployPipeline implements DeployRunner {
         this.options.bunPath,
       extraEnv: this.extraEnvFor(app.id, environment.name),
       slot: overrides.slot,
+      bunfigPath: existsSync(bunfigPath) ? bunfigPath : null,
+      publicDir: serverPublicDir(releaseDir),
     };
   }
 
@@ -1098,51 +1077,42 @@ export class DeployPipeline implements DeployRunner {
     }
   }
 
-  private async compileArtifact(options: {
-    buildRoot: string;
-    workspace: string;
-    context: DeployContext;
-    bunPath: string;
-    compileScript: string;
-    compileEntry: string;
-    artifactPath: string;
-    assets: string[];
-    log: (line: string) => void;
-  }): Promise<number> {
-    let assets = options.assets;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const warned = new Set<string>();
-      const result = await runCommand(
-        this.builder.wrap([
-          options.bunPath,
-          options.compileScript,
-          options.compileEntry,
-          options.artifactPath,
-          ...assets,
-        ]),
-        {
-          cwd: options.buildRoot,
-          env: this.buildEnv(options.workspace),
-          signal: options.context.signal,
-          timeoutMs: this.commandTimeoutMs,
-          log: (line) => {
-            options.log(line);
-            for (const asset of assetWarningPaths(line)) warned.add(asset);
-          },
-        },
-      );
-      if (result.code !== 0) return result.code;
-      const extra = [...warned].filter(
-        (asset) =>
-          !assets.includes(asset) &&
-          isInsideDirectory(options.buildRoot, asset) &&
-          existsSync(join(options.buildRoot, asset)),
-      );
-      if (extra.length === 0) return 0;
-      assets = [...assets, ...extra];
-      options.log(`embedding app assets: ${assets.join(", ")}`);
+  private async installProductionDependencies(
+    appDir: string,
+    workspace: string,
+    context: DeployContext,
+    bunPath: string,
+  ): Promise<void> {
+    if (!existsSync(join(appDir, "package.json"))) {
+      context.log("no package.json; skipping production bun install");
+      return;
     }
-    return 0;
+    const lock = existsSync(join(appDir, "bun.lock"));
+    // Drop what the build installed; only production dependencies run.
+    rmSync(join(appDir, "node_modules"), { recursive: true, force: true });
+    context.log(
+      `installing production dependencies${lock ? " (frozen lockfile)" : ""}`,
+    );
+    const result = await runCommand(
+      this.builder.wrap([
+        bunPath,
+        "install",
+        "--production",
+        ...(lock ? ["--frozen-lockfile"] : []),
+      ]),
+      {
+        cwd: appDir,
+        env: this.buildEnv(workspace),
+        signal: context.signal,
+        timeoutMs: this.commandTimeoutMs,
+        log: context.log,
+      },
+    );
+    if (result.code !== 0) {
+      throw new Error(
+        `bun install --production failed with exit code ${result.code}`,
+      );
+    }
   }
 
   private buildEnv(workspace: string): Record<string, string> {
@@ -1184,6 +1154,14 @@ function directoryBytes(dir: string): number {
     else if (entry.isFile()) total += statSync(path).size;
   }
   return total;
+}
+
+function serverPublicDir(releaseDir: string): string | null {
+  const copied = join(releaseDir, "public");
+  if (isDirectory(copied)) return copied;
+  const nitro = join(releaseDir, "app", ".output", "public");
+  if (isDirectory(nitro)) return nitro;
+  return null;
 }
 
 function resolveBuildRoot(
@@ -1342,27 +1320,6 @@ async function fetchWithTimeout(
 
 function checkAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new Error("Deploy aborted");
-}
-
-// `bun compile` warns "This reads ..., but the executable has no file at that
-// path. Embed it with --asset <path>" for files an app reads from its own tree
-// (import.meta.dir in a compiled program is /$bunfs). Embed them so `bun run
-// start` and the compiled release see the same files.
-function assetWarningPaths(line: string): string[] {
-  const paths: string[] = [];
-  for (const match of line.matchAll(
-    /Embed (?:it |the folder )?with --asset (\S+)/g,
-  )) {
-    const path = match[1];
-    if (path !== undefined) paths.push(path.replace(/[,;]+$/, ""));
-  }
-  return paths;
-}
-
-function isInsideDirectory(root: string, candidate: string): boolean {
-  const base = resolve(root);
-  const prefix = base.endsWith(sep) ? base : `${base}${sep}`;
-  return resolve(base, candidate).startsWith(prefix);
 }
 
 function describeSnapshot(snapshot: SnapshotInfo): string {

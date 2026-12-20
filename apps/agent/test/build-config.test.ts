@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveEntry } from "../src/deploy/build-config.ts";
+import {
+  resolveEntry,
+  resolveReleasePlan,
+} from "../src/deploy/build-config.ts";
 
 const dirs: string[] = [];
 
@@ -45,5 +48,47 @@ describe("resolveEntry", () => {
     expect(() => resolveEntry(empty, null)).toThrow(
       'Set "entry" or "outputDirectory" on the app',
     );
+  });
+});
+
+describe("resolveReleasePlan", () => {
+  test("prefers an explicit entry, then Nitro output, then a static folder", () => {
+    const root = makeRoot();
+    mkdirSync(join(root, ".output", "server"), { recursive: true });
+    writeFileSync(join(root, ".output", "server", "index.mjs"), "export {};\n");
+    writeFileSync(join(root, "server.ts"), "console.log('hi');\n");
+
+    expect(
+      resolveReleasePlan(root, { entry: null, outputDirectory: null }),
+    ).toEqual({
+      kind: "server",
+      entry: ".output/server/index.mjs",
+      outputDirectory: null,
+    });
+    expect(
+      resolveReleasePlan(root, { entry: "server.ts", outputDirectory: "dist" }),
+    ).toEqual({ kind: "server", entry: "server.ts", outputDirectory: "dist" });
+    expect(
+      resolveReleasePlan(root, { entry: null, outputDirectory: "dist" }),
+    ).toEqual({
+      kind: "server",
+      entry: ".output/server/index.mjs",
+      outputDirectory: "dist",
+    });
+
+    const staticRoot = makeRoot();
+    writeFileSync(join(staticRoot, "index.html"), "<!doctype html>\n");
+    expect(
+      resolveReleasePlan(staticRoot, {
+        entry: null,
+        outputDirectory: "dist",
+      }),
+    ).toEqual({ kind: "static", outputDirectory: "dist" });
+
+    const plain = makeRoot();
+    writeFileSync(join(plain, "server.ts"), "console.log('hi');\n");
+    expect(
+      resolveReleasePlan(plain, { entry: null, outputDirectory: null }),
+    ).toEqual({ kind: "server", entry: "server.ts", outputDirectory: null });
   });
 });

@@ -1,0 +1,7 @@
+{
+  "name": "broken-build",
+  "private": true,
+  "scripts": {
+    "build": "exit 1"
+  }
+}

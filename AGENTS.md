@@ -45,14 +45,15 @@ bun run agent                               # agent + UI dev server (HMR)
 bash -n scripts/install.sh                  # installer syntax
 ```
 
-Run all before committing. Tests take ~10 s (real `bun compile` in
-`pipeline.test.ts`); keep them offline and deterministic.
+Run all before committing. Tests take ~5 s (real installs, builds and app
+processes in `pipeline.test.ts`); keep them offline and deterministic.
 
 ## Architecture and invariants
 
 - **Runtime:** Bun 1.5.0; agent + dashboard are one AOT program file. AOT is not
   portable across Bun versions/platforms; builds run on the target VPS. AOT does
-  not autoload `.env`: config comes from process env (`BUNSTATION_*`).
+  not autoload `.env`: config comes from process env (`BUNSTATION_*`). Deployed
+  apps run with the shared Bun runtime; static sites are served by the agent.
 - **HTTP:** management API + dashboard on `127.0.0.1:7777` (SSH tunnel only);
   deploy API + GitHub webhook on `127.0.0.1:7778`. Only `hooks.<zone>` is
   public (`/github`, `/api/v1/deploy*`).
@@ -87,23 +88,22 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
 - **Deploy pipeline:** source fetch (GitHub archive: the zipball REST API with
   a token, codeload for public repos, or a local directory) → `bun install`
   (skipped without `package.json`, frozen when `bun.lock` exists) → `bun run
-build` (when `package.json` has `scripts.build`) → for an app with an entry:
-  `Bun.build` with `compile: { aot: true, runtime: false }` and the app's
-  `[serve.static]
-plugins` from `bunfig.toml` (the `bun compile` CLI ignores them, so Tailwind
-  and other HTML import transforms would ship raw; a `public/` dir without
-  `outputDirectory`, plus any file the compiler warns is read via
-  `import.meta.dir`, is embedded with `assets`, retrying once with the warned
-  files) → manifest + release row → activate → health check → rollback → prune
-  releases. An app with `outputDirectory` and no `entry` is a static site: it
-  skips the compile, its build output is copied to `releases/<id>/public`
-  (`artifactPath` is that folder, manifest `artifact: "public"`) and the
-  agent's `FrontDoor` serves it (`static-files.ts`, health-checked on a
-  temporary listener before switching, no child process or unit). Logs stored
-  (last 2000) and streamed over SSE
-  (`deployments/:id/logs/stream`, `Last-Event-ID` resume, ends on terminal).
-  One active deploy per app-env; newer queued supersedes; `recoverInterrupted`
-  fails interrupted deploys.
+build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
+  (`build-config.ts`): explicit `entry` → server; else
+  `.output/server/index.mjs|js` (Nitro) → server; else `outputDirectory` →
+  static site; else package/default entry → server. A static site's build
+  output is copied to `releases/<id>/public` (`artifactPath` is that folder,
+  manifest `artifact: "public"`) and the agent's `FrontDoor` serves it
+  (`static-files.ts`, health-checked on a temporary listener before switching,
+  no child process or unit). A server release moves the build tree to
+  `releases/<id>/app`, drops dev deps and runs `bun install --production`
+  (frozen when `bun.lock` exists) there, copies `outputDirectory` to
+  `releases/<id>/public` when set; manifest `artifact: "entry"` and
+  `artifactPath` is the entry file. Manifest + release row → activate → health
+  check → rollback → prune releases. Logs stored (last 2000) and streamed over
+  SSE (`deployments/:id/logs/stream`, `Last-Event-ID` resume, ends on
+  terminal). One active deploy per app-env; newer queued supersedes;
+  `recoverInterrupted` fails interrupted deploys.
 - **Runtime logs:** `RuntimeLogService` keeps the last 500 stdout/stderr lines
   per app + environment in memory (production keyed by blue/green slot) and
   streams them over SSE at `GET /apps/:appId/environments/:env/logs/stream`
@@ -117,16 +117,20 @@ plugins` from `bunfig.toml` (the `bun compile` CLI ignores them, so Tailwind
 - **Apps and build output:** `apps/<app>/` holds releases, snapshots, data and
   env. An app may set `outputDirectory` (e.g. `dist`, `build/client`): after
   the build that folder is copied to `releases/<id>/public`, passed to the app
-  as `PUBLIC_DIR`, and the release dir stays read-only to the app. Without an
-  explicit `entry`, an app with `outputDirectory` is a static site served by
-  the agent's front door directly from `releases/<id>/public` (no process,
-  `index.html` fallback for paths without a file extension; staging and
-  production both listen on the environment port, and `restoreFrontDoors`
-  rebinds them after an agent restart); with `entry`, the app's own Bun server
-  runs and may serve `PUBLIC_DIR` itself. Entry detection
-  without `outputDirectory`: package.json `module`/`main`/`bin`, then
-  `src/index.ts|tsx`, `src/server.ts|tsx`, `server.ts|tsx`, `index.ts|tsx`,
-  `src/index.html`, `index.html`.
+  as `PUBLIC_DIR`, and the release dir stays read-only to the app. Server apps
+  run from `releases/<id>/app` with the shared Bun runtime (`appCommand` in
+  `supervisor.ts`: `bun [--config=<release>/app/bunfig.toml] <entry>`, legacy
+  `.aot` releases with `--aot-program-file`), as the unprivileged app user,
+  cwd `DATA_DIR`; `PUBLIC_DIR` is `releases/<id>/public` or
+  `releases/<id>/app/.output/public` when present. Without an explicit `entry`,
+  a build that writes `.output/server/index.mjs|js` (Nitro) runs that entry; an
+  `outputDirectory` otherwise is a static site served by the agent's front door
+  directly from `releases/<id>/public` (no process, `index.html` fallback for
+  paths without a file extension; staging and production both listen on the
+  environment port, and `restoreFrontDoors` rebinds them after an agent
+  restart). Entry detection without either: package.json
+  `module`/`main`/`bin`, then `src/index.ts|tsx`, `src/server.ts|tsx`,
+  `server.ts|tsx`, `index.ts|tsx`, `src/index.html`, `index.html`.
 - **Staging vs production:** each environment runs with its own `DATA_DIR`
   (`envDataDir` in `lib/paths.ts`: production `apps/<app>/data/production`,
   staging `apps/<app>/data/staging`). Staging restarts in place on its port. Production is
@@ -153,9 +157,9 @@ plugins` from `bunfig.toml` (the `bun compile` CLI ignores them, so Tailwind
   runs build commands via `systemd-run --scope --quiet -p MemoryMax=512M -p
 CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
 --no-new-privs -- <cmd>`, with builder HOME/TMPDIR/Bun cache; workspace and
-  release dir chowned while building, release dir handed back to `0:0` after
-  compile. Local dev builds as the agent user (`BUNSTATION_BUILDER_USER=off`
-  disables on systemd).
+  release dir chowned while building and assembling the release, release dir
+  handed back to `0:0` after. Local dev builds as the agent user
+  (`BUNSTATION_BUILDER_USER=off` disables on systemd).
 - **Cloudflare:** API mode manages one zone + tunnel `bunstation-<zone>` with
   ingress for generated hostnames, `hooks`, custom domains and proxied CNAMEs.
   Token mode stores only the tunnel token, runs cloudflared and reports
@@ -231,7 +235,8 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
 - Every feature has `bun:test` coverage in `apps/agent/test/`. Tests are offline:
   inject fake `fetch`/`run`/scheduler/supervisor via service options; never call
   real Cloudflare, GitHub, S3, systemd, SSH or `cloudflared`. `pipeline.test.ts`
-  intentionally runs real `bun compile` with local fixtures.
+  intentionally runs real `bun install`, `bun run build` and app processes with
+  local fixtures.
 - Reuse existing fakes (`FakeCloudflare`, `FakeGitHubApi`, fake `RunCommand`,
   `FakeSystem`, fake storage client/scheduler). Keep port ranges disjoint:
   pipeline `24000–24099`, systemd `25000–25099`, front door `27101+`; other
@@ -241,9 +246,6 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   front-door listeners) and `supervisor.stopAll()`; keep this or the next test's
   front door fails to bind. Never leave servers, front doors or child processes
   running.
-- Type-error fixtures (`apps/agent/test/fixtures/type-error`) are excluded from
-  root `bun check`; tests compile them to assert failure. Don't import them
-  normally.
 - `expectHttpError` (`test/helpers.ts`) asserts status/code; `waitFor` waits for
   process conditions; server suites use `startTestStation` (`test/helpers.ts`)
   for the temp data dir, in-memory DB, core and both servers. `client.test.ts`

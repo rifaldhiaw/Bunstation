@@ -6,7 +6,7 @@
     <title>Bunstation — a deploy button for the apps you build alone</title>
     <meta
       name="description"
-      content="Push-to-deploy for Bun apps, Vite and React Router SPAs on your own VPS. Push to main and staging goes live; promote the same compiled app to production in one click. Bun 1.5, SQLite, systemd and Cloudflare Tunnel. No Docker."
+      content="Push-to-deploy for Bun apps, Vite, Nitro and React Router SPAs on your own VPS. Push to main and staging goes live; promote the same release to production in one click. Bun 1.5, SQLite, systemd and Cloudflare Tunnel. No Docker."
     />
     <meta name="theme-color" content="#f3f4ef" />
     <meta property="og:title" content="Bunstation" />
@@ -72,9 +72,9 @@
               <p class="hero__lead">
                 Push to <code>main</code> and Bunstation builds your app on your
                 own VPS and starts it on staging. When it looks right, promote
-                the same compiled app to production in one click. Bun 1.5,
-                SQLite and systemd on the server you already pay for. No Docker,
-                no YAML, no seat plans.
+                the same release to production in one click. Bun 1.5, SQLite and
+                systemd on the server you already pay for. No Docker, no YAML,
+                no seat plans.
               </p>
               <div class="hero__actions">
                 <a class="btn btn--signal" href="#install"
@@ -243,7 +243,7 @@
                 <p class="log">
                   <span class="log__tag">[build]</span>
                   <span class="log__text"
-                    >app.aot ~600 KB, no runtime bundled</span
+                    >release built, runs on the shared Bun</span
                   >
                 </p>
                 <p class="log log--ok">
@@ -285,14 +285,15 @@
               </p>
             </li>
             <li>
-              <span class="chip mono">bun compile</span>
+              <span class="chip mono">bun run build</span>
               <h3>Staging comes up</h3>
               <p>
                 Bunstation installs, runs <code>bun run build</code> when the
-                package has one, compiles <code>app.aot</code> for Bun server
-                apps, starts the systemd unit on its own port and waits for the
-                health check. Static sites are served directly by the agent, no
-                process to start. If it fails, the last release comes back.
+                package has one, then starts the release on its own port and
+                waits for the health check. Bun server apps and Nitro builds run
+                with the shared Bun runtime; static sites are served directly by
+                the agent, no process to start. If it fails, the last release
+                comes back.
               </p>
             </li>
             <li>
@@ -314,8 +315,9 @@
             <h2 id="server-title">It all lives on the VPS you already have.</h2>
             <p>
               One agent and its dashboard, compiled to a single program file on
-              a pinned Bun 1.5 runtime. Your apps are systemd units beside it,
-              and the tunnel is one more unit.
+              a pinned Bun 1.5 runtime. Your apps run on that same Bun runtime
+              (static sites are served by the agent itself), and the tunnel is
+              one systemd unit beside them.
             </p>
             <ul class="server__list">
               <li>
@@ -486,7 +488,13 @@ open http://127.0.0.1:7777/</code></pre>
                 <li>
                   Bun fullstack apps from <code>bun init</code> — HTML imports,
                   <code>[serve.static]</code> plugins such as Tailwind CSS, and
-                  <code>Bun.serve</code> routes — and any Bun server entry.
+                  <code>Bun.serve</code> routes — and any Bun server entry, run
+                  with the shared Bun runtime.
+                </li>
+                <li>
+                  Vite + Nitro SSR: <code>bun run build</code> runs first, then
+                  <code>.output/server/index.mjs</code> is detected and run with
+                  its <code>.output/public</code> assets.
                 </li>
                 <li>
                   Vite and React Router SPAs: <code>bun run build</code> runs
@@ -558,13 +566,11 @@ open http://127.0.0.1:7777/</code></pre>
             </div>
           </div>
           <p class="ledger__limit">
-            <strong>Known limit:</strong> inside the compiled
-            <code>app.aot</code>, a <code>Bun.serve</code> route with
-            <code>{ dir }</code> can't read the embedded folder (Bun 1.5). Serve
-            each file with a <code>Bun.file</code> route or read from
-            <code>PUBLIC_DIR</code>. Your <code>public/</code> folder and the
-            files the build warns the app reads are embedded in the release for
-            you.
+            <strong>Known limit:</strong> Bunstation runs the build's own output
+            — a static folder, Nitro's <code>.output</code>, or a Bun entry —
+            with the shared Bun runtime, so no extra artifact step can fail. A
+            framework whose server build is none of these needs an
+            <code>entry</code> that starts a server Bun can run.
           </p>
           <p class="ledger__more">
             This list is the changelog. Every change lands in the repo first, in
