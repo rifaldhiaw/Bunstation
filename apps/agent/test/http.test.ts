@@ -306,6 +306,59 @@ describe("management API", () => {
     expect(missing.body.error.code).toBe("APP_NOT_FOUND");
   });
 
+  test("refuses env changes and restores while a deploy is active", async () => {
+    const app = await createApp();
+    const created = await request<{ snapshot: SnapshotInfo }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots`,
+      { method: "POST", body: JSON.stringify({ environment: "staging" }) },
+    );
+    expect(created.status).toBe(201);
+    const productionSnapshot = await request<{ snapshot: SnapshotInfo }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots`,
+      { method: "POST" },
+    );
+    expect(productionSnapshot.status).toBe(201);
+    core.queue.enqueue({
+      appId: app.id,
+      environment: "staging",
+      ref: "refs/heads/main",
+      sha: SHA_A,
+      trigger: "api",
+    });
+
+    const blocked = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/staging/env`,
+      { method: "PUT", body: JSON.stringify({ vars: [] }) },
+    );
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe("DEPLOY_IN_PROGRESS");
+
+    const allowed = await request<{ vars: EnvVar[]; applied: boolean }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/production/env`,
+      { method: "PUT", body: JSON.stringify({ vars: [] }) },
+    );
+    expect(allowed.status).toBe(200);
+
+    const blockedRestore = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots/${created.body.snapshot.id}/restore`,
+      { method: "POST" },
+    );
+    expect(blockedRestore.status).toBe(409);
+    expect(blockedRestore.body.error.code).toBe("DEPLOY_IN_PROGRESS");
+
+    const allowedRestore = await request<SnapshotRestoreResult>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots/${productionSnapshot.body.snapshot.id}/restore`,
+      { method: "POST" },
+    );
+    expect(allowedRestore.status).toBe(200);
+  });
+
   test("rejects bad request bodies and unknown routes", async () => {
     const noBody = await request<ErrorResponse>(
       managementBase,

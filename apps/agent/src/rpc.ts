@@ -2,6 +2,7 @@ import { contract, deployContract } from "@bunstation/api";
 import {
   isTerminalDeploymentStatus,
   type Deployment,
+  type EnvironmentName,
 } from "@bunstation/shared";
 import { getOpenAPIMeta } from "@orpc/openapi";
 import {
@@ -53,6 +54,7 @@ const API_ERROR_STATUSES: Record<string, number> = {
   CLOUDFLARE_TUNNEL_TOKEN_MISSING: 502,
   CLOUDFLARE_UNREACHABLE: 502,
   CLOUDFLARE_ZONE_NOT_FOUND: 400,
+  DEPLOY_IN_PROGRESS: 409,
   DEPLOYMENT_NOT_FOUND: 404,
   DUPLICATE_ENV_KEY: 400,
   EMPTY_BODY: 400,
@@ -270,6 +272,7 @@ export function buildManagementApiHandler(
         replace: implementer.apps.env.replace.handler(async ({ input }) => {
           const environment = parseEnvironment(input.env);
           const app = core.apps.get(input.appId);
+          assertNoActiveDeploy(core, app.id, environment);
           const previous = core.envs.listFor(app.id, environment);
           const vars = core.envs.replace(app.id, environment, input);
           let applied: boolean;
@@ -374,6 +377,8 @@ export function buildManagementApiHandler(
         restore: implementer.apps.snapshots.restore.handler(
           async ({ input }) => {
             const app = core.apps.get(input.appId);
+            const snapshot = core.snapshots.get(app.id, input.snapshotId);
+            assertNoActiveDeploy(core, app.id, snapshot.environment);
             try {
               return await core.restoreSnapshot(app.id, input.snapshotId);
             } catch (error) {
@@ -741,6 +746,22 @@ function requireInput<T>(input: T | undefined): T {
     throw new HttpError(400, "EMPTY_BODY", "Request body is required");
   }
   return input;
+}
+
+function assertNoActiveDeploy(
+  core: AgentCore,
+  appId: string,
+  environment: EnvironmentName,
+): void {
+  const active = core.queue
+    .listDeployments({ appId, environment })
+    .find((deployment) => !isTerminalDeploymentStatus(deployment.status));
+  if (!active) return;
+  throw new HttpError(
+    409,
+    "DEPLOY_IN_PROGRESS",
+    `A ${active.environment} deploy is ${active.status} for this app. Wait for it to finish before changing env vars or restoring data.`,
+  );
 }
 
 function getDeploymentOrThrow(

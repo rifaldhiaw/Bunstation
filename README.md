@@ -160,7 +160,9 @@ the current schema. Migrations must be expand/contract:
 Snapshots are per environment: a snapshot copies only that environment's
 `DATA_DIR`. Rollback changes the release only and never touches data. Restore
 replaces that environment's `*.db` files with the snapshot's, removes databases
-created since in that environment, and restarts only that environment. Every
+created since in that environment, and restarts only that environment. Restore
+and env changes are refused (`409 DEPLOY_IN_PROGRESS`) while a deploy for that
+environment is queued or running. Every
 production switch takes a production `pre-production` snapshot first and every
 restore takes a `pre-restore` snapshot of the same environment first. To recover
 from a bad migration, roll back the release and then restore the `pre-production`

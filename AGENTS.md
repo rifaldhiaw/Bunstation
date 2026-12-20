@@ -139,7 +139,9 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
   `pre-restore`, `scheduled`; last N kept per environment. Scheduled snapshots
   cover both environments; `pre-production` snapshots cover production. Restore
   saves `pre-restore` for the same environment, stops it, replaces DB files
-  (removing newer DBs in that environment), restarts only it. Drill opens copies
+  (removing newer DBs in that environment), restarts only it. Restore and env
+  changes return `409 DEPLOY_IN_PROGRESS` while that environment has an active
+  deploy. Drill opens copies
   read-only, runs `PRAGMA integrity_check`, counts tables. Upload writes manifest
   and files via `StorageService`/`Bun.S3Client` to `BUNSTATION_S3_BUCKET` with
   prefix (`409 STORAGE_NOT_CONFIGURED` without config). Cleanup prunes retention
