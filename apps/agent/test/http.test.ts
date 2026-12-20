@@ -1218,3 +1218,93 @@ describe("Agent backups, runtimes and domains API", () => {
     expect(missing.body.error.code).toBe("CUSTOM_DOMAIN_NOT_FOUND");
   });
 });
+
+describe("SSE logs API", () => {
+  test("streams deploy logs over SSE until the deploy finishes", async () => {
+    const app = await createApp();
+    const created = await request<DeploymentResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/staging/deployments`,
+      {
+        method: "POST",
+        body: JSON.stringify({ ref: "refs/heads/main", sha: SHA_A }),
+      },
+    );
+    expect(created.status).toBe(202);
+    const deployment = created.body.deployment;
+    core.logs.append(deployment.id, "first line");
+    core.logs.append(deployment.id, "second line");
+
+    const response = await fetch(
+      `${managementBase}/api/v1/deployments/${deployment.id}/logs/stream`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type") ?? "").toContain(
+      "text/event-stream",
+    );
+    let text = "";
+    let done = false;
+    const consuming = response.text().then((value) => {
+      text = value;
+      done = true;
+    });
+    core.logs.append(deployment.id, "third line");
+    await Bun.sleep(20);
+    expect(done).toBe(false);
+
+    await runQueueUntilLive(deployment.id);
+    await consuming;
+    expect(done).toBe(true);
+    expect(text).toContain("first line");
+    expect(text).toContain("third line");
+    expect([...text.matchAll(/^id: (\d+)$/gm)]).toHaveLength(3);
+
+    const missing = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/deployments/missing/logs/stream",
+    );
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe("DEPLOYMENT_NOT_FOUND");
+  });
+
+  test("streams existing log lines and resumes with Last-Event-ID", async () => {
+    const app = await createApp();
+    const created = await request<DeploymentResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/staging/deployments`,
+      {
+        method: "POST",
+        body: JSON.stringify({ ref: "refs/heads/main", sha: SHA_B }),
+      },
+    );
+    expect(created.status).toBe(202);
+    const deployment = created.body.deployment;
+    core.logs.append(deployment.id, "one");
+    core.logs.append(deployment.id, "two");
+    await runQueueUntilLive(deployment.id);
+
+    const first = await fetch(
+      `${managementBase}/api/v1/deployments/${deployment.id}/logs/stream`,
+    );
+    expect(first.status).toBe(200);
+    expect(first.headers.get("content-type") ?? "").toContain(
+      "text/event-stream",
+    );
+    const firstText = await first.text();
+    const ids = [...firstText.matchAll(/^id: (\d+)$/gm)].map(
+      (match) => match[1]!,
+    );
+    expect(ids).toHaveLength(2);
+    expect(firstText).toContain("one");
+    expect(firstText).toContain("two");
+
+    const resumed = await fetch(
+      `${managementBase}/api/v1/deployments/${deployment.id}/logs/stream`,
+      { headers: { "last-event-id": ids[0]! } },
+    );
+    expect(resumed.status).toBe(200);
+    const resumedText = await resumed.text();
+    expect(resumedText).not.toContain("one");
+    expect(resumedText).toContain("two");
+  });
+});

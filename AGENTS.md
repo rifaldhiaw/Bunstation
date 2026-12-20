@@ -7,7 +7,8 @@ All v1 items are built; there is no open tracker.
 ## Repo map
 
 - `apps/agent/src/`: Bun agent. Read `index.ts` (wiring/env) and `server.ts`
-  (`createCore`/servers) first. `rpc.ts` holds the oRPC/OpenAPI handlers.
+  (`createCore`/servers) first. `api.ts` holds the REST routes and handlers;
+  `lib/http.ts` has the small router (params, JSON body, 204/405/404, SSE).
   `lib/` has shared helpers (`config`, `db`, `errors`, `http`, `ids`, `paths`,
   `secrets`, `stream`, `validation`, `command-runner`). `services/` has the
   services (`apps`, `env-vars`, `deploy-tokens`, `releases`, `logs`,
@@ -22,8 +23,7 @@ All v1 items are built; there is no open tracker.
   `sections/` are the app detail sections; `setup/` is the first-run guide,
   new-app dialog and connect forms; `components/` holds shared UI;
   `DESIGN.md` is the visual direction.
-- `packages/api/src/index.ts`: oRPC v2 contract (management + deploy APIs).
-  `packages/shared/src/types.ts`: shared JSON types.
+- `packages/shared/src/types.ts`: shared JSON types.
 - `bin/bunstation`, `scripts/bunstation-cli.ts`: local CLI (SSH tunnel + JSON
   over SSH). `scripts/install.sh`: VPS installer.
 - `site/`: GitHub Pages landing page + installer (deployed on push to `main`).
@@ -35,7 +35,7 @@ All v1 items are built; there is no open tracker.
 ```sh
 bun fmt && bun check --no-script && bun lint && bun test   # full check
 bun test apps/agent/test/<file>.test.ts    # one suite
-bun run build                               # dist/bunstation.aot (~6.3 MB)
+bun run build                               # dist/bunstation.aot (~3.8 MB)
 bun run agent                               # agent + UI dev server (HMR)
 bash -n scripts/install.sh                  # installer syntax
 ```
@@ -51,16 +51,20 @@ Run all before committing. Tests take ~10 s (real `bun compile` in
 - **HTTP:** management API + dashboard on `127.0.0.1:7777` (SSH tunnel only);
   deploy API + GitHub webhook on `127.0.0.1:7778`. Only `hooks.<zone>` is
   public (`/github`, `/api/v1/deploy*`).
-- **API contract:** oRPC v2 beta pinned (`2.0.0-beta.55`). Contract-first,
-  type-only schemas (`orpcType<T>()`), `openapi({ method, path, successStatus })`
-  metadata, `OpenAPIHandler` under `/api/v1`, preserving REST paths, statuses,
-  JSON error envelope `{ "error": { "code", "message" } }` and 405s. Only
-  `POST /github` (raw-body HMAC) is hand-written in `server.ts`. Validation
-  stays in services (`lib/validation.ts`, `lib/errors.ts`), not schemas. 204
-  routes use `.output(orpcType<void>())` and handlers return `undefined`.
+- **API:** plain REST on `/api/v1` through one small `Router` (`lib/http.ts`)
+  and the route table in `api.ts` (`buildManagementApi`, `buildDeployApi`).
+  Routes declare method, path (`:param` segments), handler and success status
+  (200 by default, 201/202, or 204 with no body). The router parses JSON
+  bodies (`INVALID_JSON`/`EMPTY_BODY`), merges path params, query and body
+  into `input`, returns the JSON error envelope `{ "error": { "code",
+"message" } }`, 405 `METHOD_NOT_ALLOWED` for a matched path with another
+  method, and 404 `NOT_FOUND`. The deploy port also serves `POST /github`
+  (raw-body HMAC), hand-written in `server.ts`; the log stream route answers
+  SSE (`text/event-stream`, `id:` + `data: {"line"}`). Validation stays in
+  services (`lib/validation.ts`, `lib/errors.ts`).
 - **Errors:** services throw `HttpError(status, code, message)` or
-  `badRequest`/`notFound`/`conflict`; register new codes in
-  `API_ERROR_STATUSES` (`rpc.ts`).
+  `badRequest`/`notFound`/`conflict`; the router maps `HttpError` to the
+  envelope and anything else to `500 INTERNAL_ERROR`.
 - **Control DB:** `bun:sqlite`, `PRAGMA foreign_keys = ON`, WAL on files,
   `busy_timeout`. `lib/db.ts` is schema truth. New tables: `CREATE TABLE IF NOT
 EXISTS` in `SCHEMA`. New columns: `ensureColumn(db, table, column,
@@ -190,17 +194,18 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   root `bun check`; tests compile them to assert failure. Don't import them
   normally.
 - `expectHttpError` (`test/helpers.ts`) asserts status/code; `waitFor` waits for
-  process conditions; typed-client checks go in `rpc.test.ts`; HTTP shape/405
-  checks in `http.test.ts`. Tests pin REST paths, statuses and envelope.
+  process conditions; server suites use `startTestStation` (`test/helpers.ts`)
+  for the temp data dir, in-memory DB, core and both servers. `client.test.ts`
+  drives `apps/ui/src/lib/api.ts` against the agent (and the GitHub webhook
+  flow); `http.test.ts` pins REST paths, statuses, envelopes, 405s and SSE.
 
 ## Conventions
 
 - TypeScript strict (`strict`, `noUncheckedIndexedAccess`); explicit `.ts`
-  imports, `import type` for types, workspace packages `@bunstation/shared` and
-  `@bunstation/api`. `bun fmt` is the style authority (double quotes,
-  semicolons, 2-space, trailing commas). Services own validation/rules with
-  injected deps; routes stay thin. No new dependencies unless asked; `@orpc/*`
-  stays pinned at `2.0.0-beta.55`; no Zod/Valibot.
+  imports, `import type` for types, workspace package `@bunstation/shared`.
+  `bun fmt` is the style authority (double quotes, semicolons, 2-space,
+  trailing commas). Services own validation/rules with injected deps; routes
+  stay thin. No new dependencies unless asked; no Zod/Valibot.
 - UI: React function components + hooks, plain CSS under `apps/ui/src/styles/`
   (layered: `tokens`, `fonts`/`base`, `layout`, `components/*`, `utilities`),
   no UI/CSS dependencies. Style with the Tailwind-lite utilities in
@@ -214,10 +219,10 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   in `apps/ui/src/App.tsx`/`apps/ui/src/components/TopBar.tsx`. Follow
   `apps/ui/DESIGN.md` (paper/ink/tangerine, one bold env pair, quiet tables;
   dark only logs/revealed tokens).
-- Adding an API procedure: interfaces in `packages/api/src/index.ts` + procedure
-  with `openapi` metadata/success status → handler + `API_ERROR_STATUSES` in
-  `rpc.ts` → `apps/ui/src/lib/api.ts` method → service test + `rpc.test.ts`
-  typed-client check (`http.test.ts` if status/405/shape matters).
+- Adding an API route: `router.add` in `api.ts` (method, path, handler, success
+  status) with validation in the service → `apps/ui/src/lib/api.ts` method →
+  service test + `http.test.ts` for paths/statuses/envelopes/405s, and
+  `client.test.ts` when the dashboard client method changes.
 - Adding a service: construct in `createCore` (`server.ts`), expose on
   `AgentCore`, pass options/env from `index.ts`, inject fakes in tests. Keep
   `createCore` sync and side-effect-light (front doors restored once).
@@ -230,9 +235,10 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
 
 ## Decisions and boundaries
 
-- **Type-only API schemas** (no Zod/Valibot): validation in services keeps AOT
-  small (~6.3 MB); OpenAPI metadata still gives paths/methods/statuses. Revisit
-  only if a schema-rich OpenAPI document is needed.
+- **Plain REST router + shared types** (no oRPC/Zod/Valibot): validation in
+  services and one small `Router` keep the AOT small (~3.8 MB); `http.test.ts`
+  and `client.test.ts` pin paths, statuses and envelopes. Revisit only if a
+  generated OpenAPI document is needed.
 - **"Separate per-env secret files"** means existing per-environment root-owned
   env files (`apps/<app>/env/*.env`, including `production-blue/green.env`),
   encrypted DB values and agent backups; no separate mechanism in v1.

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import type { CreateAppInput } from "@bunstation/api";
+import type { CreateAppInput } from "../lib/api.ts";
 import type { AppWithEnvironments } from "@bunstation/shared";
 import { api } from "../lib/api.ts";
 import { Dialog } from "../components/Dialog.tsx";

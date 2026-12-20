@@ -87,9 +87,9 @@ moves the tunnel (default `7777`); `--no-open` skips the browser. Exit codes:
 ```sh
 bun install
 bun run agent   # dashboard dev server (BUNSTATION_UI_DEV=1), HMR
-bun run build   # -> dist/bunstation.aot (agent + dashboard, ~6.3 MB)
+bun run build   # -> dist/bunstation.aot (agent + dashboard, ~3.8 MB)
 bun run start   # bun --aot-program-file dist/bunstation.aot
-bun test        # 122 tests across 24 files
+bun test        # 144 tests across 26 files
 bun check --no-script && bun lint && bun fmt --check
 bash -n scripts/install.sh
 ```

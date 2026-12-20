@@ -39,11 +39,7 @@ import {
   RuntimesService,
   type RuntimesServiceOptions,
 } from "./services/runtimes.ts";
-import {
-  API_PREFIX,
-  buildDeployApiHandler,
-  buildManagementApiHandler,
-} from "./rpc.ts";
+import { buildDeployApi, buildManagementApi } from "./api.ts";
 import { SecretBox } from "./lib/secrets.ts";
 import { SnapshotsService } from "./services/snapshots.ts";
 import {
@@ -238,8 +234,8 @@ export function createServers(
   config: AgentConfig,
   core: AgentCore,
 ): AgentServers {
-  const apiHandler = buildManagementApiHandler(config, core);
-  const deployApiHandler = buildDeployApiHandler(core);
+  const managementApi = buildManagementApi(config, core);
+  const deployApi = buildDeployApi(core);
   const handleWebhook = buildWebhookHandler(core, config);
   const development =
     config.uiDev === true ? { hmr: true, console: true } : false;
@@ -254,12 +250,7 @@ export function createServers(
         if (new URL(request.url).pathname.endsWith("/logs/stream")) {
           server.timeout(request, 0);
         }
-        const { matched, response } = await apiHandler.handle(request, {
-          prefix: API_PREFIX,
-          context: {},
-        });
-        if (matched) return response;
-        return notFoundResponse();
+        return managementApi.handle(request);
       },
       "/*": uiIndex,
     },
@@ -272,11 +263,10 @@ export function createServers(
     development: false,
     maxRequestBodySize: 1024 * 1024,
     fetch: async (request) => {
-      const { matched, response } = await deployApiHandler.handle(request, {
-        prefix: API_PREFIX,
-        context: { headers: request.headers },
-      });
-      if (matched) return response;
+      const pathname = new URL(request.url).pathname;
+      if (pathname === "/api" || pathname.startsWith("/api/")) {
+        return deployApi.handle(request);
+      }
       return handleWebhook(request);
     },
   });

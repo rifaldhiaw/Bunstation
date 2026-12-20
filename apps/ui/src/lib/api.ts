@@ -1,13 +1,24 @@
 import type {
-  ApiContractClient,
+  AppEnv,
+  AppWithEnvironments,
+  CloudflareStatus,
   CreateAppInput,
   CreateDeployTokenInput,
-} from "@bunstation/api";
-import { contract, parseApiErrorBody } from "@bunstation/api";
-import type { EnvironmentName, EnvVar } from "@bunstation/shared";
-import { createORPCClient, ORPCError } from "@orpc/client";
-import type { JsonifiedClient } from "@orpc/openapi";
-import { OpenAPILink } from "@orpc/openapi/fetch";
+  CustomDomainInfo,
+  Deployment,
+  DeployTokenMeta,
+  EnvironmentName,
+  EnvVar,
+  GitHubStatus,
+  NotificationStatus,
+  RuntimeInfo,
+  SnapshotDrillResult,
+  SnapshotInfo,
+  SnapshotRestoreResult,
+  SnapshotUploadResult,
+  SystemHealthStatus,
+  VersionInfo,
+} from "@bunstation/shared";
 
 export type { CreateAppInput, CreateDeployTokenInput };
 
@@ -32,65 +43,143 @@ export class ApiError extends Error {
   }
 }
 
-const client: JsonifiedClient<ApiContractClient> = createORPCClient(
-  new OpenAPILink(contract, {
-    url: "/api/v1",
-    fetch: async (url, init) => {
-      try {
-        return await fetch(url, init);
-      } catch {
-        throw new ApiError(
-          "Can't reach the Bunstation agent. Check that it is running and that this page is open through the management port.",
-          0,
-          "NETWORK_ERROR",
-        );
-      }
-    },
-    errorResponseBodyDecoder: (body, _response, defaultError) => {
-      const parsed = parseApiErrorBody(body);
-      if (parsed !== null) {
-        return new ORPCError(parsed.code, { message: parsed.message });
-      }
-      return defaultError();
-    },
-  }),
-);
+const NETWORK_ERROR_MESSAGE =
+  "Can't reach the Bunstation agent. Check that it is running and that this page is open through the management port.";
 
-async function call<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    if (error instanceof ORPCError) {
-      throw new ApiError(error.message, errorStatus(error), error.code);
-    }
-    throw error;
-  }
+function seg(value: string): string {
+  return encodeURIComponent(value);
 }
 
-function errorStatus(error: ORPCError<string, unknown>): number {
-  const cause = error.cause as { response?: { status?: unknown } } | undefined;
-  const status = cause?.response?.status;
-  return typeof status === "number" ? status : 0;
+function parseErrorBody(
+  body: unknown,
+): { code: string; message: string } | null {
+  if (typeof body !== "object" || body === null) return null;
+  const error = (body as { error?: unknown }).error;
+  if (typeof error !== "object" || error === null) return null;
+  const record = error as { code?: unknown; message?: unknown };
+  if (typeof record.code !== "string" || typeof record.message !== "string") {
+    return null;
+  }
+  return { code: record.code, message: record.message };
+}
+
+function errorFromText(status: number, text: string): ApiError {
+  let body: unknown = null;
+  if (text !== "") {
+    try {
+      body = JSON.parse(text) as unknown;
+    } catch {
+      body = null;
+    }
+  }
+  const parsed = parseErrorBody(body);
+  return new ApiError(
+    parsed?.message ?? `Request failed with status ${status}.`,
+    status,
+    parsed?.code ?? "ERROR",
+  );
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  options: { body?: unknown; signal?: AbortSignal } = {},
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method,
+      headers:
+        options.body === undefined
+          ? undefined
+          : { "content-type": "application/json" },
+      body:
+        options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal,
+    });
+  } catch {
+    throw new ApiError(NETWORK_ERROR_MESSAGE, 0, "NETWORK_ERROR");
+  }
+  const text = await response.text();
+  if (!response.ok) throw errorFromText(response.status, text);
+  if (text === "") return null as T;
+  return JSON.parse(text) as T;
+}
+
+async function openLogStream(
+  deploymentId: string,
+  signal?: AbortSignal,
+): Promise<AsyncGenerator<{ line: string }, void, void>> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `/api/v1/deployments/${seg(deploymentId)}/logs/stream`,
+      { headers: { accept: "text/event-stream" }, signal },
+    );
+  } catch {
+    throw new ApiError(NETWORK_ERROR_MESSAGE, 0, "NETWORK_ERROR");
+  }
+  if (!response.ok) {
+    throw errorFromText(response.status, await response.text());
+  }
+
+  return (async function* () {
+    const reader = response.body?.getReader();
+    if (!reader) return;
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary >= 0) {
+          const block = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          for (const line of block.split("\n")) {
+            if (!line.startsWith("data:")) continue;
+            const data = line.slice(5).trim();
+            if (data === "") continue;
+            try {
+              const event = JSON.parse(data) as { line?: unknown };
+              if (typeof event.line === "string") yield { line: event.line };
+            } catch {
+              // ignore a malformed event
+            }
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  })();
 }
 
 export const api = {
-  meta: () => call(() => client.meta()),
+  meta: () => request<Meta>("GET", "/meta"),
 
-  apps: () => call(() => client.apps.list()),
+  apps: () => request<{ apps: AppWithEnvironments[] }>("GET", "/apps"),
 
-  createApp: (input: CreateAppInput) => call(() => client.apps.create(input)),
+  createApp: (input: CreateAppInput) =>
+    request<{ app: AppWithEnvironments }>("POST", "/apps", { body: input }),
 
-  deleteApp: (appId: string) => call(() => client.apps.delete({ appId })),
+  deleteApp: (appId: string) => request<null>("DELETE", `/apps/${seg(appId)}`),
 
   deployments: (appId: string, environment?: EnvironmentName) =>
-    call(() =>
-      environment === undefined
-        ? client.apps.deployments.list({ appId })
-        : client.apps.deployments.list({ appId, environment }),
+    request<{ deployments: Deployment[] }>(
+      "GET",
+      `/apps/${seg(appId)}/deployments${
+        environment === undefined ? "" : `?environment=${seg(environment)}`
+      }`,
     ),
 
   deployment: (deploymentId: string) =>
-    call(() => client.deployments.get({ deploymentId })),
+    request<{ deployment: Deployment }>(
+      "GET",
+      `/deployments/${seg(deploymentId)}`,
+    ),
 
   deploy: (
     appId: string,
@@ -98,112 +187,169 @@ export const api = {
     ref: string,
     sha: string,
   ) =>
-    call(() =>
-      client.apps.deployments.create({
-        appId,
-        env: environment,
-        ref,
-        sha,
-      }),
+    request<{ deployment: Deployment }>(
+      "POST",
+      `/apps/${seg(appId)}/environments/${seg(environment)}/deployments`,
+      { body: { ref, sha } },
     ),
 
   logs: (deploymentId: string) =>
-    call(() => client.deployments.logs({ deploymentId })),
-
-  logsStream: (deploymentId: string, options: { signal?: AbortSignal } = {}) =>
-    call(() =>
-      client.deployments.streamLogs(
-        { deploymentId },
-        { signal: options.signal },
-      ),
+    request<{ lines: string[] }>(
+      "GET",
+      `/deployments/${seg(deploymentId)}/logs`,
     ),
 
-  versions: (appId: string) => call(() => client.apps.versions({ appId })),
+  logsStream: (deploymentId: string, options: { signal?: AbortSignal } = {}) =>
+    openLogStream(deploymentId, options.signal),
+
+  versions: (appId: string) =>
+    request<{ versions: VersionInfo[] }>("GET", `/apps/${seg(appId)}/versions`),
 
   promote: (appId: string, releaseId: string) =>
-    call(() => client.apps.promote({ appId, releaseId })),
+    request<{ deployment: Deployment }>("POST", `/apps/${seg(appId)}/promote`, {
+      body: { releaseId },
+    }),
 
-  activity: () => call(() => client.deployments.list()),
+  activity: () => request<{ deployments: Deployment[] }>("GET", "/deployments"),
 
-  cloudflare: () => call(() => client.cloudflare.status()),
+  cloudflare: () =>
+    request<{ cloudflare: CloudflareStatus }>("GET", "/cloudflare"),
 
-  systemHealth: () => call(() => client.system.health()),
+  systemHealth: () =>
+    request<{ health: SystemHealthStatus }>("GET", "/system/health"),
 
-  github: () => call(() => client.github.status()),
+  github: () => request<{ github: GitHubStatus }>("GET", "/github"),
 
   connectGitHub: (token: string) =>
-    call(() => client.github.connect({ token })),
+    request<{ github: GitHubStatus }>("POST", "/github/connect", {
+      body: { token },
+    }),
 
-  syncGitHub: () => call(() => client.github.sync()),
+  syncGitHub: () => request<{ github: GitHubStatus }>("POST", "/github/sync"),
 
-  disconnectGitHub: () => call(() => client.github.disconnect()),
+  disconnectGitHub: () =>
+    request<{ github: GitHubStatus }>("DELETE", "/github"),
 
-  env: (appId: string) => call(() => client.apps.env.get({ appId })),
+  env: (appId: string) =>
+    request<{ env: AppEnv }>("GET", `/apps/${seg(appId)}/env`),
 
   saveEnv: (appId: string, environment: EnvironmentName, vars: EnvVar[]) =>
-    call(() => client.apps.env.replace({ appId, env: environment, vars })),
+    request<{ vars: EnvVar[]; applied: boolean }>(
+      "PUT",
+      `/apps/${seg(appId)}/environments/${seg(environment)}/env`,
+      { body: { vars } },
+    ),
 
   snapshots: (appId: string) =>
-    call(() => client.apps.snapshots.list({ appId })),
+    request<{ snapshots: SnapshotInfo[] }>(
+      "GET",
+      `/apps/${seg(appId)}/snapshots`,
+    ),
 
   createSnapshot: (appId: string, environment: EnvironmentName) =>
-    call(() => client.apps.snapshots.create({ appId, environment })),
+    request<{ snapshot: SnapshotInfo }>(
+      "POST",
+      `/apps/${seg(appId)}/snapshots`,
+      { body: { environment } },
+    ),
 
   restoreSnapshot: (appId: string, snapshotId: string) =>
-    call(() => client.apps.snapshots.restore({ appId, snapshotId })),
+    request<SnapshotRestoreResult>(
+      "POST",
+      `/apps/${seg(appId)}/snapshots/${seg(snapshotId)}/restore`,
+    ),
 
   drillSnapshot: (appId: string, snapshotId: string) =>
-    call(() => client.apps.snapshots.drill({ appId, snapshotId })),
+    request<{ drill: SnapshotDrillResult }>(
+      "POST",
+      `/apps/${seg(appId)}/snapshots/${seg(snapshotId)}/drill`,
+    ),
 
   uploadSnapshot: (appId: string, snapshotId: string) =>
-    call(() => client.apps.snapshots.upload({ appId, snapshotId })),
+    request<{ upload: SnapshotUploadResult }>(
+      "POST",
+      `/apps/${seg(appId)}/snapshots/${seg(snapshotId)}/upload`,
+    ),
 
   connectCloudflare: (apiToken: string, zoneName: string) =>
-    call(() => client.cloudflare.connect({ mode: "api", apiToken, zoneName })),
+    request<{ cloudflare: CloudflareStatus }>("POST", "/cloudflare/connect", {
+      body: { mode: "api", apiToken, zoneName },
+    }),
 
   connectCloudflareToken: (tunnelToken: string) =>
-    call(() => client.cloudflare.connect({ mode: "token", tunnelToken })),
+    request<{ cloudflare: CloudflareStatus }>("POST", "/cloudflare/connect", {
+      body: { mode: "token", tunnelToken },
+    }),
 
-  syncCloudflare: () => call(() => client.cloudflare.sync()),
+  syncCloudflare: () =>
+    request<{ cloudflare: CloudflareStatus }>("POST", "/cloudflare/sync"),
 
-  disconnectCloudflare: () => call(() => client.cloudflare.disconnect()),
+  disconnectCloudflare: () =>
+    request<{ cloudflare: CloudflareStatus }>("DELETE", "/cloudflare"),
 
   customDomains: (appId: string) =>
-    call(() => client.apps.domains.list({ appId })),
+    request<{ domains: CustomDomainInfo[] }>(
+      "GET",
+      `/apps/${seg(appId)}/domains`,
+    ),
 
   addCustomDomain: (
     appId: string,
     environment: EnvironmentName,
     hostname: string,
-  ) => call(() => client.apps.domains.add({ appId, environment, hostname })),
+  ) =>
+    request<{ domain: CustomDomainInfo }>(
+      "POST",
+      `/apps/${seg(appId)}/domains`,
+      { body: { environment, hostname } },
+    ),
 
   removeCustomDomain: (domainId: string) =>
-    call(() => client.domains.remove({ domainId })),
+    request<null>("DELETE", `/domains/${seg(domainId)}`),
 
-  notifications: () => call(() => client.notifications.status()),
+  notifications: () =>
+    request<{ notifications: NotificationStatus }>("GET", "/notifications"),
 
   configureNotifications: (webhookUrl: string | null) =>
-    call(() => client.notifications.configure({ webhookUrl })),
+    request<{ notifications: NotificationStatus }>("PUT", "/notifications", {
+      body: { webhookUrl },
+    }),
 
-  testNotification: () => call(() => client.notifications.test()),
+  testNotification: () =>
+    request<{ ok: boolean }>("POST", "/notifications/test"),
 
-  runtimes: () => call(() => client.runtimes.list()),
+  runtimes: () => request<{ runtimes: RuntimeInfo[] }>("GET", "/runtimes"),
 
   installRuntime: (version: string) =>
-    call(() => client.runtimes.install({ version })),
+    request<{ runtime: RuntimeInfo }>("POST", "/runtimes", {
+      body: { version },
+    }),
 
   rebuildOnRuntime: (version: string) =>
-    call(() => client.runtimes.rebuild({ version })),
+    request<{ deployments: Deployment[] }>(
+      "POST",
+      `/runtimes/${seg(version)}/rebuild`,
+    ),
 
   removeRuntime: (version: string) =>
-    call(() => client.runtimes.remove({ version })),
+    request<null>("DELETE", `/runtimes/${seg(version)}`),
 
   tokens: (appId: string) =>
-    call(() => client.apps.deployTokens.list({ appId })),
+    request<{ deployTokens: DeployTokenMeta[] }>(
+      "GET",
+      `/apps/${seg(appId)}/deploy-tokens`,
+    ),
 
   createToken: (appId: string, input: CreateDeployTokenInput) =>
-    call(() => client.apps.deployTokens.create({ appId, ...input })),
+    request<{ token: string; deployToken: DeployTokenMeta }>(
+      "POST",
+      `/apps/${seg(appId)}/deploy-tokens`,
+      { body: input },
+    ),
 
   revokeToken: (tokenId: string) =>
-    call(() => client.deployTokens.revoke({ tokenId })),
+    request<{ deployToken: DeployTokenMeta }>(
+      "DELETE",
+      `/deploy-tokens/${seg(tokenId)}`,
+    ),
 };
