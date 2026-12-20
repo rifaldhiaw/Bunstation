@@ -1,15 +1,17 @@
 import {
   isTerminalDeploymentStatus,
+  type DeployRoutes,
   type Deployment,
   type EnvironmentName,
+  type ManagementRoutes,
 } from "@bunstation/shared";
 import type { AgentConfig } from "./lib/config.ts";
 import { errorMessage, HttpError, notFound } from "./lib/errors.ts";
 import {
+  createRouter,
   requireBearer,
-  Router,
   sseResponse,
-  type RouteHandler,
+  type Router,
 } from "./lib/http.ts";
 import {
   asRecord,
@@ -21,166 +23,144 @@ import { AGENT_NAME, AGENT_VERSION } from "./lib/version.ts";
 import type { LogEntry } from "./services/logs.ts";
 import type { AgentCore } from "./server.ts";
 
-const API_PREFIX = "/api/v1";
-
 export function buildManagementApi(
   config: AgentConfig,
   core: AgentCore,
 ): Router {
-  const router = new Router();
-  const route = (
-    method: string,
-    path: string,
-    handler: RouteHandler,
-    options: { status?: number } = {},
-  ): void => {
-    router.add(method, `${API_PREFIX}${path}`, handler, options);
-  };
-
-  route("GET", "/health", () => ({
-    ok: true,
-    name: AGENT_NAME,
-    version: AGENT_VERSION,
-  }));
-  route("GET", "/meta", () => ({
-    name: AGENT_NAME,
-    version: AGENT_VERSION,
-    bunVersion: process.versions.bun,
-    execPath: process.execPath,
-    dataDir: config.dataDir,
-    managementPort: config.managementPort,
-    deployPort: config.publicPort,
-  }));
-  route("GET", "/system/health", () => ({
-    health: core.systemHealth.sample(),
-  }));
-
-  route("GET", "/apps", () => ({ apps: core.apps.list() }));
-  route(
-    "POST",
-    "/apps",
-    async ({ input }) => {
-      const app = core.apps.create(requireInput(input));
-      await core.cloudflare.trySync();
-      await core.github.trySync();
-      return { app };
+  return createRouter<ManagementRoutes>({
+    "GET /health": () => ({
+      ok: true,
+      name: AGENT_NAME,
+      version: AGENT_VERSION,
+    }),
+    "GET /meta": () => ({
+      name: AGENT_NAME,
+      version: AGENT_VERSION,
+      bunVersion: process.versions.bun,
+      execPath: process.execPath,
+      dataDir: config.dataDir,
+      managementPort: config.managementPort,
+      deployPort: config.publicPort,
+    }),
+    "GET /system/health": () => ({
+      health: core.systemHealth.sample(),
+    }),
+    "GET /apps": () => ({ apps: core.apps.list() }),
+    "POST /apps": {
+      status: 201,
+      handler: async ({ input }) => {
+        const app = core.apps.create(requireInput(input));
+        await core.cloudflare.trySync();
+        await core.github.trySync();
+        return { app };
+      },
     },
-    { status: 201 },
-  );
-  route("GET", "/apps/:appId", ({ params }) => ({
-    app: core.apps.get(params.appId!),
-  }));
-  route(
-    "DELETE",
-    "/apps/:appId",
-    async ({ params }) => {
-      const app = core.apps.get(params.appId!);
-      if (core.cleanupApp) {
-        try {
-          await core.cleanupApp(app);
-        } catch (error) {
-          console.error(`[agent] failed to clean up app ${app.name}`, error);
+    "GET /apps/:appId": ({ params }) => ({
+      app: core.apps.get(params.appId),
+    }),
+    "DELETE /apps/:appId": {
+      status: 204,
+      handler: async ({ params }) => {
+        const app = core.apps.get(params.appId);
+        if (core.cleanupApp) {
+          try {
+            await core.cleanupApp(app);
+          } catch (error) {
+            console.error(`[agent] failed to clean up app ${app.name}`, error);
+          }
         }
-      }
-      await core.afterAppDeleted(app);
-      await core.github.afterAppDeleted(app);
-      await core.cloudflare.beforeAppDeleted(app);
-      core.apps.delete(app.id);
-      await core.cloudflare.afterAppDeleted(app);
-      try {
-        await core.removeAppFiles(app);
-      } catch (error) {
-        console.error(
-          `[agent] failed to delete files for app ${app.name}`,
-          error,
-        );
-      }
+        await core.afterAppDeleted(app);
+        await core.github.afterAppDeleted(app);
+        await core.cloudflare.beforeAppDeleted(app);
+        core.apps.delete(app.id);
+        await core.cloudflare.afterAppDeleted(app);
+        try {
+          await core.removeAppFiles(app);
+        } catch (error) {
+          console.error(
+            `[agent] failed to delete files for app ${app.name}`,
+            error,
+          );
+        }
+      },
     },
-    { status: 204 },
-  );
-  route("GET", "/apps/:appId/versions", ({ params }) => {
-    const app = core.apps.get(params.appId!);
-    return { versions: core.releases.listWithLiveState(app.id) };
-  });
-  route(
-    "POST",
-    "/apps/:appId/promote",
-    ({ params, input }) => {
-      const app = core.apps.get(params.appId!);
-      const staging = core.apps.findEnvironment(app.id, "staging");
-      if (!staging) {
-        throw notFound(
-          "Staging environment not found",
-          "ENVIRONMENT_NOT_FOUND",
-        );
-      }
-
-      const requested = getString(asRecord(input), "releaseId");
-      const releaseId =
-        requested === null ? staging.releaseId : requested.trim();
-      if (releaseId === null || releaseId === "") {
-        throw new HttpError(
-          409,
-          "NOTHING_TO_PROMOTE",
-          "Staging has no live release to promote. Deploy to staging first.",
-        );
-      }
-
-      const release = core.releases.get(releaseId);
-      if (!release || release.appId !== app.id) {
-        throw notFound("Release not found", "RELEASE_NOT_FOUND");
-      }
-      const version = core.releases
-        .listWithLiveState(app.id)
-        .find((item) => item.id === release.id);
-      if (!version) {
-        throw notFound("Release not found", "RELEASE_NOT_FOUND");
-      }
-      if (version.productionCurrent) {
-        throw new HttpError(
-          409,
-          "RELEASE_ALREADY_LIVE",
-          "This release is already live in production.",
-        );
-      }
-
-      let trigger: "promote" | "rollback";
-      if (version.stagingCurrent) {
-        trigger = "promote";
-      } else if (version.productionLive) {
-        trigger = "rollback";
-      } else if (version.stagingLive) {
-        trigger = "promote";
-      } else {
-        throw new HttpError(
-          409,
-          "RELEASE_NOT_VERIFIED",
-          "This release has not been live on staging yet.",
-        );
-      }
-
-      const deployment = core.queue.enqueue({
-        appId: app.id,
-        environment: "production",
-        ref: release.gitRef,
-        sha: release.gitSha,
-        trigger,
-        releaseId: release.id,
-      });
-      return { deployment };
+    "GET /apps/:appId/versions": ({ params }) => {
+      const app = core.apps.get(params.appId);
+      return { versions: core.releases.listWithLiveState(app.id) };
     },
-    { status: 202 },
-  );
+    "POST /apps/:appId/promote": {
+      status: 202,
+      handler: ({ params, input }) => {
+        const app = core.apps.get(params.appId);
+        const staging = core.apps.findEnvironment(app.id, "staging");
+        if (!staging) {
+          throw notFound(
+            "Staging environment not found",
+            "ENVIRONMENT_NOT_FOUND",
+          );
+        }
 
-  route("GET", "/apps/:appId/env", ({ params }) => ({
-    env: core.envs.getAll(params.appId!),
-  }));
-  route(
-    "PUT",
-    "/apps/:appId/environments/:env/env",
-    async ({ params, input }) => {
-      const environment = parseEnvironment(params.env!);
-      const app = core.apps.get(params.appId!);
+        const requested = getString(asRecord(input), "releaseId");
+        const releaseId =
+          requested === null ? staging.releaseId : requested.trim();
+        if (releaseId === null || releaseId === "") {
+          throw new HttpError(
+            409,
+            "NOTHING_TO_PROMOTE",
+            "Staging has no live release to promote. Deploy to staging first.",
+          );
+        }
+
+        const release = core.releases.get(releaseId);
+        if (!release || release.appId !== app.id) {
+          throw notFound("Release not found", "RELEASE_NOT_FOUND");
+        }
+        const version = core.releases
+          .listWithLiveState(app.id)
+          .find((item) => item.id === release.id);
+        if (!version) {
+          throw notFound("Release not found", "RELEASE_NOT_FOUND");
+        }
+        if (version.productionCurrent) {
+          throw new HttpError(
+            409,
+            "RELEASE_ALREADY_LIVE",
+            "This release is already live in production.",
+          );
+        }
+
+        let trigger: "promote" | "rollback";
+        if (version.stagingCurrent) {
+          trigger = "promote";
+        } else if (version.productionLive) {
+          trigger = "rollback";
+        } else if (version.stagingLive) {
+          trigger = "promote";
+        } else {
+          throw new HttpError(
+            409,
+            "RELEASE_NOT_VERIFIED",
+            "This release has not been live on staging yet.",
+          );
+        }
+
+        const deployment = core.queue.enqueue({
+          appId: app.id,
+          environment: "production",
+          ref: release.gitRef,
+          sha: release.gitSha,
+          trigger,
+          releaseId: release.id,
+        });
+        return { deployment };
+      },
+    },
+    "GET /apps/:appId/env": ({ params }) => ({
+      env: core.envs.getAll(params.appId),
+    }),
+    "PUT /apps/:appId/environments/:env/env": async ({ params, input }) => {
+      const environment = parseEnvironment(params.env);
+      const app = core.apps.get(params.appId);
       assertNoActiveDeploy(core, app.id, environment);
       const previous = core.envs.listFor(app.id, environment);
       const vars = core.envs.replace(app.id, environment, input);
@@ -206,99 +186,83 @@ export function buildManagementApi(
       }
       return { vars, applied };
     },
-  );
-
-  route("GET", "/apps/:appId/deployments", ({ params, input }) => {
-    core.apps.get(params.appId!);
-    const environmentField = getString(asRecord(input), "environment");
-    const environment =
-      environmentField === null
-        ? undefined
-        : parseEnvironment(environmentField);
-    return {
-      deployments: core.queue.listDeployments({
-        appId: params.appId!,
-        environment,
-      }),
-    };
-  });
-  route(
-    "POST",
-    "/apps/:appId/environments/:env/deployments",
-    ({ params, input }) => {
-      const environment = parseEnvironment(params.env!);
-      const app = core.apps.get(params.appId!);
-      const { ref, sha } = parseRefAndSha(asRecord(input));
-      const deployment = core.queue.enqueue({
-        appId: app.id,
-        environment,
-        ref,
-        sha,
-        trigger: "dashboard",
-      });
-      return { deployment };
-    },
-    { status: 202 },
-  );
-
-  route("GET", "/apps/:appId/deploy-tokens", ({ params }) => ({
-    deployTokens: core.tokens.list(params.appId!),
-  }));
-  route(
-    "POST",
-    "/apps/:appId/deploy-tokens",
-    ({ params, input }) => core.tokens.create(params.appId!, input),
-    { status: 201 },
-  );
-
-  route("GET", "/apps/:appId/domains", ({ params }) => ({
-    domains: core.cloudflare.listCustomDomains(params.appId!),
-  }));
-  route(
-    "POST",
-    "/apps/:appId/domains",
-    async ({ params, input }) => ({
-      domain: await core.cloudflare.addCustomDomain(params.appId!, input),
-    }),
-    { status: 201 },
-  );
-
-  route("GET", "/apps/:appId/snapshots", ({ params }) => {
-    const app = core.apps.get(params.appId!);
-    return { snapshots: core.snapshots.list(app.id) };
-  });
-  route(
-    "POST",
-    "/apps/:appId/snapshots",
-    ({ params, input }) => {
-      const app = core.apps.get(params.appId!);
-      const record = asRecord(input);
+    "GET /apps/:appId/deployments": ({ params, input }) => {
+      core.apps.get(params.appId);
+      const environmentField = getString(asRecord(input), "environment");
       const environment =
-        record.environment === undefined
-          ? "production"
-          : parseEnvironment(record.environment as string);
-      try {
-        const snapshot = core.snapshots.create(app.id, {
-          reason: "manual",
+        environmentField === null
+          ? undefined
+          : parseEnvironment(environmentField);
+      return {
+        deployments: core.queue.listDeployments({
+          appId: params.appId,
           environment,
-        });
-        return { snapshot };
-      } catch (error) {
-        if (error instanceof HttpError) throw error;
-        throw new HttpError(500, "SNAPSHOT_FAILED", errorMessage(error));
-      }
+        }),
+      };
     },
-    { status: 201 },
-  );
-  route(
-    "POST",
-    "/apps/:appId/snapshots/:snapshotId/restore",
-    async ({ params }) => {
-      const app = core.apps.get(params.appId!);
-      const snapshot = core.snapshots.get(app.id, params.snapshotId!);
+    "POST /apps/:appId/environments/:env/deployments": {
+      status: 202,
+      handler: ({ params, input }) => {
+        const environment = parseEnvironment(params.env);
+        const app = core.apps.get(params.appId);
+        const { ref, sha } = parseRefAndSha(asRecord(input));
+        const deployment = core.queue.enqueue({
+          appId: app.id,
+          environment,
+          ref,
+          sha,
+          trigger: "dashboard",
+        });
+        return { deployment };
+      },
+    },
+    "GET /apps/:appId/deploy-tokens": ({ params }) => ({
+      deployTokens: core.tokens.list(params.appId),
+    }),
+    "POST /apps/:appId/deploy-tokens": {
+      status: 201,
+      handler: ({ params, input }) => core.tokens.create(params.appId, input),
+    },
+    "GET /apps/:appId/domains": ({ params }) => ({
+      domains: core.cloudflare.listCustomDomains(params.appId),
+    }),
+    "POST /apps/:appId/domains": {
+      status: 201,
+      handler: async ({ params, input }) => ({
+        domain: await core.cloudflare.addCustomDomain(params.appId, input),
+      }),
+    },
+    "GET /apps/:appId/snapshots": ({ params }) => {
+      const app = core.apps.get(params.appId);
+      return { snapshots: core.snapshots.list(app.id) };
+    },
+    "POST /apps/:appId/snapshots": {
+      status: 201,
+      handler: ({ params, input }) => {
+        const app = core.apps.get(params.appId);
+        const record = asRecord(input);
+        const environment =
+          record.environment === undefined
+            ? "production"
+            : parseEnvironment(record.environment as string);
+        try {
+          const snapshot = core.snapshots.create(app.id, {
+            reason: "manual",
+            environment,
+          });
+          return { snapshot };
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          throw new HttpError(500, "SNAPSHOT_FAILED", errorMessage(error));
+        }
+      },
+    },
+    "POST /apps/:appId/snapshots/:snapshotId/restore": async ({ params }) => {
+      const app = core.apps.get(params.appId);
+      const snapshot = core.snapshots.get(app.id, params.snapshotId);
       assertNoActiveDeploy(core, app.id, snapshot.environment);
       try {
-        return await core.restoreSnapshot(app.id, params.snapshotId!);
+        return await core.restoreSnapshot(app.id, params.snapshotId);
       } catch (error) {
         if (error instanceof HttpError) throw error;
         throw new HttpError(
@@ -308,187 +272,156 @@ export function buildManagementApi(
         );
       }
     },
-  );
-  route("POST", "/apps/:appId/snapshots/:snapshotId/drill", ({ params }) => {
-    const app = core.apps.get(params.appId!);
-    return { drill: core.snapshots.drill(app.id, params.snapshotId!) };
-  });
-  route(
-    "POST",
-    "/apps/:appId/snapshots/:snapshotId/upload",
-    async ({ params }) => {
-      const app = core.apps.get(params.appId!);
-      return {
-        upload: await core.snapshots.upload(app.id, params.snapshotId!),
-      };
+    "POST /apps/:appId/snapshots/:snapshotId/drill": ({ params }) => {
+      const app = core.apps.get(params.appId);
+      return { drill: core.snapshots.drill(app.id, params.snapshotId) };
     },
-    { status: 202 },
-  );
-
-  route(
-    "DELETE",
-    "/domains/:domainId",
-    async ({ params }) => {
-      await core.cloudflare.removeCustomDomain(params.domainId!);
+    "POST /apps/:appId/snapshots/:snapshotId/upload": {
+      status: 202,
+      handler: async ({ params }) => {
+        const app = core.apps.get(params.appId);
+        return {
+          upload: await core.snapshots.upload(app.id, params.snapshotId),
+        };
+      },
     },
-    { status: 204 },
-  );
-  route("DELETE", "/deploy-tokens/:tokenId", ({ params }) => ({
-    deployToken: core.tokens.revoke(params.tokenId!),
-  }));
-
-  route("GET", "/deployments", () => ({
-    deployments: core.queue.listDeployments(),
-  }));
-  route("GET", "/deployments/:deploymentId", ({ params }) => ({
-    deployment: getDeploymentOrThrow(core, params.deploymentId!),
-  }));
-  route("GET", "/deployments/:deploymentId/logs", ({ params }) => ({
-    lines: core.logs.list(getDeploymentOrThrow(core, params.deploymentId!).id),
-  }));
-  route(
-    "GET",
-    "/deployments/:deploymentId/logs/stream",
-    ({ request, params }) => {
-      const deployment = getDeploymentOrThrow(core, params.deploymentId!);
+    "DELETE /domains/:domainId": {
+      status: 204,
+      handler: async ({ params }) => {
+        await core.cloudflare.removeCustomDomain(params.domainId);
+      },
+    },
+    "DELETE /deploy-tokens/:tokenId": ({ params }) => ({
+      deployToken: core.tokens.revoke(params.tokenId),
+    }),
+    "GET /deployments": () => ({
+      deployments: core.queue.listDeployments(),
+    }),
+    "GET /deployments/:deploymentId": ({ params }) => ({
+      deployment: getDeploymentOrThrow(core, params.deploymentId),
+    }),
+    "GET /deployments/:deploymentId/logs": ({ params }) => ({
+      lines: core.logs.list(getDeploymentOrThrow(core, params.deploymentId).id),
+    }),
+    "GET /deployments/:deploymentId/logs/stream": ({ request, params }) => {
+      const deployment = getDeploymentOrThrow(core, params.deploymentId);
       const lastEventId = request.headers.get("last-event-id") ?? undefined;
       return sseResponse(
         streamDeploymentLogs(core, deployment.id, request.signal, lastEventId),
       );
     },
-  );
-
-  route("GET", "/cloudflare", () => ({
-    cloudflare: core.cloudflare.status(),
-  }));
-  route("POST", "/cloudflare/connect", async ({ input }) => {
-    const cloudflare = await core.cloudflare.connect(requireInput(input));
-    await core.github.trySync();
-    return { cloudflare };
-  });
-  route("POST", "/cloudflare/sync", async () => {
-    await core.cloudflare.trySync();
-    await core.github.trySync();
-    return { cloudflare: core.cloudflare.status() };
-  });
-  route("DELETE", "/cloudflare", async () => ({
-    cloudflare: await core.cloudflare.disconnect(),
-  }));
-
-  route("GET", "/github", () => ({ github: core.github.status() }));
-  route("POST", "/github/connect", async ({ input }) => ({
-    github: await core.github.connect(requireInput(input)),
-  }));
-  route("POST", "/github/sync", async () => {
-    await core.github.trySync();
-    return { github: core.github.status() };
-  });
-  route("DELETE", "/github", async () => ({
-    github: await core.github.disconnect(),
-  }));
-
-  route("GET", "/agent-backups", () => ({ backups: core.backups.list() }));
-  route(
-    "POST",
-    "/agent-backups",
-    () => ({ backup: core.backups.create({ reason: "manual" }) }),
-    { status: 201 },
-  );
-  route(
-    "DELETE",
-    "/agent-backups/:backupId",
-    ({ params }) => {
-      core.backups.remove(params.backupId!);
-    },
-    { status: 204 },
-  );
-
-  route("GET", "/notifications", () => ({
-    notifications: core.notifications.status(),
-  }));
-  route("PUT", "/notifications", ({ input }) => ({
-    notifications: core.notifications.configure(input),
-  }));
-  route("POST", "/notifications/test", async () => {
-    return core.notifications.test();
-  });
-
-  route("GET", "/runtimes", () => ({ runtimes: core.runtimes.list() }));
-  route(
-    "POST",
-    "/runtimes",
-    async ({ input }) => ({ runtime: await core.runtimes.install(input) }),
-    { status: 201 },
-  );
-  route(
-    "POST",
-    "/runtimes/:version/rebuild",
-    ({ params }) => ({
-      deployments: core.rebuildOnRuntime(params.version!),
+    "GET /cloudflare": () => ({
+      cloudflare: core.cloudflare.status(),
     }),
-    { status: 202 },
-  );
-  route(
-    "DELETE",
-    "/runtimes/:version",
-    ({ params }) => {
-      core.runtimes.remove(params.version!);
+    "POST /cloudflare/connect": async ({ input }) => {
+      const cloudflare = await core.cloudflare.connect(requireInput(input));
+      await core.github.trySync();
+      return { cloudflare };
     },
-    { status: 204 },
-  );
-
-  return router;
+    "POST /cloudflare/sync": async () => {
+      await core.cloudflare.trySync();
+      await core.github.trySync();
+      return { cloudflare: core.cloudflare.status() };
+    },
+    "DELETE /cloudflare": async () => ({
+      cloudflare: await core.cloudflare.disconnect(),
+    }),
+    "GET /github": () => ({ github: core.github.status() }),
+    "POST /github/connect": async ({ input }) => ({
+      github: await core.github.connect(requireInput(input)),
+    }),
+    "POST /github/sync": async () => {
+      await core.github.trySync();
+      return { github: core.github.status() };
+    },
+    "DELETE /github": async () => ({
+      github: await core.github.disconnect(),
+    }),
+    "GET /agent-backups": () => ({ backups: core.backups.list() }),
+    "POST /agent-backups": {
+      status: 201,
+      handler: () => ({ backup: core.backups.create({ reason: "manual" }) }),
+    },
+    "DELETE /agent-backups/:backupId": {
+      status: 204,
+      handler: ({ params }) => {
+        core.backups.remove(params.backupId);
+      },
+    },
+    "GET /notifications": () => ({
+      notifications: core.notifications.status(),
+    }),
+    "PUT /notifications": ({ input }) => ({
+      notifications: core.notifications.configure(input),
+    }),
+    "POST /notifications/test": async () => {
+      return core.notifications.test();
+    },
+    "GET /runtimes": () => ({ runtimes: core.runtimes.list() }),
+    "POST /runtimes": {
+      status: 201,
+      handler: async ({ input }) => ({
+        runtime: await core.runtimes.install(input),
+      }),
+    },
+    "POST /runtimes/:version/rebuild": {
+      status: 202,
+      handler: ({ params }) => ({
+        deployments: core.rebuildOnRuntime(params.version),
+      }),
+    },
+    "DELETE /runtimes/:version": {
+      status: 204,
+      handler: ({ params }) => {
+        core.runtimes.remove(params.version);
+      },
+    },
+  });
 }
 
 export function buildDeployApi(core: AgentCore): Router {
-  const router = new Router();
+  return createRouter<DeployRoutes>({
+    "POST /deploy": {
+      status: 202,
+      handler: async ({ request, input }) => {
+        const token = core.tokens.verify(requireBearer(request.headers));
+        const record = asRecord(requireInput(input));
+        const appName = getString(record, "app", { required: true })!.trim();
+        const environmentField = record.environment;
+        if (
+          environmentField !== undefined &&
+          environmentField !== null &&
+          environmentField !== "staging"
+        ) {
+          throw new HttpError(
+            400,
+            "TOKEN_STAGING_ONLY",
+            "Deploy tokens deploy to staging only. Promote staging releases to production in the dashboard.",
+          );
+        }
+        const { ref, sha } = parseRefAndSha(record);
 
-  router.add(
-    "POST",
-    `${API_PREFIX}/deploy`,
-    async ({ request, input }) => {
-      const token = core.tokens.verify(requireBearer(request.headers));
-      const record = asRecord(requireInput(input));
-      const appName = getString(record, "app", { required: true })!.trim();
-      const environmentField = record.environment;
-      if (
-        environmentField !== undefined &&
-        environmentField !== null &&
-        environmentField !== "staging"
-      ) {
-        throw new HttpError(
-          400,
-          "TOKEN_STAGING_ONLY",
-          "Deploy tokens deploy to staging only. Promote staging releases to production in the dashboard.",
-        );
-      }
-      const { ref, sha } = parseRefAndSha(record);
+        const app = core.apps.findByName(appName);
+        if (!app) throw notFound("App not found", "APP_NOT_FOUND");
 
-      const app = core.apps.findByName(appName);
-      if (!app) throw notFound("App not found", "APP_NOT_FOUND");
+        core.tokens.authorize(token, app.id, ref);
+        if (!core.apps.findEnvironment(app.id, "staging")) {
+          throw notFound("Environment not found", "ENVIRONMENT_NOT_FOUND");
+        }
 
-      core.tokens.authorize(token, app.id, ref);
-      if (!core.apps.findEnvironment(app.id, "staging")) {
-        throw notFound("Environment not found", "ENVIRONMENT_NOT_FOUND");
-      }
-
-      const deployment = core.queue.enqueue({
-        appId: app.id,
-        environment: "staging",
-        ref,
-        sha,
-        trigger: "api",
-      });
-      return { deployment };
+        const deployment = core.queue.enqueue({
+          appId: app.id,
+          environment: "staging",
+          ref,
+          sha,
+          trigger: "api",
+        });
+        return { deployment };
+      },
     },
-    { status: 202 },
-  );
-  router.add(
-    "GET",
-    `${API_PREFIX}/deployments/:deploymentId`,
-    ({ request, params }) => {
+    "GET /deployments/:deploymentId": ({ request, params }) => {
       const token = core.tokens.verify(requireBearer(request.headers));
-      const deployment = core.queue.getDeployment(params.deploymentId!);
+      const deployment = core.queue.getDeployment(params.deploymentId);
       if (
         !deployment ||
         deployment.appId !== token.appId ||
@@ -498,9 +431,7 @@ export function buildDeployApi(core: AgentCore): Router {
       }
       return { deployment };
     },
-  );
-
-  return router;
+  });
 }
 
 async function* streamDeploymentLogs(

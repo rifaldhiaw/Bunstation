@@ -24,6 +24,9 @@ All v1 items are built; there is no open tracker.
   new-app dialog and connect forms; `components/` holds shared UI;
   `DESIGN.md` is the visual direction.
 - `packages/shared/src/types.ts`: shared JSON types.
+  `packages/shared/src/api.ts`: typed REST route map (`ManagementRoutes`,
+  `DeployRoutes`, path-param types) shared by the agent router and the
+  dashboard client.
 - `bin/bunstation`, `scripts/bunstation-cli.ts`: local CLI (SSH tunnel + JSON
   over SSH). `scripts/install.sh`: VPS installer.
 - `site/`: GitHub Pages landing page + installer (deployed on push to `main`).
@@ -52,8 +55,11 @@ Run all before committing. Tests take ~10 s (real `bun compile` in
   deploy API + GitHub webhook on `127.0.0.1:7778`. Only `hooks.<zone>` is
   public (`/github`, `/api/v1/deploy*`).
 - **API:** plain REST on `/api/v1` through one small `Router` (`lib/http.ts`)
-  and the route table in `api.ts` (`buildManagementApi`, `buildDeployApi`).
-  Routes declare method, path (`:param` segments), handler and success status
+  and route tables in `api.ts` (`buildManagementApi`, `buildDeployApi`), typed
+  by the shared route map (`packages/shared/src/api.ts`). Each table entry key
+  is `"<METHOD> /path"` with `:param` segments; `createRouter<Routes>` checks
+  every mapped route is registered, infers `params` from the path, and checks
+  handler returns against the mapped response. Routes declare success status
   (200 by default, 201/202, or 204 with no body). The router parses JSON
   bodies (`INVALID_JSON`/`EMPTY_BODY`), merges path params, query and body
   into `input`, returns the JSON error envelope `{ "error": { "code",
@@ -219,10 +225,12 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   in `apps/ui/src/App.tsx`/`apps/ui/src/components/TopBar.tsx`. Follow
   `apps/ui/DESIGN.md` (paper/ink/tangerine, one bold env pair, quiet tables;
   dark only logs/revealed tokens).
-- Adding an API route: `router.add` in `api.ts` (method, path, handler, success
-  status) with validation in the service → `apps/ui/src/lib/api.ts` method →
-  service test + `http.test.ts` for paths/statuses/envelopes/405s, and
-  `client.test.ts` when the dashboard client method changes.
+- Adding an API route: add the entry to `ManagementRoutes`/`DeployRoutes` in
+  `packages/shared/src/api.ts` → register it in the `api.ts` route table with
+  validation in the service → `apps/ui/src/lib/api.ts` method using the same
+  route key (one generic `request()` is typed by the route map) → service test
+  - `http.test.ts` for paths/statuses/envelopes/405s, and `client.test.ts`
+    when the dashboard client method changes.
 - Adding a service: construct in `createCore` (`server.ts`), expose on
   `AgentCore`, pass options/env from `index.ts`, inject fakes in tests. Keep
   `createCore` sync and side-effect-light (front doors restored once).
@@ -236,9 +244,10 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
 ## Decisions and boundaries
 
 - **Plain REST router + shared types** (no oRPC/Zod/Valibot): validation in
-  services and one small `Router` keep the AOT small (~3.8 MB); `http.test.ts`
-  and `client.test.ts` pin paths, statuses and envelopes. Revisit only if a
-  generated OpenAPI document is needed.
+  services, one small `Router` and a type-only route map (`packages/shared/src/api.ts`)
+  keep the AOT small (~3.8 MB); wrong routes/params/bodies/responses fail
+  `bun check`, and `http.test.ts` / `client.test.ts` pin paths, statuses and
+  envelopes. Revisit only if a generated OpenAPI document is needed.
 - **"Separate per-env secret files"** means existing per-environment root-owned
   env files (`apps/<app>/env/*.env`, including `production-blue/green.env`),
   encrypted DB values and agent backups; no separate mechanism in v1.

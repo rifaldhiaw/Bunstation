@@ -1,36 +1,42 @@
-import type {
-  AppEnv,
-  AppWithEnvironments,
-  CloudflareStatus,
-  CreateAppInput,
-  CreateDeployTokenInput,
-  CustomDomainInfo,
-  Deployment,
-  DeployTokenMeta,
-  EnvironmentName,
-  EnvVar,
-  GitHubStatus,
-  NotificationStatus,
-  RuntimeInfo,
-  SnapshotDrillResult,
-  SnapshotInfo,
-  SnapshotRestoreResult,
-  SnapshotUploadResult,
-  SystemHealthStatus,
-  VersionInfo,
+import {
+  API_PREFIX,
+  type ApiRoutes,
+  type CreateAppInput,
+  type CreateDeployTokenInput,
+  type EnvironmentName,
+  type EnvVar,
+  type ParamsOf,
+  type PathParams,
+  type RoutePath,
 } from "@bunstation/shared";
 
 export type { CreateAppInput, CreateDeployTokenInput };
 
-export interface Meta {
-  name: string;
-  version: string;
-  bunVersion: string;
-  execPath: string;
-  dataDir: string;
-  managementPort: number;
-  deployPort: number;
+type RouteKey = keyof ApiRoutes & string;
+
+type ResponseOf<E> = E extends { response: infer R } ? R : never;
+
+type RouteParams<K extends RouteKey> = ApiRoutes[K] extends {
+  params: infer P;
 }
+  ? P
+  : ParamsOf<RoutePath<K>>;
+
+type HasPathParams<K extends RouteKey> = [PathParams<RoutePath<K>>] extends [
+  never,
+]
+  ? false
+  : true;
+
+type ClientOptions<K extends RouteKey> = (HasPathParams<K> extends true
+  ? { params: RouteParams<K> }
+  : { params?: undefined }) &
+  (ApiRoutes[K] extends { query: infer Q }
+    ? { query?: Q }
+    : { query?: undefined }) &
+  (ApiRoutes[K] extends { body: infer B } ? { body: B } : { body?: undefined });
+
+export type Meta = ResponseOf<ApiRoutes["GET /meta"]>;
 
 export class ApiError extends Error {
   constructor(
@@ -46,8 +52,36 @@ export class ApiError extends Error {
 const NETWORK_ERROR_MESSAGE =
   "Can't reach the Bunstation agent. Check that it is running and that this page is open through the management port.";
 
-function seg(value: string): string {
-  return encodeURIComponent(value);
+const LOG_STREAM_KEY =
+  "GET /deployments/:deploymentId/logs/stream" satisfies RouteKey;
+
+function pathFor<K extends RouteKey>(key: K, params?: RouteParams<K>): string {
+  const path = key.slice(key.indexOf(" ") + 1);
+  const values = params as Record<string, string> | undefined;
+  const filled = path
+    .split("/")
+    .map((segment) => {
+      if (!segment.startsWith(":")) return segment;
+      const name = segment.slice(1);
+      const value = values?.[name];
+      if (value === undefined) {
+        throw new Error(`Missing path parameter: ${name}`);
+      }
+      return encodeURIComponent(value);
+    })
+    .join("/");
+  return `${API_PREFIX}${filled}`;
+}
+
+function queryString(query: unknown): string {
+  if (typeof query !== "object" || query === null) return "";
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query as Record<string, unknown>)) {
+    if (value === undefined || value === null) continue;
+    params.set(key, String(value));
+  }
+  const search = params.toString();
+  return search === "" ? "" : `?${search}`;
 }
 
 function parseErrorBody(
@@ -80,42 +114,48 @@ function errorFromText(status: number, text: string): ApiError {
   );
 }
 
-async function request<T>(
-  method: string,
-  path: string,
-  options: { body?: unknown; signal?: AbortSignal } = {},
-): Promise<T> {
+async function request<K extends RouteKey>(
+  key: K,
+  options: ClientOptions<K>,
+): Promise<ResponseOf<ApiRoutes[K]>> {
+  const opts = options as {
+    params?: RouteParams<K>;
+    query?: unknown;
+    body?: unknown;
+  };
   let response: Response;
   try {
-    response = await fetch(`/api/v1${path}`, {
-      method,
-      headers:
-        options.body === undefined
-          ? undefined
-          : { "content-type": "application/json" },
-      body:
-        options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: options.signal,
-    });
+    response = await fetch(
+      `${pathFor(key, opts.params)}${queryString(opts.query)}`,
+      {
+        method: key.slice(0, key.indexOf(" ")),
+        headers:
+          opts.body === undefined
+            ? undefined
+            : { "content-type": "application/json" },
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      },
+    );
   } catch {
     throw new ApiError(NETWORK_ERROR_MESSAGE, 0, "NETWORK_ERROR");
   }
   const text = await response.text();
   if (!response.ok) throw errorFromText(response.status, text);
-  if (text === "") return null as T;
-  return JSON.parse(text) as T;
+  if (text === "") return undefined as ResponseOf<ApiRoutes[K]>;
+  return JSON.parse(text) as ResponseOf<ApiRoutes[K]>;
 }
 
 async function openLogStream(
   deploymentId: string,
   signal?: AbortSignal,
 ): Promise<AsyncGenerator<{ line: string }, void, void>> {
+  const path = pathFor(LOG_STREAM_KEY, { deploymentId });
   let response: Response;
   try {
-    response = await fetch(
-      `/api/v1/deployments/${seg(deploymentId)}/logs/stream`,
-      { headers: { accept: "text/event-stream" }, signal },
-    );
+    response = await fetch(path, {
+      headers: { accept: "text/event-stream" },
+      signal,
+    });
   } catch {
     throw new ApiError(NETWORK_ERROR_MESSAGE, 0, "NETWORK_ERROR");
   }
@@ -158,28 +198,23 @@ async function openLogStream(
 }
 
 export const api = {
-  meta: () => request<Meta>("GET", "/meta"),
+  meta: () => request("GET /meta", {}),
 
-  apps: () => request<{ apps: AppWithEnvironments[] }>("GET", "/apps"),
+  apps: () => request("GET /apps", {}),
 
-  createApp: (input: CreateAppInput) =>
-    request<{ app: AppWithEnvironments }>("POST", "/apps", { body: input }),
+  createApp: (input: CreateAppInput) => request("POST /apps", { body: input }),
 
-  deleteApp: (appId: string) => request<null>("DELETE", `/apps/${seg(appId)}`),
+  deleteApp: (appId: string) =>
+    request("DELETE /apps/:appId", { params: { appId } }),
 
   deployments: (appId: string, environment?: EnvironmentName) =>
-    request<{ deployments: Deployment[] }>(
-      "GET",
-      `/apps/${seg(appId)}/deployments${
-        environment === undefined ? "" : `?environment=${seg(environment)}`
-      }`,
-    ),
+    request("GET /apps/:appId/deployments", {
+      params: { appId },
+      query: environment === undefined ? undefined : { environment },
+    }),
 
   deployment: (deploymentId: string) =>
-    request<{ deployment: Deployment }>(
-      "GET",
-      `/deployments/${seg(deploymentId)}`,
-    ),
+    request("GET /deployments/:deploymentId", { params: { deploymentId } }),
 
   deploy: (
     appId: string,
@@ -187,169 +222,133 @@ export const api = {
     ref: string,
     sha: string,
   ) =>
-    request<{ deployment: Deployment }>(
-      "POST",
-      `/apps/${seg(appId)}/environments/${seg(environment)}/deployments`,
-      { body: { ref, sha } },
-    ),
+    request("POST /apps/:appId/environments/:env/deployments", {
+      params: { appId, env: environment },
+      body: { ref, sha },
+    }),
 
   logs: (deploymentId: string) =>
-    request<{ lines: string[] }>(
-      "GET",
-      `/deployments/${seg(deploymentId)}/logs`,
-    ),
+    request("GET /deployments/:deploymentId/logs", {
+      params: { deploymentId },
+    }),
 
   logsStream: (deploymentId: string, options: { signal?: AbortSignal } = {}) =>
     openLogStream(deploymentId, options.signal),
 
   versions: (appId: string) =>
-    request<{ versions: VersionInfo[] }>("GET", `/apps/${seg(appId)}/versions`),
+    request("GET /apps/:appId/versions", { params: { appId } }),
 
   promote: (appId: string, releaseId: string) =>
-    request<{ deployment: Deployment }>("POST", `/apps/${seg(appId)}/promote`, {
+    request("POST /apps/:appId/promote", {
+      params: { appId },
       body: { releaseId },
     }),
 
-  activity: () => request<{ deployments: Deployment[] }>("GET", "/deployments"),
+  activity: () => request("GET /deployments", {}),
 
-  cloudflare: () =>
-    request<{ cloudflare: CloudflareStatus }>("GET", "/cloudflare"),
+  cloudflare: () => request("GET /cloudflare", {}),
 
-  systemHealth: () =>
-    request<{ health: SystemHealthStatus }>("GET", "/system/health"),
+  systemHealth: () => request("GET /system/health", {}),
 
-  github: () => request<{ github: GitHubStatus }>("GET", "/github"),
+  github: () => request("GET /github", {}),
 
   connectGitHub: (token: string) =>
-    request<{ github: GitHubStatus }>("POST", "/github/connect", {
-      body: { token },
-    }),
+    request("POST /github/connect", { body: { token } }),
 
-  syncGitHub: () => request<{ github: GitHubStatus }>("POST", "/github/sync"),
+  syncGitHub: () => request("POST /github/sync", {}),
 
-  disconnectGitHub: () =>
-    request<{ github: GitHubStatus }>("DELETE", "/github"),
+  disconnectGitHub: () => request("DELETE /github", {}),
 
   env: (appId: string) =>
-    request<{ env: AppEnv }>("GET", `/apps/${seg(appId)}/env`),
+    request("GET /apps/:appId/env", { params: { appId } }),
 
   saveEnv: (appId: string, environment: EnvironmentName, vars: EnvVar[]) =>
-    request<{ vars: EnvVar[]; applied: boolean }>(
-      "PUT",
-      `/apps/${seg(appId)}/environments/${seg(environment)}/env`,
-      { body: { vars } },
-    ),
+    request("PUT /apps/:appId/environments/:env/env", {
+      params: { appId, env: environment },
+      body: { vars },
+    }),
 
   snapshots: (appId: string) =>
-    request<{ snapshots: SnapshotInfo[] }>(
-      "GET",
-      `/apps/${seg(appId)}/snapshots`,
-    ),
+    request("GET /apps/:appId/snapshots", { params: { appId } }),
 
   createSnapshot: (appId: string, environment: EnvironmentName) =>
-    request<{ snapshot: SnapshotInfo }>(
-      "POST",
-      `/apps/${seg(appId)}/snapshots`,
-      { body: { environment } },
-    ),
+    request("POST /apps/:appId/snapshots", {
+      params: { appId },
+      body: { environment },
+    }),
 
   restoreSnapshot: (appId: string, snapshotId: string) =>
-    request<SnapshotRestoreResult>(
-      "POST",
-      `/apps/${seg(appId)}/snapshots/${seg(snapshotId)}/restore`,
-    ),
+    request("POST /apps/:appId/snapshots/:snapshotId/restore", {
+      params: { appId, snapshotId },
+    }),
 
   drillSnapshot: (appId: string, snapshotId: string) =>
-    request<{ drill: SnapshotDrillResult }>(
-      "POST",
-      `/apps/${seg(appId)}/snapshots/${seg(snapshotId)}/drill`,
-    ),
+    request("POST /apps/:appId/snapshots/:snapshotId/drill", {
+      params: { appId, snapshotId },
+    }),
 
   uploadSnapshot: (appId: string, snapshotId: string) =>
-    request<{ upload: SnapshotUploadResult }>(
-      "POST",
-      `/apps/${seg(appId)}/snapshots/${seg(snapshotId)}/upload`,
-    ),
+    request("POST /apps/:appId/snapshots/:snapshotId/upload", {
+      params: { appId, snapshotId },
+    }),
 
   connectCloudflare: (apiToken: string, zoneName: string) =>
-    request<{ cloudflare: CloudflareStatus }>("POST", "/cloudflare/connect", {
+    request("POST /cloudflare/connect", {
       body: { mode: "api", apiToken, zoneName },
     }),
 
   connectCloudflareToken: (tunnelToken: string) =>
-    request<{ cloudflare: CloudflareStatus }>("POST", "/cloudflare/connect", {
+    request("POST /cloudflare/connect", {
       body: { mode: "token", tunnelToken },
     }),
 
-  syncCloudflare: () =>
-    request<{ cloudflare: CloudflareStatus }>("POST", "/cloudflare/sync"),
+  syncCloudflare: () => request("POST /cloudflare/sync", {}),
 
-  disconnectCloudflare: () =>
-    request<{ cloudflare: CloudflareStatus }>("DELETE", "/cloudflare"),
+  disconnectCloudflare: () => request("DELETE /cloudflare", {}),
 
   customDomains: (appId: string) =>
-    request<{ domains: CustomDomainInfo[] }>(
-      "GET",
-      `/apps/${seg(appId)}/domains`,
-    ),
+    request("GET /apps/:appId/domains", { params: { appId } }),
 
   addCustomDomain: (
     appId: string,
     environment: EnvironmentName,
     hostname: string,
   ) =>
-    request<{ domain: CustomDomainInfo }>(
-      "POST",
-      `/apps/${seg(appId)}/domains`,
-      { body: { environment, hostname } },
-    ),
+    request("POST /apps/:appId/domains", {
+      params: { appId },
+      body: { environment, hostname },
+    }),
 
   removeCustomDomain: (domainId: string) =>
-    request<null>("DELETE", `/domains/${seg(domainId)}`),
+    request("DELETE /domains/:domainId", { params: { domainId } }),
 
-  notifications: () =>
-    request<{ notifications: NotificationStatus }>("GET", "/notifications"),
+  notifications: () => request("GET /notifications", {}),
 
   configureNotifications: (webhookUrl: string | null) =>
-    request<{ notifications: NotificationStatus }>("PUT", "/notifications", {
-      body: { webhookUrl },
-    }),
+    request("PUT /notifications", { body: { webhookUrl } }),
 
-  testNotification: () =>
-    request<{ ok: boolean }>("POST", "/notifications/test"),
+  testNotification: () => request("POST /notifications/test", {}),
 
-  runtimes: () => request<{ runtimes: RuntimeInfo[] }>("GET", "/runtimes"),
+  runtimes: () => request("GET /runtimes", {}),
 
   installRuntime: (version: string) =>
-    request<{ runtime: RuntimeInfo }>("POST", "/runtimes", {
-      body: { version },
-    }),
+    request("POST /runtimes", { body: { version } }),
 
   rebuildOnRuntime: (version: string) =>
-    request<{ deployments: Deployment[] }>(
-      "POST",
-      `/runtimes/${seg(version)}/rebuild`,
-    ),
+    request("POST /runtimes/:version/rebuild", { params: { version } }),
 
   removeRuntime: (version: string) =>
-    request<null>("DELETE", `/runtimes/${seg(version)}`),
+    request("DELETE /runtimes/:version", { params: { version } }),
 
   tokens: (appId: string) =>
-    request<{ deployTokens: DeployTokenMeta[] }>(
-      "GET",
-      `/apps/${seg(appId)}/deploy-tokens`,
-    ),
+    request("GET /apps/:appId/deploy-tokens", { params: { appId } }),
 
   createToken: (appId: string, input: CreateDeployTokenInput) =>
-    request<{ token: string; deployToken: DeployTokenMeta }>(
-      "POST",
-      `/apps/${seg(appId)}/deploy-tokens`,
-      { body: input },
-    ),
+    request("POST /apps/:appId/deploy-tokens", {
+      params: { appId },
+      body: input,
+    }),
 
   revokeToken: (tokenId: string) =>
-    request<{ deployToken: DeployTokenMeta }>(
-      "DELETE",
-      `/deploy-tokens/${seg(tokenId)}`,
-    ),
+    request("DELETE /deploy-tokens/:tokenId", { params: { tokenId } }),
 };

@@ -1,3 +1,9 @@
+import {
+  API_PREFIX,
+  type ApiRouteSpec,
+  type ParamsOf,
+  type RoutePath,
+} from "@bunstation/shared";
 import { HttpError } from "./errors.ts";
 import { isRecord } from "./validation.ts";
 
@@ -44,40 +50,74 @@ export function errorResponse(error: unknown): Response {
   );
 }
 
-export interface RouteContext {
+export interface RouteContext<E extends ApiRouteSpec, Path extends string> {
+  request: Request;
+  url: URL;
+  params: E extends { params: infer P } ? P : ParamsOf<Path>;
+  input: unknown;
+}
+
+type HandlerResult<E extends ApiRouteSpec> = E extends { response: infer R }
+  ? R extends void
+    ? void | Response
+    : R | Response
+  : never;
+
+export type RouteHandler<K extends string, E extends ApiRouteSpec> = (
+  context: RouteContext<E, RoutePath<K>>,
+) => Promise<HandlerResult<E>> | HandlerResult<E>;
+
+type RouteValue<K extends string, E extends ApiRouteSpec> = E extends {
+  status: infer Status;
+}
+  ? { status: Status; handler: RouteHandler<K, E> }
+  : RouteHandler<K, E>;
+
+export type RouteTable<Routes> = {
+  [K in keyof Routes & string]: Routes[K] extends ApiRouteSpec
+    ? RouteValue<K, Routes[K]>
+    : never;
+};
+
+export function createRouter<Routes>(table: RouteTable<Routes>): Router {
+  return new Router(table as unknown as Record<string, ErasedRouteValue>);
+}
+
+interface ErasedContext {
   request: Request;
   url: URL;
   params: Record<string, string>;
   input: unknown;
 }
 
-export type RouteHandler = (
-  context: RouteContext,
-) => Promise<unknown> | unknown;
+type ErasedHandler = (context: ErasedContext) => unknown;
+
+type ErasedRouteValue =
+  ErasedHandler | { status: number; handler: ErasedHandler };
 
 interface Route {
   method: string;
   segments: string[];
-  handler: RouteHandler;
+  handler: ErasedHandler;
   status: number;
 }
 
 export class Router {
   private readonly routes: Route[] = [];
 
-  add(
-    method: string,
-    path: string,
-    handler: RouteHandler,
-    options: { status?: number } = {},
-  ): this {
-    this.routes.push({
-      method: method.toUpperCase(),
-      segments: splitPath(path),
-      handler,
-      status: options.status ?? 200,
-    });
-    return this;
+  constructor(table: Record<string, ErasedRouteValue>) {
+    for (const [key, value] of Object.entries(table)) {
+      const separator = key.indexOf(" ");
+      const path = key.slice(separator + 1);
+      const entry =
+        typeof value === "function" ? { handler: value, status: 200 } : value;
+      this.routes.push({
+        method: key.slice(0, separator).toUpperCase(),
+        segments: splitPath(`${API_PREFIX}${path}`),
+        handler: entry.handler,
+        status: entry.status,
+      });
+    }
   }
 
   async handle(request: Request): Promise<Response> {
