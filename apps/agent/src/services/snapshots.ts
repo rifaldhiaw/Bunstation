@@ -381,10 +381,14 @@ export class SnapshotsService {
     const protectedIds = new Set(keep);
     const rows = this.db
       .query(
-        `SELECT id FROM snapshots
+        `SELECT id, reason FROM snapshots
          WHERE app_id = ? AND environment = ? ORDER BY rowid DESC`,
       )
-      .all(appId, environment) as Array<{ id: string }>;
+      .all(appId, environment) as Array<{ id: string; reason: string }>;
+    const latestPre = rows.find(
+      (row) => row.reason === "pre-production" || row.reason === "pre-staging",
+    );
+    if (latestPre) protectedIds.add(latestPre.id);
     for (const [index, row] of rows.entries()) {
       if (index < this.retention || protectedIds.has(row.id)) continue;
       this.db.query("DELETE FROM snapshots WHERE id = ?").run(row.id);

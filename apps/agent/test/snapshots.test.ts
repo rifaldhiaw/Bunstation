@@ -273,6 +273,27 @@ describe("SnapshotsService", () => {
     );
   });
 
+  test("keeps the newest pre-production snapshot when pruning", () => {
+    const limited = new SnapshotsService(db, apps, dataDir, { retention: 1 });
+    const productionDir = envDir("production");
+    const stagingDir = envDir("staging");
+    mkdirSync(productionDir, { recursive: true });
+    mkdirSync(stagingDir, { recursive: true });
+    createDatabase(join(productionDir, "app.db"), ["one"]).close();
+    createDatabase(join(stagingDir, "app.db"), ["staging"]).close();
+
+    const preProduction = limited.create(appId, { reason: "pre-production" });
+    const second = limited.create(appId, { reason: "manual" });
+    const third = limited.create(appId, { reason: "manual" });
+    const stagingSnapshot = limited.create(appId, { environment: "staging" });
+
+    const listed = limited.list(appId).map((snapshot) => snapshot.id);
+    expect(listed).toContain(preProduction.id);
+    expect(listed).toContain(third.id);
+    expect(listed).toContain(stagingSnapshot.id);
+    expect(listed).not.toContain(second.id);
+  });
+
   test("drills snapshots with integrity_check and reports corrupt files", () => {
     const paths = appPaths(dataDir, "api");
     const productionDir = envDir("production");
