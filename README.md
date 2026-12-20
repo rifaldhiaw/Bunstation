@@ -95,6 +95,10 @@ Local demo without GitHub or Cloudflare:
 health path `/health` and repo `https://github.com/acme/hello` (ignored), deploy
 `refs/heads/main` with any 40-hex SHA on staging, then promote.
 
+On a fresh station with no apps, the Apps screen walks through the one-time
+setup in order: connect Cloudflare, connect GitHub, then add the first app
+(runtime installs and failed-deploy alerts are linked as optional extras).
+
 Connect GitHub in the dashboard (or add a webhook to `https://hooks.<zone>/github`
 with `BUNSTATION_WEBHOOK_SECRET`). Push to an app's staging branch (`main` by
 default) → staging deploy; promote or roll back in **Versions**. Production only

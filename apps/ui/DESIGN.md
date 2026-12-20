@@ -44,6 +44,18 @@ so it is a focused control desk, not a marketing page.
   the loopback port and release, the latest deploy, and a full-width
   action: **Deploy to staging** is quiet, **Promote staging release**
   turns orange when a staging release can move to production.
+- **First-run setup:** when no app exists and setup has not been skipped,
+  the Apps screen is a setup sheet instead of the empty state: a compact
+  station-ready strip (Bun version, control port, deploy API port), then
+  three numbered steps in one white card, in order: Connect Cloudflare,
+  Connect GitHub, Add your first app. The next unfinished step is open with
+  a tangerine number; done steps carry a green check and collapse to a done
+  line; later steps are outlined rings. Only the open step shows its form or
+  button, and the connect forms are the same ones on the Cloudflare and
+  GitHub pages. After the steps a quiet **Optional, anytime** card links to
+  failed-deploy alerts (Activity) and Bun runtimes (Runtime). **Skip setup**
+  leaves the plain empty state, with a way back to the guide; the guide
+  disappears as soon as an app exists.
 - **Quiet everywhere else:** tables, white cards with hairline rules and
   pill controls do the work. Logs and the revealed token value are the
   only dark blocks, like the log in the landing page demo.

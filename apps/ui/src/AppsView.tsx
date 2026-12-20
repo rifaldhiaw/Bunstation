@@ -1,26 +1,74 @@
+import { useState } from "react";
 import {
   ENVIRONMENT_NAMES,
   type AppWithEnvironments,
+  type CloudflareStatus,
   type Environment,
+  type GitHubStatus,
 } from "@bunstation/shared";
 import type { Meta } from "./api.ts";
 import { deploymentStatusMeta, publicHostname, shortId } from "./format.ts";
 import { EyeIcon, GlobeIcon } from "./icons.tsx";
 import { appHash } from "./route.ts";
+import { SetupGuide } from "./SetupGuide.tsx";
+
+const SETUP_SKIPPED_KEY = "bunstation.setup.skipped";
 
 interface AppsViewProps {
   apps: AppWithEnvironments[];
   meta: Meta | null;
-  zoneName: string | null;
+  cloudflare: CloudflareStatus | null;
+  github: GitHubStatus | null;
+  onCloudflareStatus: (status: CloudflareStatus) => void;
+  onGithubStatus: (status: GitHubStatus) => void;
   onNewApp: () => void;
 }
 
-export function AppsView({ apps, meta, zoneName, onNewApp }: AppsViewProps) {
-  if (apps.length === 0) return <EmptyStation onNewApp={onNewApp} />;
+export function AppsView({
+  apps,
+  meta,
+  cloudflare,
+  github,
+  onCloudflareStatus,
+  onGithubStatus,
+  onNewApp,
+}: AppsViewProps) {
+  const [setupSkipped, setSetupSkipped] = useState<boolean>(() =>
+    readSetupSkipped(),
+  );
+
+  if (apps.length === 0) {
+    if (setupSkipped) {
+      return (
+        <EmptyStation
+          onNewApp={onNewApp}
+          onResumeSetup={() => {
+            writeSetupSkipped(false);
+            setSetupSkipped(false);
+          }}
+        />
+      );
+    }
+    return (
+      <SetupGuide
+        meta={meta}
+        cloudflare={cloudflare}
+        github={github}
+        onCloudflareStatus={onCloudflareStatus}
+        onGithubStatus={onGithubStatus}
+        onNewApp={onNewApp}
+        onSkip={() => {
+          writeSetupSkipped(true);
+          setSetupSkipped(true);
+        }}
+      />
+    );
+  }
 
   const sorted = [...apps].sort((left, right) =>
     left.name.localeCompare(right.name),
   );
+  const zoneName = cloudflare?.connected === true ? cloudflare.zoneName : null;
 
   return (
     <div className="apps-view">
@@ -131,18 +179,53 @@ function AppRowEnv({
   );
 }
 
-function EmptyStation({ onNewApp }: { onNewApp: () => void }) {
+function EmptyStation({
+  onNewApp,
+  onResumeSetup,
+}: {
+  onNewApp: () => void;
+  onResumeSetup: () => void;
+}) {
   return (
     <section className="empty-station">
       <h1 className="empty-station__title">No apps on this station</h1>
       <p className="empty-station__body">
-        Add a GitHub repo and Bunstation builds it with Bun 1.5, then runs it on
+        Add a GitHub repo and Bunstation builds it with Bun, then runs it on
         this VPS. Push to main for staging, then promote it to production when
         staging looks right.
       </p>
-      <button type="button" className="btn btn--primary" onClick={onNewApp}>
-        Add your first app
-      </button>
+      <div className="empty-station__actions">
+        <button type="button" className="btn btn--primary" onClick={onNewApp}>
+          Add your first app
+        </button>
+        <button
+          type="button"
+          className="btn btn--quiet"
+          onClick={onResumeSetup}
+        >
+          Open setup guide
+        </button>
+      </div>
     </section>
   );
+}
+
+function readSetupSkipped(): boolean {
+  try {
+    return window.localStorage.getItem(SETUP_SKIPPED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeSetupSkipped(skipped: boolean): void {
+  try {
+    if (skipped) {
+      window.localStorage.setItem(SETUP_SKIPPED_KEY, "1");
+    } else {
+      window.localStorage.removeItem(SETUP_SKIPPED_KEY);
+    }
+  } catch {
+    // Storage can be unavailable in private browsing; the guide still works.
+  }
 }

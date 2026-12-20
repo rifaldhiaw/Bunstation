@@ -62,6 +62,14 @@ export function App() {
     return data.apps;
   }, []);
 
+  const handleCloudflareStatus = useCallback(
+    (status: CloudflareStatus): void => {
+      setCloudflare(status);
+      void refreshGithub().catch(() => {});
+    },
+    [refreshGithub],
+  );
+
   useEffect(() => {
     if (route.view === "cloudflare") {
       void refreshCloudflare().catch(() => {});
@@ -140,8 +148,6 @@ export function App() {
     return <BootScreen error={loadError} onRetry={() => void loadStation()} />;
   }
 
-  const zoneName = cloudflare?.connected === true ? cloudflare.zoneName : null;
-
   return (
     <div className="app-shell">
       <TopBar
@@ -181,7 +187,10 @@ export function App() {
           <AppsView
             apps={apps}
             meta={meta}
-            zoneName={zoneName}
+            cloudflare={cloudflare}
+            github={github}
+            onCloudflareStatus={handleCloudflareStatus}
+            onGithubStatus={setGithub}
             onNewApp={() => setNewAppOpen(true)}
           />
         )}
