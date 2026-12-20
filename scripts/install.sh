@@ -195,6 +195,14 @@ fi
 
 PORT_LINE="$(grep '^BUNSTATION_PORT=' "${CONFIG_DIR}/agent.env" | tail -n 1 | cut -d= -f2- || true)"
 PORT_LINE="${PORT_LINE:-${PORT}}"
+# SSH port this install was reached on, for the tunnel hint below.
+SSH_PORT=""
+if [ -n "${SSH_CONNECTION:-}" ]; then
+  read -r _ _ _ SSH_PORT <<< "${SSH_CONNECTION}" || true
+fi
+case "${SSH_PORT}" in
+  '' | *[!0-9]* | 22) SSH_PORT="" ;;
+esac
 say "Bunstation is running."
 printf '\n'
 printf '  service: %s\n' "systemctl status bunstation"
@@ -202,7 +210,11 @@ printf '  config:  %s\n' "${CONFIG_DIR}/agent.env"
 printf '  data:    %s\n' "${DATA_DIR}"
 printf '\n'
 printf 'Open the dashboard from your machine:\n'
-printf '  ssh -N -L %s:127.0.0.1:%s root@<vps>\n' "${PORT_LINE}" "${PORT_LINE}"
+if [ -n "${SSH_PORT}" ]; then
+  printf '  ssh -p %s -N -L %s:127.0.0.1:%s root@<vps>\n' "${SSH_PORT}" "${PORT_LINE}" "${PORT_LINE}"
+else
+  printf '  ssh -N -L %s:127.0.0.1:%s root@<vps>\n' "${PORT_LINE}" "${PORT_LINE}"
+fi
 printf '  open http://127.0.0.1:%s/\n' "${PORT_LINE}"
 printf '\n'
 printf 'Then connect your Cloudflare zone in the dashboard and add an app.\n'

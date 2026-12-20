@@ -269,7 +269,7 @@ export class CloudflareService {
       throw new HttpError(
         400,
         "CLOUDFLARE_ZONE_NOT_FOUND",
-        `Zone '${zoneNameRaw}' was not found on this Cloudflare account. Make sure the domain is on Cloudflare, then check the token has Zone Read and DNS Edit.`,
+        `Zone '${zoneNameRaw}' was not found on this Cloudflare account. Make sure the domain is on Cloudflare, then check the token's Zone policy has DNS & Zones → Zone: Read and DNS: Edit.`,
       );
     }
     const accountId = zone.account?.id;
@@ -714,7 +714,7 @@ export class CloudflareService {
       throw new HttpError(
         400,
         "CUSTOM_DOMAIN_ZONE_NOT_FOUND",
-        `No Cloudflare zone on this account covers '${hostname}'. Add the domain to the same Cloudflare account and allow the API token Zone Read and DNS Edit on it.`,
+        `No Cloudflare zone on this account covers '${hostname}'. Add the domain to the same Cloudflare account and give the token's Zone policy DNS & Zones → Zone: Read and DNS: Edit.`,
       );
     }
 

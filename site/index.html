@@ -317,7 +317,7 @@
             </p>
             <ul class="server__list">
               <li>
-                Only port 22 is open to the internet. The dashboard stays on
+                Only SSH is open to the internet. The dashboard stays on
                 <code>127.0.0.1:7777</code>; open it through an SSH tunnel.
               </li>
               <li>
@@ -394,8 +394,10 @@
             ><code><span class="cmd__prompt" aria-hidden="true">$</span> curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@&lt;vps&gt; bash</code></pre>
           </div>
           <p class="cmd__hint">
-            Replace <code>&lt;vps&gt;</code> with your server's address. You
-            need a Linux VPS with systemd (x86_64 or aarch64) and root SSH.
+            Replace <code>&lt;vps&gt;</code> with your server's address; if SSH
+            runs on a custom port, add <code>-p &lt;port&gt;</code> to the ssh
+            commands (the installer prints the exact tunnel command). You need a
+            Linux VPS with systemd (x86_64 or aarch64) and root SSH.
           </p>
 
           <div class="step-grid">
@@ -406,14 +408,19 @@
                 class="step__code mono"
               ><code>ssh -N -L 7777:127.0.0.1:7777 root@&lt;vps&gt;
 open http://127.0.0.1:7777/</code></pre>
+              <p>
+                On a custom SSH port, add <code>-p &lt;port&gt;</code> to the
+                ssh command.
+              </p>
             </div>
             <div class="step">
               <span class="chip mono">cloudflare</span>
               <h3>Connect your zone</h3>
               <p>
                 Paste a Cloudflare API token and your zone name. The token needs
-                Tunnel: Edit, DNS: Edit and Zone: Read. The zone's nameservers
-                must already point at Cloudflare.
+                a Zone policy for the domain (under DNS &amp; Zones: DNS: Edit
+                and Zone: Read) and an Account policy with Cloudflare Tunnel:
+                Edit. The zone's nameservers must already point at Cloudflare.
               </p>
             </div>
             <div class="step">

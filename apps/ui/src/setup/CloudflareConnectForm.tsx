@@ -55,7 +55,7 @@ export function CloudflareConnectForm({
             <p className="section-note">
               {connectMode === "token"
                 ? "Paste the token of a tunnel created in Cloudflare Zero Trust. Bunstation runs cloudflared; public hostname rules and DNS stay in Cloudflare."
-                : "Create a Cloudflare API token with Account → Cloudflare Tunnel: Edit, Zone → DNS: Edit and Zone → Zone: Read. The domain's nameservers must already point at Cloudflare."}
+                : "Create a Cloudflare API token with a Zone policy for this domain (DNS & Zones → DNS: Edit and Zone: Read) and an Account policy (Cloudflare Tunnel: Edit). The domain's nameservers must already point at Cloudflare."}
             </p>
           </div>
         </div>

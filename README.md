@@ -52,6 +52,9 @@ no Docker, SQLite by default.
 curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@<vps> bash
 ```
 
+If SSH is not on port 22, add `-p <port>` to ssh; the installer prints the
+tunnel command with that port.
+
 This installs Bun 1.5.0 at `/opt/bun/versions/1.5.0/bun`, cloudflared,
 `/opt/bunstation/bunstation.aot`, `bunstation.service` and
 `/etc/bunstation/agent.env` (0600). Optional first-install variables:
@@ -67,6 +70,7 @@ authentication.
 
 ```sh
 ./bin/bunstation dashboard --host root@<vps>   # tunnel + open browser
+./bin/bunstation dashboard --host root@<vps> --ssh-port 20142   # non-22 SSH port
 ./bin/bunstation tunnel --host root@<vps>
 ./bin/bunstation status --host root@<vps>
 ./bin/bunstation apps --host root@<vps>
@@ -78,9 +82,10 @@ authentication.
 ./bin/bunstation backups --host root@<vps>
 ```
 
-`BUNSTATION_HOST` replaces `--host`; `--ssh-port` adds `ssh -p`; `--local-port`
-moves the tunnel (default `7777`); `--no-open` skips the browser. Exit codes:
-`0` ok, `1` agent or SSH failure, `2` bad arguments.
+`BUNSTATION_HOST` replaces `--host`; `--ssh-port` adds `ssh -p` for servers
+whose SSH is not on port 22; `--local-port` moves the tunnel (default `7777`);
+`--no-open` skips the browser. Exit codes: `0` ok, `1` agent or SSH failure,
+`2` bad arguments.
 
 ## Development and usage
 
@@ -126,11 +131,12 @@ the token until `live` or `failed`. Through Cloudflare Tunnel the deploy API is
 `TOKEN_REF_FORBIDDEN`). Tokens default to `refs/heads/<stagingBranch>`; `refs/`
 allows any ref.
 
-For Cloudflare, open **Cloudflare** and connect with an API token (Account
-Cloudflare Tunnel: Edit, Zone DNS: Edit, Zone: Read) plus zone name, or paste a
-tunnel token from Zero Trust. In API mode each app environment gets a generated
-hostname one level under the zone (production `<app>.<zone>`, staging
-`<app>-staging.<zone>`); name its subdomain per environment in the app's
+For Cloudflare, open **Cloudflare** and connect with an API token plus zone
+name, or paste a tunnel token from Zero Trust. The API token needs a Zone
+policy for the domain with DNS & Zones → DNS: Edit and Zone: Read, and an
+Account policy with Cloudflare Tunnel: Edit. In API mode each app environment
+gets a generated hostname one level under the zone (production `<app>.<zone>`,
+staging `<app>-staging.<zone>`); name its subdomain per environment in the app's
 Settings, or use `@` for the zone root (for example `acme.com` and
 `staging.acme.com`). Custom domains (API mode only) are added per app in
 Settings; the longest matching zone in the account gets the proxied CNAME and

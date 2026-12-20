@@ -295,6 +295,9 @@ async function runTunnelCommand(
   const code = await handle.exited;
   if (code !== 0) {
     io.error(`ssh exited with code ${code}`);
+    if (code === 255 && args.sshPort === null) {
+      io.error("If SSH on the server is not on port 22, pass --ssh-port <n>.");
+    }
     return code;
   }
   return 0;
@@ -544,10 +547,14 @@ async function apiJson<T>(
   );
   if (result.code !== 0) {
     const detail = (result.stderr || result.stdout).trim();
+    const hint =
+      result.code === 255 && args.sshPort === null
+        ? "\nIf SSH on the server is not on port 22, pass --ssh-port <n>."
+        : "";
     throw new CliError(
       `Agent request failed over SSH (${method} ${path}): ${
         detail === "" ? `exit ${result.code}` : detail
-      }`,
+      }${hint}`,
       1,
     );
   }

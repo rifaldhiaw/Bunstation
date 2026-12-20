@@ -222,6 +222,25 @@ describe("bunstation CLI commands", () => {
     const failed = createFakeIo({ tunnelExit: 255 });
     expect(await main(["tunnel", "--host", "root@vps"], failed.io)).toBe(255);
     expect(failed.errors.join("\n")).toContain("ssh exited with code 255");
+    expect(failed.errors.join("\n")).toContain("pass --ssh-port <n>");
+
+    const failedWithPort = createFakeIo({ tunnelExit: 255 });
+    expect(
+      await main(
+        ["tunnel", "--host", "root@vps", "--ssh-port", "20142"],
+        failedWithPort.io,
+      ),
+    ).toBe(255);
+    expect(failedWithPort.tunnels[0]).toEqual([
+      "ssh",
+      "-N",
+      "-p",
+      "20142",
+      "-L",
+      "7777:127.0.0.1:7777",
+      "root@vps",
+    ]);
+    expect(failedWithPort.errors.join("\n")).not.toContain("--ssh-port");
 
     process.env.BUNSTATION_HOST = "root@envhost";
     const envHost = createFakeIo({
@@ -310,6 +329,7 @@ describe("bunstation CLI commands", () => {
     expect(sshFail.errors.join("\n")).toContain(
       "Agent request failed over SSH (GET /health): ssh: connect refused",
     );
+    expect(sshFail.errors.join("\n")).toContain("pass --ssh-port <n>");
 
     const notJson = createFakeIo({
       run: () => ({ code: 0, stdout: "<html>", stderr: "" }),
