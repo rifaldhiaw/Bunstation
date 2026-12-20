@@ -162,14 +162,16 @@ Snapshots are per environment: a snapshot copies only that environment's
 replaces that environment's `*.db` files with the snapshot's, removes databases
 created since in that environment, and restarts only that environment. Restore
 and env changes are refused (`409 DEPLOY_IN_PROGRESS`) while a deploy for that
-environment is queued or running. Every
-production switch takes a production `pre-production` snapshot first (the newest
-one survives pruning) and every restore takes a `pre-restore` snapshot of the same
-environment first. To recover
-from a bad migration, roll back the release and then restore the `pre-production`
-snapshot (restoring while the bad release is active would start it again and
-re-run its migration). Other files in `DATA_DIR`, such as uploads, are not in
-snapshots.
+environment is queued or running.
+
+Every production switch takes a production `pre-production` snapshot first (the
+newest one survives pruning) and every restore takes a `pre-restore` snapshot of
+the same environment first. To recover from a bad migration, roll back the
+release and then restore the `pre-production` snapshot: a production restore is
+refused (`409 RESTORE_RELEASE_MISMATCH`) until production runs the release the
+snapshot was taken on, because restoring while the bad release is active would
+start it again and re-run its migration. Other files in `DATA_DIR`, such as
+uploads, are not in snapshots.
 
 ## Configuration
 

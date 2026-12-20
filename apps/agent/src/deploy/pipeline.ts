@@ -29,7 +29,7 @@ import type {
   DeployRunner,
 } from "../services/deploy-queue.ts";
 import type { EnvVarsService } from "../services/env-vars.ts";
-import { errorMessage } from "../lib/errors.ts";
+import { errorMessage, HttpError } from "../lib/errors.ts";
 import { colorPort, FrontDoor } from "./frontdoor.ts";
 import { newId, nowIso } from "../lib/ids.ts";
 import { appPaths, envDataDir, type AppPaths } from "../lib/paths.ts";
@@ -311,6 +311,18 @@ export class DeployPipeline implements DeployRunner {
     );
     if (!environment) {
       throw new Error(`Environment not found: ${snapshot.environment}`);
+    }
+    if (
+      environment.name === "production" &&
+      snapshot.releaseId !== null &&
+      environment.releaseId !== null &&
+      snapshot.releaseId !== environment.releaseId
+    ) {
+      throw new HttpError(
+        409,
+        "RESTORE_RELEASE_MISMATCH",
+        `Snapshot ${snapshot.id} was taken on release ${snapshot.releaseId}, but production runs release ${environment.releaseId}. Roll production back to that release before restoring this snapshot.`,
+      );
     }
     const paths = appPaths(this.options.dataDir, app.name);
     const log = (line: string): void => {

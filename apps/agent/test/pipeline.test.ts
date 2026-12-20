@@ -839,6 +839,95 @@ describe("DeployPipeline", () => {
     }
   });
 
+  test("refuses production restores until the snapshot's release is live", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const staging = harness.apps.findEnvironment(harness.app.id, "staging");
+      const production = harness.apps.findEnvironment(
+        harness.app.id,
+        "production",
+      );
+      if (!staging || !production) throw new Error("Expected environments");
+
+      async function deployStaging(): Promise<string> {
+        const deployment = harness.queue.enqueue({
+          appId: harness.app.id,
+          environment: "staging",
+          ref: "refs/heads/main",
+          sha: SQLITE_SHA,
+          trigger: "dashboard",
+        });
+        expect(await harness.queue.processNext()).toBe(true);
+        const live = harness.queue.getDeployment(deployment.id);
+        expect(live?.status).toBe("live");
+        const releaseId = live?.releaseId;
+        if (!releaseId) throw new Error("Expected a release");
+        return releaseId;
+      }
+
+      async function promote(
+        releaseId: string,
+        trigger: "promote" | "rollback",
+      ): Promise<void> {
+        const deployment = harness.queue.enqueue({
+          appId: harness.app.id,
+          environment: "production",
+          ref: "refs/heads/main",
+          sha: SQLITE_SHA,
+          trigger,
+          releaseId,
+        });
+        expect(await harness.queue.processNext()).toBe(true);
+        expect(harness.queue.getDeployment(deployment.id)?.status).toBe("live");
+      }
+
+      const first = await deployStaging();
+      await promote(first, "promote");
+      const second = await deployStaging();
+      await promote(second, "promote");
+      await addNote(production.port, "release two data");
+      const releases = harness.releases
+        .listByApp(harness.app.id)
+        .map((release) => release.id);
+      if (releases.length < 2) throw new Error("Expected two releases");
+      let snapshot = null;
+      for (const candidate of harness.snapshots.list(harness.app.id)) {
+        if (
+          candidate.reason === "pre-production" &&
+          candidate.releaseId === first
+        ) {
+          snapshot = candidate;
+          break;
+        }
+      }
+      if (!snapshot) throw new Error("Expected a pre-production snapshot");
+
+      await expect(
+        harness.pipeline.restoreSnapshot(harness.app.id, snapshot.id),
+      ).rejects.toMatchObject({
+        status: 409,
+        code: "RESTORE_RELEASE_MISMATCH",
+      });
+
+      await promote(first, "rollback");
+      const result = await harness.pipeline.restoreSnapshot(
+        harness.app.id,
+        snapshot.id,
+      );
+      expect(result.restarted).toEqual(["production"]);
+      expect(
+        harness.apps.findEnvironment(harness.app.id, "production")?.releaseId,
+      ).toBe(first);
+      expect((await fetchSqlite(production.port)).releaseId).toBe(first);
+      await addNote(production.port, "live after restore");
+      expect((await fetchSqlite(production.port)).notes).toEqual([
+        "live after restore",
+      ]);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
   test("keeps production live when the pre-production snapshot fails", async () => {
     const harness = createHarness(new ByShaSourceFetcher());
     try {
