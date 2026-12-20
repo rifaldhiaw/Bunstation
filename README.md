@@ -121,7 +121,7 @@ bun install
 bun run agent   # dashboard dev server (BUNSTATION_UI_DEV=1), HMR
 bun run build   # -> dist/bunstation.aot (agent + dashboard, ~3.8 MB)
 bun run start   # bun --aot-program-file dist/bunstation.aot
-bun test        # 160 tests across 27 files
+bun test        # 160 tests across 31 files
 bun check --no-script && bun lint && bun fmt --check
 bash -n scripts/install.sh
 ```
@@ -172,6 +172,23 @@ Settings; the longest matching zone in the account gets the proxied CNAME and
 tunnel ingress. Only existing A/AAAA/CNAME records at a hostname that do not
 match a proxied CNAME to the tunnel fail with `409 DNS_RECORD_CONFLICT`, naming
 the record; TXT and MX records at an apex are left alone.
+
+## Release
+
+Tag a release from `main` with a clean tree:
+
+```sh
+bun run release            # bump patch, commit, tag v<version>, push
+bun run release minor      # or major, or an explicit version like 0.2.0
+bun run release --dry-run  # show the plan without changing anything
+```
+
+It bumps from the higher of `AGENT_VERSION` in
+`apps/agent/src/lib/version.ts` and the latest `v*` tag, runs the checks
+(`--skip-checks` skips them), commits `dev: release v<version>`, tags
+`v<version>` and pushes `main` and the tag. Pushing the tag runs the Release
+workflow, which publishes `bunstation-linux-{x64,arm64}.aot` and
+`SHA256SUMS`.
 
 ## App data and migrations
 

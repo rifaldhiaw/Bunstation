@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "agent": "BUNSTATION_UI_DEV=1 bun run apps/agent/src/index.ts",
+    "release": "bun scripts/release.ts",
     "build": "bun build apps/agent/src/index.ts --compile --aot --no-compile-runtime --minify --outfile dist/bunstation.aot",
     "start": "bun --aot-program-file dist/bunstation.aot",
     "test": "bun test",

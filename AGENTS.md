@@ -30,7 +30,10 @@ All v1 items are built; there is no open tracker.
   `DeployRoutes`, path-param types) shared by the agent router and the
   dashboard client.
 - `bin/bunstation`, `scripts/bunstation-cli.ts`: local CLI (SSH tunnel + JSON
-  over SSH). `scripts/install.sh`: VPS installer.
+  over SSH). `scripts/install.sh`: VPS installer. `scripts/release.ts` (via
+  `bun run release`): bumps `AGENT_VERSION` in
+  `apps/agent/src/lib/version.ts`, runs the checks, commits, tags `v*` and
+  pushes `main` + the tag.
 - `site/`: GitHub Pages landing page + installer (deployed on push to `main`).
 - `examples/hello/`: local demo app.
 - `dist/bunstation.aot`: generated, gitignored; do not edit.
@@ -42,6 +45,7 @@ bun fmt && bun check --no-script && bun lint && bun test   # full check
 bun test apps/agent/test/<file>.test.ts    # one suite
 bun run build                               # dist/bunstation.aot (~3.8 MB)
 bun run agent                               # agent + UI dev server (HMR)
+bun run release --dry-run                   # show the release bump/tag/push plan
 bash -n scripts/install.sh                  # installer syntax
 ```
 
