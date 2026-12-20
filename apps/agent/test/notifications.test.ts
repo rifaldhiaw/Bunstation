@@ -35,7 +35,7 @@ class FakeWebhook {
   };
 }
 
-function createHarness() {
+function createHarness(appName?: (appId: string) => string | null) {
   const db = openDatabase(":memory:");
   const webhook = new FakeWebhook();
   const logs: string[] = [];
@@ -43,6 +43,7 @@ function createHarness() {
     fetch: webhook.fetch,
     log: (line) => logs.push(line),
     timeoutMs: 1000,
+    appName,
   });
   return { db, webhook, logs, service };
 }
@@ -65,13 +66,42 @@ const FAILED: Deployment = {
 describe("NotificationsService", () => {
   test("configures and clears a webhook URL with validation", async () => {
     const { service } = createHarness();
-    expect(service.status()).toEqual({ webhookUrl: null });
+    expect(service.status()).toEqual({ webhookUrl: null, provider: null });
 
     expect(
       service.configure({ webhookUrl: "  https://hooks.example.org/abc  " }),
-    ).toEqual({ webhookUrl: "https://hooks.example.org/abc" });
+    ).toEqual({
+      webhookUrl: "https://hooks.example.org/abc",
+      provider: "json",
+    });
     expect(service.status()).toEqual({
       webhookUrl: "https://hooks.example.org/abc",
+      provider: "json",
+    });
+
+    expect(
+      service.configure({
+        webhookUrl: "https://hooks.slack.com/services/T000/B000/XXXX",
+      }),
+    ).toEqual({
+      webhookUrl: "https://hooks.slack.com/services/T000/B000/XXXX",
+      provider: "slack",
+    });
+    expect(
+      service.configure({
+        webhookUrl: "https://discord.com/api/webhooks/123456/abc",
+      }),
+    ).toEqual({
+      webhookUrl: "https://discord.com/api/webhooks/123456/abc",
+      provider: "discord",
+    });
+    expect(
+      service.configure({
+        webhookUrl: "https://ptb.discord.com/api/webhooks/123456/abc",
+      }),
+    ).toEqual({
+      webhookUrl: "https://ptb.discord.com/api/webhooks/123456/abc",
+      provider: "discord",
     });
 
     expect(() =>
@@ -99,10 +129,67 @@ describe("NotificationsService", () => {
 
     expect(service.configure({ webhookUrl: "  " })).toEqual({
       webhookUrl: null,
+      provider: null,
     });
     expect(service.configure({ webhookUrl: null })).toEqual({
       webhookUrl: null,
+      provider: null,
     });
+  });
+
+  test("formats failed deploy messages for Slack and Discord webhooks", async () => {
+    const { service, webhook } = createHarness((appId) =>
+      appId === "app-1" ? "api" : null,
+    );
+
+    service.configure({
+      webhookUrl: "https://hooks.slack.com/services/T000/B000/XXXX",
+    });
+    await service.notifyDeployFailed(FAILED);
+    expect(webhook.calls).toHaveLength(1);
+    const slackText = String(webhook.calls[0]!.body.text);
+    expect(slackText).toContain("Bunstation deploy failed: api (production)");
+    expect(slackText).toContain("Health check failed");
+    expect(slackText).toContain(`ref: refs/heads/main @ ${"a".repeat(7)}`);
+    expect(slackText).toContain("trigger: promote");
+    expect(slackText).toContain("deployment: dep-1");
+    expect(webhook.calls[0]!.body.event).toBeUndefined();
+
+    expect(await service.test()).toEqual({ ok: true });
+    expect(webhook.calls[1]!.body).toEqual({
+      text: expect.stringContaining("Bunstation notification test"),
+    });
+
+    service.configure({
+      webhookUrl: "https://discord.com/api/webhooks/123456/abc",
+    });
+    await service.notifyDeployFailed({
+      ...FAILED,
+      error: "@everyone exploded",
+    });
+    expect(webhook.calls).toHaveLength(3);
+    const discord = webhook.calls[2]!;
+    expect(discord.body.allowed_mentions).toEqual({ parse: [] });
+    const discordText = String(discord.body.content);
+    expect(discordText).toContain("Bunstation deploy failed: api (production)");
+    expect(discordText).toContain("@everyone exploded");
+    expect(discord.body.event).toBeUndefined();
+
+    expect(await service.test()).toEqual({ ok: true });
+    expect(webhook.calls[3]!.body).toEqual({
+      content: expect.stringContaining("Bunstation notification test"),
+      allowed_mentions: { parse: [] },
+    });
+
+    await service.notifyDeployFailed({ ...FAILED, error: "e".repeat(3000) });
+    const truncated = String(webhook.calls[4]!.body.content);
+    expect(truncated.length).toBeLessThanOrEqual(1800);
+    expect(truncated.endsWith("...")).toBe(true);
+
+    await service.notifyDeployFailed({ ...FAILED, appId: "deleted-app" });
+    expect(String(webhook.calls[5]!.body.content)).toContain(
+      "Bunstation deploy failed: deleted-app (production)",
+    );
   });
 
   test("sends failed deploy payloads and logs delivery failures", async () => {

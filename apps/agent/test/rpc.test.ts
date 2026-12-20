@@ -345,6 +345,7 @@ describe("oRPC API", () => {
 
     expect((await client.notifications.status()).notifications).toEqual({
       webhookUrl: null,
+      provider: null,
     });
     const badWebhook = await expectError(() =>
       client.notifications.configure({ webhookUrl: "ftp://example.org" }),
@@ -360,11 +361,24 @@ describe("oRPC API", () => {
           webhookUrl: "https://hooks.example.org/abc",
         })
       ).notifications,
-    ).toEqual({ webhookUrl: "https://hooks.example.org/abc" });
+    ).toEqual({
+      webhookUrl: "https://hooks.example.org/abc",
+      provider: "json",
+    });
+    expect(
+      (
+        await client.notifications.configure({
+          webhookUrl: "https://hooks.slack.com/services/T000/B000/XXXX",
+        })
+      ).notifications,
+    ).toEqual({
+      webhookUrl: "https://hooks.slack.com/services/T000/B000/XXXX",
+      provider: "slack",
+    });
     expect(
       (await client.notifications.configure({ webhookUrl: null }))
         .notifications,
-    ).toEqual({ webhookUrl: null });
+    ).toEqual({ webhookUrl: null, provider: null });
 
     expect((await client.agentBackups.list()).backups).toEqual([]);
     const { backup } = await client.agentBackups.create();

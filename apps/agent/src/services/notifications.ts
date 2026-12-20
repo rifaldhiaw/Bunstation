@@ -1,14 +1,20 @@
 import type { Database } from "bun:sqlite";
-import type { Deployment, NotificationStatus } from "@bunstation/shared";
+import type {
+  Deployment,
+  NotificationProvider,
+  NotificationStatus,
+} from "@bunstation/shared";
 import { badRequest, HttpError } from "../lib/errors.ts";
 import { asRecord } from "../lib/validation.ts";
 
 const WEBHOOK_KEY = "notify_webhook_url";
+const MAX_CHAT_TEXT = 1800;
 
 export interface NotificationsServiceOptions {
   fetch?: (input: string | URL, init?: RequestInit) => Promise<Response>;
   log?: (line: string) => void;
   timeoutMs?: number;
+  appName?: (appId: string) => string | null;
 }
 
 interface SendResult {
@@ -23,6 +29,7 @@ export class NotificationsService {
   ) => Promise<Response>;
   private readonly log: (line: string) => void;
   private readonly timeoutMs: number;
+  private readonly appName: (appId: string) => string | null;
 
   constructor(
     private readonly db: Database,
@@ -31,10 +38,16 @@ export class NotificationsService {
     this.fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
     this.log = options.log ?? ((line: string) => console.log(line));
     this.timeoutMs = options.timeoutMs ?? 5000;
+    this.appName = options.appName ?? (() => null);
   }
 
   status(): NotificationStatus {
-    return { webhookUrl: this.webhookUrl() };
+    const webhookUrl = this.webhookUrl();
+    return {
+      webhookUrl,
+      provider:
+        webhookUrl === null ? null : notificationProviderFor(webhookUrl),
+    };
   }
 
   configure(input: unknown): NotificationStatus {
@@ -90,19 +103,36 @@ export class NotificationsService {
   async notifyDeployFailed(deployment: Deployment): Promise<void> {
     const url = this.webhookUrl();
     if (url === null) return;
-    const result = await this.send(url, {
-      event: "deploy.failed",
-      deploymentId: deployment.id,
-      appId: deployment.appId,
-      environment: deployment.environment,
-      ref: deployment.ref,
-      sha: deployment.sha,
-      trigger: deployment.trigger,
-      error: deployment.error,
-      startedAt: deployment.startedAt,
-      finishedAt: deployment.finishedAt,
-      sentAt: new Date().toISOString(),
-    });
+    const app = this.appName(deployment.appId) ?? deployment.appId;
+    const text = truncateMessage(
+      [
+        `Bunstation deploy failed: ${app} (${deployment.environment})`,
+        deployment.error ?? "Unknown error",
+        `ref: ${deployment.ref} @ ${deployment.sha.slice(0, 7)}`,
+        `trigger: ${deployment.trigger}`,
+        `deployment: ${deployment.id}`,
+      ].join("\n"),
+    );
+    const result = await this.send(
+      url,
+      this.payloadFor(
+        url,
+        {
+          event: "deploy.failed",
+          deploymentId: deployment.id,
+          appId: deployment.appId,
+          environment: deployment.environment,
+          ref: deployment.ref,
+          sha: deployment.sha,
+          trigger: deployment.trigger,
+          error: deployment.error,
+          startedAt: deployment.startedAt,
+          finishedAt: deployment.finishedAt,
+          sentAt: new Date().toISOString(),
+        },
+        text,
+      ),
+    );
     if (!result.ok) {
       this.log(
         `NOTIFICATIONS: failed to send deploy ${deployment.id} to ${url}: ${result.error}`,
@@ -119,15 +149,37 @@ export class NotificationsService {
         "Set a notification webhook URL first.",
       );
     }
-    const result = await this.send(url, {
-      event: "test",
-      message: "Bunstation notification test",
-      sentAt: new Date().toISOString(),
-    });
+    const result = await this.send(
+      url,
+      this.payloadFor(
+        url,
+        {
+          event: "test",
+          message: "Bunstation notification test",
+          sentAt: new Date().toISOString(),
+        },
+        "Bunstation notification test: failed deploy alerts will show up here.",
+      ),
+    );
     if (!result.ok) {
       throw new HttpError(502, "NOTIFICATION_FAILED", result.error);
     }
     return { ok: true };
+  }
+
+  private payloadFor(
+    url: string,
+    json: Record<string, unknown>,
+    text: string,
+  ): Record<string, unknown> {
+    switch (notificationProviderFor(url)) {
+      case "slack":
+        return { text };
+      case "discord":
+        return { content: text, allowed_mentions: { parse: [] } };
+      default:
+        return json;
+    }
   }
 
   private webhookUrl(): string | null {
@@ -159,4 +211,30 @@ export class NotificationsService {
       };
     }
   }
+}
+
+export function notificationProviderFor(url: string): NotificationProvider {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return "json";
+  }
+  if (host === "hooks.slack.com" || host === "hooks.slack-gov.com") {
+    return "slack";
+  }
+  if (
+    host === "discord.com" ||
+    host === "discordapp.com" ||
+    host.endsWith(".discord.com") ||
+    host.endsWith(".discordapp.com")
+  ) {
+    return "discord";
+  }
+  return "json";
+}
+
+function truncateMessage(text: string): string {
+  if (text.length <= MAX_CHAT_TEXT) return text;
+  return `${text.slice(0, MAX_CHAT_TEXT - 3)}...`;
 }

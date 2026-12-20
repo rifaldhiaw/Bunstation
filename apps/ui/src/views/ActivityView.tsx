@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import type {
   AppWithEnvironments,
   Deployment,
+  NotificationProvider,
   NotificationStatus,
 } from "@bunstation/shared";
 import { api } from "../lib/api.ts";
@@ -75,9 +76,10 @@ export function ActivityView({ apps }: ActivityViewProps) {
       setNotify(data.notifications);
       setWebhookUrl(data.notifications.webhookUrl ?? "");
       setNotifyNote(
-        data.notifications.webhookUrl === null
+        data.notifications.webhookUrl === null ||
+          data.notifications.provider === null
           ? "Failed deploy notifications are off."
-          : "Failed deploy notifications are on.",
+          : `Failed deploy notifications are on (${providerLabel(data.notifications.provider)}).`,
       );
     } catch (caught) {
       setNotifyError(errorMessage(caught));
@@ -199,8 +201,12 @@ export function ActivityView({ apps }: ActivityViewProps) {
               Failed deploy notifications
             </h2>
             <p className="section-note">
-              Bunstation POSTs a JSON webhook when a deploy fails. Leave the URL
-              empty to turn notifications off.
+              Bunstation POSTs a webhook when a deploy fails. Slack and Discord
+              incoming webhook URLs are formatted for chat automatically; leave
+              the URL empty to turn notifications off.
+              {notify?.provider
+                ? ` Current format: ${providerLabel(notify.provider)}.`
+                : null}
             </p>
           </div>
         </div>
@@ -232,7 +238,9 @@ export function ActivityView({ apps }: ActivityViewProps) {
               spellCheck={false}
             />
             <span className="field__hint">
-              The payload has <span className="mono">event</span>{" "}
+              Slack (<span className="mono">hooks.slack.com</span>) and Discord
+              webhook URLs get a short chat message. Other URLs receive JSON
+              with <span className="mono">event</span>{" "}
               <span className="mono">deploy.failed</span>,{" "}
               <span className="mono">deploymentId</span>,{" "}
               <span className="mono">appId</span>,{" "}
@@ -267,4 +275,15 @@ export function ActivityView({ apps }: ActivityViewProps) {
       </section>
     </div>
   );
+}
+
+function providerLabel(provider: NotificationProvider): string {
+  switch (provider) {
+    case "slack":
+      return "Slack";
+    case "discord":
+      return "Discord";
+    default:
+      return "JSON webhook";
+  }
 }

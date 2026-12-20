@@ -195,8 +195,11 @@ export interface AgentBackupInfo {
   totalBytes: number;
 }
 
+export type NotificationProvider = "json" | "slack" | "discord";
+
 export interface NotificationStatus {
   webhookUrl: string | null;
+  provider: NotificationProvider | null;
 }
 
 export interface RuntimeInfo {

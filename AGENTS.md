@@ -139,9 +139,12 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
   weekday; no seconds). Snapshot `0 3 * * *`, cleanup `30 3 * * *`, agent backup
   `0 4 * * *`; `off` disables; failures logged, never fatal. Failed-deploy
   webhook URL in `settings` (`PUT /notifications`, http/https or empty/null);
-  POST `{ event: "deploy.failed", deploymentId, appId, environment, ref, sha,
+  Slack (`hooks.slack.com`) and Discord webhook URLs get `{ text }` /
+  `{ content }` chat messages, other URLs POST
+  `{ event: "deploy.failed", deploymentId, appId, environment, ref, sha,
 trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
-  failures logged, never fail the deploy. Test posts `{ event: "test", ... }`.
+  failures logged, never fail the deploy. Test posts `{ event: "test", ... }`
+  or the chat test message.
 - **VPS health:** `SystemHealthService` (`services/system-health.ts`) samples
   CPU (`/proc/stat` deltas, `os.cpus()` fallback), memory (`/proc/meminfo`
   MemAvailable, `os` fallback), `statfs` on `DATA_DIR` and the bytes under

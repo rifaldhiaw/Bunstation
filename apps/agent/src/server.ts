@@ -131,7 +131,12 @@ export function createCore(
     storage,
   });
   const runtimes = new RuntimesService(db, apps, releases, options.runtimes);
-  const notifications = new NotificationsService(db, options.notifications);
+  const notifications = new NotificationsService(db, {
+    ...options.notifications,
+    appName:
+      options.notifications?.appName ??
+      ((appId) => apps.findById(appId)?.name ?? null),
+  });
   const backups = new BackupsService(db, apps, options.dataDir ?? ".data", {
     retention: options.backupRetention ?? options.backups?.retention,
     log: options.backups?.log,
