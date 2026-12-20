@@ -39,6 +39,7 @@ import { appPaths, envDataDir, type AppPaths } from "../lib/paths.ts";
 import type { ReleaseService } from "../services/releases.ts";
 import type { RuntimesService } from "../services/runtimes.ts";
 import type { SnapshotsService } from "../services/snapshots.ts";
+import type { RuntimeLogService } from "../services/runtime-logs.ts";
 import type { SourceFetcher } from "./source.ts";
 import { STATIC_SERVER_SOURCE } from "./static-server.ts";
 import type { RunSpec, Supervisor } from "./supervisor.ts";
@@ -50,6 +51,7 @@ export interface DeployPipelineDeps {
   releases: ReleaseService;
   envs?: EnvVarsService;
   snapshots: SnapshotsService;
+  runtimeLogs?: RuntimeLogService;
 }
 
 export interface DeployPipelineOptions {
@@ -314,7 +316,10 @@ export class DeployPipeline implements DeployRunner {
       await this.flipProduction(app, env, release, paths, { log, signal });
       return true;
     }
-    await this.options.supervisor.start(
+    await this.startInstance(
+      app,
+      environment,
+      undefined,
       this.runSpec(app, env, release, paths),
       { log, signal },
     );
@@ -408,7 +413,10 @@ export class DeployPipeline implements DeployRunner {
           ? colorPort(environment.port, environment.activeColor)
           : environment.port;
       try {
-        await this.options.supervisor.start(
+        await this.startInstance(
+          app,
+          environment.name,
+          slot,
           this.runSpec(app, environment, release, paths, { port, slot }),
           { log, signal },
         );
@@ -488,7 +496,10 @@ export class DeployPipeline implements DeployRunner {
     );
 
     try {
-      await this.options.supervisor.start(
+      await this.startInstance(
+        app,
+        environment.name,
+        targetColor,
         this.runSpec(app, environment, release, paths, {
           port: targetPort,
           slot: targetColor,
@@ -630,6 +641,44 @@ export class DeployPipeline implements DeployRunner {
         this.options.bunPath,
       extraEnv: this.extraEnvFor(app.id, environment.name),
       slot: overrides.slot,
+    };
+  }
+
+  private async startInstance(
+    app: App,
+    environment: EnvironmentName,
+    slot: ColorSlot | undefined,
+    spec: RunSpec,
+    context: { log: (line: string) => void; signal: AbortSignal },
+  ): Promise<void> {
+    this.deps.runtimeLogs?.reset({
+      appId: app.id,
+      appName: app.name,
+      environment,
+      slot,
+    });
+    await this.options.supervisor.start(spec, {
+      log: context.log,
+      output: this.outputFor(app, environment, slot),
+      signal: context.signal,
+    });
+  }
+
+  private outputFor(
+    app: App,
+    environment: EnvironmentName,
+    slot?: ColorSlot,
+  ): (line: string) => void {
+    const runtimeLogs = this.deps.runtimeLogs;
+    if (!runtimeLogs) return () => {};
+    const target = {
+      appId: app.id,
+      appName: app.name,
+      environment,
+      slot,
+    };
+    return (line) => {
+      runtimeLogs.append(target, line);
     };
   }
 
@@ -790,10 +839,13 @@ export class DeployPipeline implements DeployRunner {
       this.runSpec(app, environment, candidate, paths);
 
     try {
-      await this.options.supervisor.start(specFor(release), {
-        log: context.log,
-        signal: context.signal,
-      });
+      await this.startInstance(
+        app,
+        environment.name,
+        undefined,
+        specFor(release),
+        { log: context.log, signal: context.signal },
+      );
       await waitForHealth({
         port: environment.port,
         path: app.healthPath,
@@ -818,10 +870,13 @@ export class DeployPipeline implements DeployRunner {
 
       context.log(`rolling back to release ${previous.id}`);
       try {
-        await this.options.supervisor.start(specFor(previous), {
-          log: context.log,
-          signal: context.signal,
-        });
+        await this.startInstance(
+          app,
+          environment.name,
+          undefined,
+          specFor(previous),
+          { log: context.log, signal: context.signal },
+        );
         await waitForHealth({
           port: environment.port,
           path: app.healthPath,

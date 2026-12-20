@@ -171,23 +171,53 @@ export class Router {
 }
 
 export function sseResponse(
-  events: AsyncIterable<{ id: number; line: string }>,
+  events: AsyncIterable<{ id?: string | number; line: string }>,
 ): Response {
   const encoder = new TextEncoder();
+  const iterator = events[Symbol.asyncIterator]();
+  let finished = false;
   const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
+    async pull(controller) {
+      if (finished) return;
+      let next: IteratorResult<{ id?: string | number; line: string }>;
       try {
-        for await (const event of events) {
-          controller.enqueue(
-            encoder.encode(
-              `id: ${event.id}\ndata: ${JSON.stringify({ line: event.line })}\n\n`,
-            ),
-          );
-        }
-        controller.close();
+        next = await iterator.next();
       } catch (error) {
+        if (finished) return;
+        finished = true;
         console.error("[agent] log stream failed", error);
+        try {
+          controller.close();
+        } catch {
+          // The client closed the stream first.
+        }
+        return;
+      }
+      if (finished) return;
+      if (next.done) {
+        finished = true;
         controller.close();
+        return;
+      }
+      const event = next.value;
+      const idLine = event.id === undefined ? "" : `id: ${event.id}\n`;
+      try {
+        controller.enqueue(
+          encoder.encode(
+            `${idLine}data: ${JSON.stringify({ line: event.line })}\n\n`,
+          ),
+        );
+      } catch {
+        finished = true;
+      }
+    },
+    async cancel() {
+      if (finished) return;
+      finished = true;
+      try {
+        await iterator.return?.();
+      } catch {
+        // The event source already closed.
       }
     },
   });

@@ -175,6 +175,35 @@ describe("dashboard api client", () => {
         "client log line",
       ]);
 
+      const runtimeTarget = {
+        appId: app.id,
+        appName: app.name,
+        environment: "staging" as const,
+      };
+      station.core.runtimeLogs.append(runtimeTarget, "app boot line");
+      expect((await api.appLogs(app.id, "staging")).lines).toEqual([
+        "app boot line",
+      ]);
+
+      const appStreamController = new AbortController();
+      const appLines: string[] = [];
+      const appIterator = await api.appLogsStream(app.id, "staging", {
+        signal: appStreamController.signal,
+      });
+      const consumingAppLogs = (async () => {
+        try {
+          for await (const event of appIterator) {
+            appLines.push(event.line);
+            if (event.line === "app live line") appStreamController.abort();
+          }
+        } catch (error) {
+          if (!appStreamController.signal.aborted) throw error;
+        }
+      })();
+      station.core.runtimeLogs.append(runtimeTarget, "app live line");
+      await consumingAppLogs;
+      expect(appLines).toEqual(["app boot line", "app live line"]);
+
       const release = station.core.releases.create({
         appId: app.id,
         gitSha: "a".repeat(40),

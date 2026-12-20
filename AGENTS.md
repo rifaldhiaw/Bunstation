@@ -12,8 +12,9 @@ All v1 items are built; there is no open tracker.
   `lib/` has shared helpers (`config`, `db`, `errors`, `http`, `ids`, `paths`,
   `secrets`, `stream`, `validation`, `command-runner`). `services/` has the
   services (`apps`, `env-vars`, `deploy-tokens`, `releases`, `logs`,
-  `runtimes`, `snapshots`, `backups`, `schedules`, `notifications`, `storage`,
-  `system-health`, `deploy-queue`). `deploy/` has the pipeline/runtime (`pipeline`, `builder`,
+  `runtime-logs`, `runtimes`, `snapshots`, `backups`, `schedules`,
+  `notifications`, `storage`, `system-health`, `deploy-queue`). `deploy/` has
+  the pipeline/runtime (`pipeline`, `builder`,
   `build-config`, `frontdoor`, `source`, `supervisor`, `systemd`).
   `integrations/` has `cloudflare`, `cloudflared`, `github`.
 - `apps/agent/test/`: `bun:test` suites with fake fetch/run/scheduler/systemd;
@@ -92,6 +93,16 @@ build` (when `package.json` has `scripts.build`) → `bun compile
   (`deployments/:id/logs/stream`, `Last-Event-ID` resume, ends on terminal).
   One active deploy per app-env; newer queued supersedes; `recoverInterrupted`
   fails interrupted deploys.
+- **Runtime logs:** `RuntimeLogService` keeps the last 500 stdout/stderr lines
+  per app + environment in memory (production keyed by blue/green slot) and
+  streams them over SSE at `GET /apps/:appId/environments/:env/logs/stream`
+  (run-scoped `Last-Event-ID` resume; `GET .../logs` returns the tail).
+  Production follows `activeColor` and emits a marker line on flip; the stream
+  ends when the app is deleted or the client disconnects. `LocalSupervisor`
+  forwards process output to both the deploy log and the runtime buffer;
+  `SystemdSupervisor` follows `journalctl` for the unit while a viewer is
+  connected (`followLogs`). Buffers and followers are cleared on app delete,
+  agent shutdown and when a new release starts on that slot.
 - **Apps and build output:** `apps/<app>/` holds releases, snapshots, data and
   env. An app may set `outputDirectory` (e.g. `dist`, `build/client`): after
   the build that folder is copied to `releases/<id>/public`, passed to the app

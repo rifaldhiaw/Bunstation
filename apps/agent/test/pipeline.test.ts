@@ -15,6 +15,10 @@ import { DeployQueue } from "../src/services/deploy-queue.ts";
 import { EnvVarsService } from "../src/services/env-vars.ts";
 import { DeployPipeline } from "../src/deploy/pipeline.ts";
 import { LogService } from "../src/services/logs.ts";
+import {
+  RuntimeLogService,
+  type RuntimeLogTarget,
+} from "../src/services/runtime-logs.ts";
 import { ReleaseService } from "../src/services/releases.ts";
 import type { Builder } from "../src/deploy/builder.ts";
 import type { RuntimesService } from "../src/services/runtimes.ts";
@@ -26,6 +30,7 @@ import {
   type SourceFetcher,
 } from "../src/deploy/source.ts";
 import { LocalSupervisor } from "../src/deploy/supervisor.ts";
+import { waitFor } from "./helpers.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures");
 const VALID_SHA = "a".repeat(40);
@@ -59,6 +64,7 @@ interface Harness {
   releases: ReleaseService;
   envs: EnvVarsService;
   logs: LogService;
+  runtimeLogs: RuntimeLogService;
   snapshots: SnapshotsService;
   supervisor: LocalSupervisor;
   pipeline: DeployPipeline;
@@ -87,6 +93,7 @@ function createHarness(
   const releases = new ReleaseService(db);
   const envs = new EnvVarsService(db, apps, SecretBox.ephemeral());
   const logs = new LogService(db);
+  const runtimeLogs = new RuntimeLogService();
   const snapshots = new SnapshotsService(db, apps, dataDir, {
     retention: options.snapshotRetention,
   });
@@ -98,7 +105,7 @@ function createHarness(
     outputDirectory: options.outputDirectory ?? null,
   });
   const pipeline = new DeployPipeline(
-    { db, apps, releases, envs, snapshots },
+    { db, apps, releases, envs, snapshots, runtimeLogs },
     {
       dataDir,
       bunPath: process.execPath,
@@ -121,6 +128,7 @@ function createHarness(
     releases,
     envs,
     logs,
+    runtimeLogs,
     snapshots,
     supervisor,
     pipeline,
@@ -257,6 +265,17 @@ describe("DeployPipeline", () => {
       expect(payload.gitSha).toBe(VALID_SHA);
       expect(payload.releaseId).toBe(release.id);
       expect(payload.bunVersion).toBe(process.versions.bun);
+
+      const target: RuntimeLogTarget = {
+        appId: harness.app.id,
+        appName: "hello",
+        environment: "staging",
+      };
+      await waitFor(() =>
+        harness.runtimeLogs
+          .list(target)
+          .some((line) => line.includes("fixture listening")),
+      );
     } finally {
       await disposeHarness(harness);
     }

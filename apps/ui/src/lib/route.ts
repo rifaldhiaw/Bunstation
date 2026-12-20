@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
+import type { EnvironmentName } from "@bunstation/shared";
 
-export type AppTab = "overview" | "settings";
+export type AppTab = "overview" | "logs" | "settings";
 
 export type Route =
   | { view: "apps" }
-  | { view: "app"; appId: string; tab: AppTab }
+  | {
+      view: "app";
+      appId: string;
+      tab: AppTab;
+      logsEnvironment?: EnvironmentName;
+    }
   | { view: "activity" }
   | { view: "health" }
   | { view: "cloudflare" }
@@ -16,9 +22,19 @@ export type StationSection =
 
 export const APPS_HASH = "#/apps";
 
-export function appHash(appId: string, tab: AppTab = "overview"): string {
+export function appHash(
+  appId: string,
+  tab: AppTab = "overview",
+  logsEnvironment?: EnvironmentName,
+): string {
   const base = `${APPS_HASH}/${encodeURIComponent(appId)}`;
-  return tab === "settings" ? `${base}/settings` : base;
+  if (tab === "settings") return `${base}/settings`;
+  if (tab === "logs") {
+    return logsEnvironment === undefined
+      ? `${base}/logs`
+      : `${base}/logs/${logsEnvironment}`;
+  }
+  return base;
 }
 
 export function parseRoute(hash: string): Route {
@@ -30,7 +46,7 @@ export function parseRoute(hash: string): Route {
     return { view: "apps" };
   }
 
-  const [first, second, third] = parts;
+  const [first, second, third, fourth] = parts;
   if (parts.length === 1) {
     if (first === "activity") return { view: "activity" };
     if (first === "health") return { view: "health" };
@@ -45,6 +61,21 @@ export function parseRoute(hash: string): Route {
     }
     if (parts.length === 3 && third === "settings") {
       return { view: "app", appId: second, tab: "settings" };
+    }
+    if (parts.length === 3 && third === "logs") {
+      return { view: "app", appId: second, tab: "logs" };
+    }
+    if (
+      parts.length === 4 &&
+      third === "logs" &&
+      (fourth === "staging" || fourth === "production")
+    ) {
+      return {
+        view: "app",
+        appId: second,
+        tab: "logs",
+        logsEnvironment: fourth,
+      };
     }
   }
   return { view: "apps" };

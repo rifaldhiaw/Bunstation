@@ -87,6 +87,7 @@ const builder =
 const supervisor: Supervisor = systemdEnabled
   ? new SystemdSupervisor({ dataDir: config.dataDir })
   : new LocalSupervisor();
+const followLogs = supervisor.followLogs?.bind(supervisor);
 const secrets = SecretBox.fromFile(join(config.dataDir, "secrets.key"));
 const cloudflareLog = (line: string): void => console.log(line);
 const cloudflareOptions: CloudflareServiceOptions = systemdEnabled
@@ -106,9 +107,9 @@ const cloudflareOptions: CloudflareServiceOptions = systemdEnabled
 
 const core = createCore(
   db,
-  ({ apps, releases, envs, snapshots, runtimes, github }) =>
+  ({ apps, releases, envs, snapshots, runtimes, github, runtimeLogs }) =>
     new DeployPipeline(
-      { db, apps, releases, envs, snapshots },
+      { db, apps, releases, envs, snapshots, runtimeLogs },
       {
         dataDir: config.dataDir,
         bunPath,
@@ -137,6 +138,12 @@ const core = createCore(
     snapshotRetention,
     backupRetention: agentBackupRetention,
     storage: {},
+    runtimeLogs:
+      followLogs === undefined
+        ? {}
+        : {
+            follow: (target, onLine) => followLogs(target, onLine),
+          },
     onLog: (deploymentId, line) => {
       console.log(`[deploy ${deploymentId}] ${line}`);
     },
@@ -224,6 +231,7 @@ async function shutdown(signal: string): Promise<void> {
   shuttingDown = true;
   console.log(`[agent] ${signal} received, shutting down`);
   schedules.stop();
+  core.runtimeLogs.shutdown();
   await core.queue.stop();
   await supervisor.stopAll();
   await core.cloudflare.shutdown();

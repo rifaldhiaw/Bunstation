@@ -20,6 +20,8 @@ import type {
   VersionInfo,
 } from "@bunstation/shared";
 import { startTestStation, type TestStation } from "./helpers.ts";
+import type { RuntimeLogTarget } from "../src/services/runtime-logs.ts";
+import { sseResponse } from "../src/lib/http.ts";
 
 interface AppResponse {
   app: AppWithEnvironments;
@@ -139,6 +141,33 @@ async function enqueueViaApi<T = DeploymentResponse>(
       ...overrides,
     }),
   });
+}
+
+interface SseAccumulator {
+  reader: ReadableStreamDefaultReader<Uint8Array>;
+  text: string;
+}
+
+async function readSseUntil(
+  sse: SseAccumulator,
+  marker: string,
+): Promise<void> {
+  const decoder = new TextDecoder();
+  while (!sse.text.includes(marker)) {
+    const { done, value } = await sse.reader.read();
+    if (done) break;
+    sse.text += decoder.decode(value, { stream: true });
+  }
+  expect(sse.text).toContain(marker);
+}
+
+async function readSseToEnd(sse: SseAccumulator): Promise<void> {
+  const decoder = new TextDecoder();
+  for (;;) {
+    const { done, value } = await sse.reader.read();
+    if (done) break;
+    sse.text += decoder.decode(value, { stream: true });
+  }
 }
 
 describe("management API", () => {
@@ -1407,5 +1436,181 @@ describe("SSE logs API", () => {
     const resumedText = await resumed.text();
     expect(resumedText).not.toContain("one");
     expect(resumedText).toContain("two");
+  });
+});
+
+describe("runtime logs API", () => {
+  test("lists and streams running app logs over SSE", async () => {
+    const app = await createApp();
+    const target: RuntimeLogTarget = {
+      appId: app.id,
+      appName: app.name,
+      environment: "staging",
+    };
+    core.runtimeLogs.append(target, "first runtime line");
+
+    const listed = await request<{ lines: string[] }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/staging/logs`,
+    );
+    expect(listed.status).toBe(200);
+    expect(listed.body.lines).toEqual(["first runtime line"]);
+
+    const response = await fetch(
+      `${managementBase}/api/v1/apps/${app.id}/environments/staging/logs/stream`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type") ?? "").toContain(
+      "text/event-stream",
+    );
+    const sse: SseAccumulator = {
+      reader: response.body!.getReader(),
+      text: "",
+    };
+    await readSseUntil(sse, "first runtime line");
+    core.runtimeLogs.append(target, "second runtime line");
+    await readSseUntil(sse, "second runtime line");
+    const ids = [...sse.text.matchAll(/^id: (.+)$/gm)].map(
+      (match) => match[1]!,
+    );
+    expect(ids).toHaveLength(2);
+    expect(ids[0]!.startsWith(`${core.runtimeLogs.epoch}:`)).toBe(true);
+
+    const resumed = await fetch(
+      `${managementBase}/api/v1/apps/${app.id}/environments/staging/logs/stream`,
+      { headers: { "last-event-id": ids[0]! } },
+    );
+    expect(resumed.status).toBe(200);
+    const resumedSse: SseAccumulator = {
+      reader: resumed.body!.getReader(),
+      text: "",
+    };
+    await readSseUntil(resumedSse, "second runtime line");
+    expect(resumedSse.text).not.toContain("first runtime line");
+
+    const stale = await fetch(
+      `${managementBase}/api/v1/apps/${app.id}/environments/staging/logs/stream`,
+      { headers: { "last-event-id": "previous-run:99" } },
+    );
+    expect(stale.status).toBe(200);
+    const staleSse: SseAccumulator = {
+      reader: stale.body!.getReader(),
+      text: "",
+    };
+    await readSseUntil(staleSse, "first runtime line");
+    expect(staleSse.text).toContain("second runtime line");
+
+    const wrongMethod = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/staging/logs/stream`,
+      { method: "POST" },
+    );
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.body.error.code).toBe("METHOD_NOT_ALLOWED");
+
+    const deleted = await request<null>(
+      managementBase,
+      `/api/v1/apps/${app.id}`,
+      { method: "DELETE" },
+    );
+    expect(deleted.status).toBe(204);
+    await readSseToEnd(sse);
+    await readSseToEnd(resumedSse);
+    await readSseToEnd(staleSse);
+    expect(sse.text).toContain("second runtime line");
+
+    const missing = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/staging/logs`,
+    );
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe("APP_NOT_FOUND");
+
+    const invalid = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/apps/missing/environments/qa/logs",
+    );
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe("INVALID_ENVIRONMENT");
+  });
+
+  test("follows the active production colour while streaming", async () => {
+    const app = await createApp();
+    const blue: RuntimeLogTarget = {
+      appId: app.id,
+      appName: app.name,
+      environment: "production",
+      slot: "blue",
+    };
+    const green: RuntimeLogTarget = { ...blue, slot: "green" };
+    core.runtimeLogs.append(blue, "blue line");
+    core.runtimeLogs.append(green, "green startup line");
+
+    const response = await fetch(
+      `${managementBase}/api/v1/apps/${app.id}/environments/production/logs/stream`,
+    );
+    expect(response.status).toBe(200);
+    const sse: SseAccumulator = {
+      reader: response.body!.getReader(),
+      text: "",
+    };
+    await readSseUntil(sse, "blue line");
+
+    core.apps.recordProductionColor(app.id, {
+      activeColor: "green",
+      releaseId: null,
+      blueReleaseId: null,
+      greenReleaseId: null,
+    });
+    await readSseUntil(sse, "--- switched production to green ---");
+    expect(sse.text).toContain("green startup line");
+    core.runtimeLogs.append(green, "green live line");
+    core.runtimeLogs.append(blue, "blue after flip");
+    await readSseUntil(sse, "green live line");
+    expect(sse.text).not.toContain("blue after flip");
+
+    await request<null>(managementBase, `/api/v1/apps/${app.id}`, {
+      method: "DELETE",
+    });
+    await readSseToEnd(sse);
+  });
+});
+
+describe("sseResponse", () => {
+  test("stops the source when the response body is cancelled", async () => {
+    let closed = false;
+    async function* events() {
+      try {
+        yield { id: 1, line: "one" };
+        yield { id: 2, line: "two" };
+        await Bun.sleep(10);
+      } finally {
+        closed = true;
+      }
+    }
+    const reader = sseResponse(events()).body!.getReader();
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    await reader.cancel();
+    expect(closed).toBe(true);
+  });
+
+  test("pulls one event at a time so a slow client applies backpressure", async () => {
+    let produced = 0;
+    async function* events() {
+      for (let index = 0; index < 5; index++) {
+        produced += 1;
+        yield { id: index + 1, line: `line-${index}` };
+      }
+    }
+    const response = sseResponse(events());
+    await Bun.sleep(10);
+    expect(produced).toBe(1);
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    await Bun.sleep(10);
+    expect(produced).toBe(2);
+    await reader.cancel();
   });
 });

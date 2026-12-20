@@ -30,9 +30,10 @@ so it is a focused control desk, not a marketing page.
   port) sits at the bottom of the Apps screen. On narrow screens the rows
   stack the environment sides under the name.
 - **Routes:** navigation lives in the hash, so refresh, Back/Forward and
-  bookmarks work: `#/apps`, `#/apps/<id>`, `#/apps/<id>/settings`,
-  `#/activity`, `#/health`, `#/cloudflare`, `#/github` and `#/runtime`. An
-  unknown app id lands back on `#/apps`.
+  bookmarks work: `#/apps`, `#/apps/<id>`, `#/apps/<id>/logs`,
+  `#/apps/<id>/logs/<env>`, `#/apps/<id>/settings`, `#/activity`, `#/health`,
+  `#/cloudflare`, `#/github` and `#/runtime`. An unknown app id lands back on
+  `#/apps`.
 - **Signals:** orange is reserved for actions that move something (New
   app, promote, deploy, create, save) and for focus rings. Filled orange
   controls carry ink text on `--signal-fill`; `--signal` stays for the
@@ -62,9 +63,9 @@ so it is a focused control desk, not a marketing page.
   pill controls do the work. Logs and the revealed token value are the
   only dark blocks, like the log in the landing page demo.
 
-## App page: two tabs, nothing buried
+## App page: three tabs, nothing buried
 
-The app header is the name and repo. Under it, **Overview** and
+The app header is the name and repo. Under it, **Overview**, **Logs** and
 **Settings** sit as pill tabs in a sticky bar just below the top bar,
 with a blurred paper backdrop, so they stay reachable while a long log
 or token table scrolls. There is no need to scroll to the bottom of the
@@ -73,6 +74,12 @@ page to reach env vars or tokens.
 - **Overview** is the daily screen: the two environment cards and their
   actions, the staging deploy form when open, the Versions table with
   promote and rollback, and the Deploys table with an expanding log.
+  Each environment card links to its running logs.
+- **Logs** is the running app's stdout and stderr, streamed live while
+  the tab is open. A Staging/Production switch picks the environment, the
+  dark pane follows the newest lines with a Pause scroll / Follow live
+  control, and production follows whichever blue/green release is
+  serving. Build and deploy output stays in the Deploys table.
 - **Settings** is configuration: the app spec card (root, entry, health
   path, staging branch), Env vars, Data snapshots, Deploy tokens and the
   Delete app card at the end, away from the daily controls. Data
@@ -81,8 +88,8 @@ page to reach env vars or tokens.
   **Restore** action per row; restoring asks in a confirm dialog and
   reads back as a status line after the restart.
 
-Changing apps resets to Overview, and Overview and Settings are routes
-under the app's hash. Error banners stay above the active panel.
+Changing apps resets to Overview, and Overview, Logs and Settings are
+routes under the app's hash. Error banners stay above the active panel.
 
 ## Dialogs
 

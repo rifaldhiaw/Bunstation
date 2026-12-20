@@ -55,6 +55,8 @@ const NETWORK_ERROR_MESSAGE =
 
 const LOG_STREAM_KEY =
   "GET /deployments/:deploymentId/logs/stream" satisfies RouteKey;
+const APP_LOGS_STREAM_KEY =
+  "GET /apps/:appId/environments/:env/logs/stream" satisfies RouteKey;
 
 function pathFor<K extends RouteKey>(key: K, params?: RouteParams<K>): string {
   const path = key.slice(key.indexOf(" ") + 1);
@@ -146,11 +148,10 @@ async function request<K extends RouteKey>(
   return JSON.parse(text) as ResponseOf<ApiRoutes[K]>;
 }
 
-async function openLogStream(
-  deploymentId: string,
+async function openEventStream(
+  path: string,
   signal?: AbortSignal,
 ): Promise<AsyncGenerator<{ line: string }, void, void>> {
-  const path = pathFor(LOG_STREAM_KEY, { deploymentId });
   let response: Response;
   try {
     response = await fetch(path, {
@@ -237,7 +238,22 @@ export const api = {
     }),
 
   logsStream: (deploymentId: string, options: { signal?: AbortSignal } = {}) =>
-    openLogStream(deploymentId, options.signal),
+    openEventStream(pathFor(LOG_STREAM_KEY, { deploymentId }), options.signal),
+
+  appLogs: (appId: string, environment: EnvironmentName) =>
+    request("GET /apps/:appId/environments/:env/logs", {
+      params: { appId, env: environment },
+    }),
+
+  appLogsStream: (
+    appId: string,
+    environment: EnvironmentName,
+    options: { signal?: AbortSignal } = {},
+  ) =>
+    openEventStream(
+      pathFor(APP_LOGS_STREAM_KEY, { appId, env: environment }),
+      options.signal,
+    ),
 
   versions: (appId: string) =>
     request("GET /apps/:appId/versions", { params: { appId } }),

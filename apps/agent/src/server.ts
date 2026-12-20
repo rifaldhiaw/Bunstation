@@ -35,6 +35,10 @@ import { errorResponse, jsonResponse } from "./lib/http.ts";
 import { LogService } from "./services/logs.ts";
 import { ReleaseService } from "./services/releases.ts";
 import {
+  RuntimeLogService,
+  type RuntimeLogServiceOptions,
+} from "./services/runtime-logs.ts";
+import {
   rebuildAppsOnRuntime,
   RuntimesService,
   type RuntimesServiceOptions,
@@ -59,6 +63,7 @@ export interface AgentCore {
   releases: ReleaseService;
   tokens: DeployTokenService;
   logs: LogService;
+  runtimeLogs: RuntimeLogService;
   envs: EnvVarsService;
   snapshots: SnapshotsService;
   cloudflare: CloudflareService;
@@ -88,6 +93,7 @@ interface CoreServices {
   releases: ReleaseService;
   tokens: DeployTokenService;
   logs: LogService;
+  runtimeLogs: RuntimeLogService;
   envs: EnvVarsService;
   snapshots: SnapshotsService;
   runtimes: RuntimesService;
@@ -117,12 +123,14 @@ export function createCore(
     runtimes?: RuntimesServiceOptions;
     storage?: StorageServiceOptions;
     systemHealth?: SystemHealthServiceOptions;
+    runtimeLogs?: RuntimeLogServiceOptions;
   } = {},
 ): AgentCore {
   const apps = new AppService(db);
   const releases = new ReleaseService(db);
   const tokens = new DeployTokenService(db, apps);
   const logs = new LogService(db);
+  const runtimeLogs = new RuntimeLogService(options.runtimeLogs);
   const secrets = options.secrets ?? SecretBox.ephemeral();
   const envs = new EnvVarsService(db, apps, secrets);
   const storage = new StorageService(options.storage);
@@ -167,6 +175,7 @@ export function createCore(
     releases,
     tokens,
     logs,
+    runtimeLogs,
     envs,
     snapshots,
     runtimes,
@@ -191,6 +200,7 @@ export function createCore(
     releases,
     tokens,
     logs,
+    runtimeLogs,
     envs,
     snapshots,
     cloudflare,

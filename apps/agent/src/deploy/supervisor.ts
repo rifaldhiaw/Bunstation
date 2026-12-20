@@ -10,6 +10,7 @@ import type {
 } from "@bunstation/shared";
 import { terminateProcess } from "../lib/command-runner.ts";
 import { streamLines } from "../lib/stream.ts";
+import type { RuntimeLogTarget } from "../services/runtime-logs.ts";
 
 export interface RunSpec {
   app: App;
@@ -25,6 +26,7 @@ export interface RunSpec {
 
 export interface SupervisorContext {
   log: (line: string) => void;
+  output?: (line: string) => void;
   signal: AbortSignal;
 }
 
@@ -37,6 +39,10 @@ export interface Supervisor {
   ): Promise<void>;
   stopAll(): Promise<void>;
   cleanupApp(app: AppWithEnvironments): Promise<void>;
+  followLogs?(
+    target: RuntimeLogTarget,
+    onLine: (line: string) => void,
+  ): () => void;
 }
 
 type ChildProcess = ReturnType<typeof Bun.spawn>;
@@ -66,8 +72,12 @@ export class LocalSupervisor implements Supervisor {
       `LOCAL SUPERVISOR: started ${spec.app.name}/${spec.environment.name}${slotLabel} release ${spec.release.id} on 127.0.0.1:${spec.port} (pid ${proc.pid})`,
     );
 
-    void streamLines(proc.stdout, context.log).catch(() => {});
-    void streamLines(proc.stderr, context.log).catch(() => {});
+    const onOutput = (line: string): void => {
+      context.log(line);
+      context.output?.(line);
+    };
+    void streamLines(proc.stdout, onOutput).catch(() => {});
+    void streamLines(proc.stderr, onOutput).catch(() => {});
     void proc.exited.then(
       (code) => {
         const current = this.processes.get(key);

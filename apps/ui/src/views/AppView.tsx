@@ -5,6 +5,7 @@ import type {
   Deployment,
   DeployTokenMeta,
   Environment,
+  EnvironmentName,
   VersionInfo,
 } from "@bunstation/shared";
 import { api } from "../lib/api.ts";
@@ -17,6 +18,7 @@ import { Dialog } from "../components/Dialog.tsx";
 import { EnvSection } from "../sections/EnvSection.tsx";
 import { EnvironmentStrip } from "../components/EnvironmentStrip.tsx";
 import { HostnamesSection } from "../sections/HostnamesSection.tsx";
+import { LogsSection } from "../sections/LogsSection.tsx";
 import {
   errorMessage,
   isActiveDeployment,
@@ -31,6 +33,7 @@ import { appHash, type AppTab } from "../lib/route.ts";
 interface AppViewProps {
   app: AppWithEnvironments;
   tab: AppTab;
+  logsEnvironment?: EnvironmentName;
   cloudflare: CloudflareStatus | null;
   onAppsChanged: () => Promise<AppWithEnvironments[]>;
   onDeleted: (appId: string) => Promise<void>;
@@ -44,6 +47,7 @@ interface PendingPromotion {
 export function AppView({
   app,
   tab,
+  logsEnvironment,
   cloudflare,
   onAppsChanged,
   onDeleted,
@@ -203,6 +207,14 @@ export function AppView({
         </a>
         <a
           className="app-tab"
+          href={appHash(app.id, "logs")}
+          data-active={tab === "logs"}
+          aria-current={tab === "logs" ? "page" : undefined}
+        >
+          Logs
+        </a>
+        <a
+          className="app-tab"
           href={appHash(app.id, "settings")}
           data-active={tab === "settings"}
           aria-current={tab === "settings" ? "page" : undefined}
@@ -252,6 +264,7 @@ export function AppView({
                         )
                       : null
                   }
+                  logsHref={appHash(app.id, "logs", "staging")}
                   actionLabel={
                     deployOpen
                       ? "Close staging deploy form"
@@ -279,6 +292,7 @@ export function AppView({
                         )
                       : null
                   }
+                  logsHref={appHash(app.id, "logs", "production")}
                   actionLabel={productionActionLabel(
                     versions,
                     promoteCandidate,
@@ -341,6 +355,14 @@ export function AppView({
               />
             )}
           </section>
+        </div>
+      ) : tab === "logs" ? (
+        <div className="min-w-0" role="region" aria-label="Logs">
+          <LogsSection
+            key={`${app.id}:${logsEnvironment ?? "staging"}`}
+            app={app}
+            environment={logsEnvironment ?? "staging"}
+          />
         </div>
       ) : (
         <div className="min-w-0" role="region" aria-label="Settings">

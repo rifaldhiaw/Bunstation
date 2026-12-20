@@ -11,6 +11,7 @@ interface EnvironmentStripProps {
   environment: Environment;
   latestDeployment: Deployment | null;
   hostname?: string | null;
+  logsHref: string;
   actionLabel: string;
   actionDisabled?: boolean;
   actionExpanded?: boolean;
@@ -21,6 +22,7 @@ export function EnvironmentStrip({
   environment,
   latestDeployment,
   hostname = null,
+  logsHref,
   actionLabel,
   actionDisabled = false,
   actionExpanded,
@@ -86,6 +88,11 @@ export function EnvironmentStrip({
             </span>
           </p>
         ) : null}
+        <p className="env-strip__latest">
+          <a className="link-button" href={logsHref}>
+            Open live logs
+          </a>
+        </p>
       </div>
 
       <button

@@ -22,6 +22,8 @@ import {
   type SystemCommandResult,
 } from "../lib/command-runner.ts";
 import { errorMessage } from "../lib/errors.ts";
+import { streamLines } from "../lib/stream.ts";
+import type { RuntimeLogTarget } from "../services/runtime-logs.ts";
 import {
   buildAppEnv,
   type RunSpec,
@@ -29,21 +31,29 @@ import {
   type SupervisorContext,
 } from "./supervisor.ts";
 
+export type JournalFollower = (
+  unitName: string,
+  onLine: (line: string) => void,
+) => () => void;
+
 export interface SystemdSupervisorOptions {
   unitDir?: string;
   dataDir?: string;
   run?: SystemCommand;
+  followJournal?: JournalFollower;
 }
 
 export class SystemdSupervisor implements Supervisor {
   private readonly unitDir: string;
   private readonly dataDir: string;
   private readonly run: SystemCommand;
+  private readonly followJournal: JournalFollower;
 
   constructor(options: SystemdSupervisorOptions = {}) {
     this.unitDir = options.unitDir ?? "/etc/systemd/system";
     this.dataDir = options.dataDir ?? "/var/lib/bunstation";
     this.run = options.run ?? runSystemCommand;
+    this.followJournal = options.followJournal ?? followJournalctl;
   }
 
   async start(spec: RunSpec, context: SupervisorContext): Promise<void> {
@@ -138,6 +148,18 @@ export class SystemdSupervisor implements Supervisor {
     if (changed) {
       this.run(["systemctl", "daemon-reload"], { timeoutMs: 30000 });
     }
+  }
+
+  followLogs(
+    target: RuntimeLogTarget,
+    onLine: (line: string) => void,
+  ): () => void {
+    const unitName = appUnitName(
+      target.appName,
+      target.environment,
+      target.slot,
+    );
+    return this.followJournal(unitName, onLine);
   }
 }
 
@@ -256,6 +278,50 @@ export function appUnitName(
 ): string {
   const suffix = slot === undefined ? "" : `-${slot}`;
   return `bunstation-app-${appName}-${environment}${suffix}.service`;
+}
+
+export function journalCommand(unitName: string): string[] {
+  return [
+    "journalctl",
+    "-q",
+    "-u",
+    unitName,
+    "-n",
+    "200",
+    "-f",
+    "-o",
+    "cat",
+    "--no-pager",
+  ];
+}
+
+export function followJournalctl(
+  unitName: string,
+  onLine: (line: string) => void,
+): () => void {
+  const proc = Bun.spawn({
+    cmd: journalCommand(unitName),
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  let exited = false;
+  void proc.exited.then(
+    () => {
+      exited = true;
+    },
+    () => {
+      exited = true;
+    },
+  );
+  void streamLines(proc.stdout, onLine).catch(() => {});
+  return () => {
+    if (exited) return;
+    try {
+      proc.kill();
+    } catch {
+      // already gone
+    }
+  };
 }
 
 export function appEnvFileName(

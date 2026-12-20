@@ -124,6 +124,14 @@ export interface ManagementRoutes {
     response: { deployment: Deployment };
     status: 202;
   };
+  "GET /apps/:appId/environments/:env/logs": {
+    params: { appId: string; env: EnvironmentName };
+    response: { lines: string[] };
+  };
+  "GET /apps/:appId/environments/:env/logs/stream": {
+    params: { appId: string; env: EnvironmentName };
+    response: void;
+  };
   "GET /apps/:appId/deploy-tokens": {
     params: { appId: string };
     response: { deployTokens: DeployTokenMeta[] };

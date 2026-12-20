@@ -15,6 +15,7 @@ import type { RunSpec } from "../src/deploy/supervisor.ts";
 import type { SystemCommandResult } from "../src/lib/command-runner.ts";
 import {
   appUserName,
+  journalCommand,
   SystemdCloudflared,
   SystemdSupervisor,
 } from "../src/deploy/systemd.ts";
@@ -315,6 +316,64 @@ describe("SystemdSupervisor", () => {
           call[3] === "bunstation-app-api-production-blue.service",
       ),
     ).toBe(true);
+  });
+
+  test("follows unit logs through journalctl for staging and production slots", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
+    dirs.push(dir);
+    const fake = new FakeSystem();
+    const followed: string[] = [];
+    const stopped: string[] = [];
+    const supervisor = new SystemdSupervisor({
+      unitDir: join(dir, "systemd"),
+      dataDir: dir,
+      run: fake.run,
+      followJournal: (unitName, onLine) => {
+        followed.push(unitName);
+        onLine(`line from ${unitName}`);
+        return () => {
+          stopped.push(unitName);
+        };
+      },
+    });
+
+    const seen: string[] = [];
+    const stopStaging = supervisor.followLogs(
+      { appId: "app-1", appName: "api", environment: "staging" },
+      (line) => seen.push(line),
+    );
+    expect(followed).toEqual(["bunstation-app-api-staging.service"]);
+    expect(seen).toEqual(["line from bunstation-app-api-staging.service"]);
+    stopStaging();
+    expect(stopped).toEqual(["bunstation-app-api-staging.service"]);
+
+    const stopGreen = supervisor.followLogs(
+      {
+        appId: "app-1",
+        appName: "api",
+        environment: "production",
+        slot: "green",
+      },
+      () => {},
+    );
+    expect(followed.at(-1)).toBe("bunstation-app-api-production-green.service");
+    stopGreen();
+    expect(stopped.at(-1)).toBe("bunstation-app-api-production-green.service");
+  });
+
+  test("builds the journalctl follow command", () => {
+    expect(journalCommand("bunstation-app-api-staging.service")).toEqual([
+      "journalctl",
+      "-q",
+      "-u",
+      "bunstation-app-api-staging.service",
+      "-n",
+      "200",
+      "-f",
+      "-o",
+      "cat",
+      "--no-pager",
+    ]);
   });
 
   test("fails clearly when systemctl restart fails", async () => {

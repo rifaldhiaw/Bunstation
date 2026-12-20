@@ -110,7 +110,9 @@ export function App() {
       document.title =
         route.tab === "settings"
           ? `${selectedApp.name} settings | Bunstation`
-          : `${selectedApp.name} | Bunstation`;
+          : route.tab === "logs"
+            ? `${selectedApp.name} logs | Bunstation`
+            : `${selectedApp.name} | Bunstation`;
     } else {
       document.title = "Apps | Bunstation";
     }
@@ -184,6 +186,7 @@ export function App() {
             key={selectedApp.id}
             app={selectedApp}
             tab={route.tab}
+            logsEnvironment={route.logsEnvironment}
             cloudflare={cloudflare}
             onAppsChanged={refreshApps}
             onDeleted={handleDeleted}

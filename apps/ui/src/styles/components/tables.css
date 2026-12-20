@@ -92,3 +92,8 @@
   overflow-wrap: anywhere;
   tab-size: 2;
 }
+
+.logs--live {
+  min-height: 320px;
+  max-height: 68vh;
+}

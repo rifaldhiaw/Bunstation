@@ -17,10 +17,10 @@ no Docker, SQLite by default.
   ports `-blue`/`-green`, health-checked before the flip); promotion reuses a
   staging-live release without rebuilding, rollback picks an older prod-live one.
 - **Dashboard:** React 19 app embedded in the agent (`127.0.0.1:7777`, SSH tunnel
-  only): deploy/promote/rollback, live logs, env vars, deploy tokens, SQLite
-  snapshots (restore, drill, S3-compatible upload), custom domains,
-  Cloudflare/GitHub connections, Bun runtime installs/rebuilds, failed-deploy
-  webhooks and agent DB/env backups.
+  only): deploy/promote/rollback, live deploy and running app logs, env vars,
+  deploy tokens, SQLite snapshots (restore, drill, S3-compatible upload), custom
+  domains, Cloudflare/GitHub connections, Bun runtime installs/rebuilds,
+  failed-deploy webhooks and agent DB/env backups.
 - **Cloudflare Tunnel and GitHub:** API mode manages one zone (generated
   hostnames, `hooks.<zone>`, plus custom domains in any zone of the account);
   token mode stores only a tunnel token and leaves hostname rules in Cloudflare.

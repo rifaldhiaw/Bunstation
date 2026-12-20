@@ -1,7 +1,10 @@
 import {
   isTerminalDeploymentStatus,
+  type AppWithEnvironments,
+  type ColorSlot,
   type DeployRoutes,
   type Deployment,
+  type Environment,
   type EnvironmentName,
   type ManagementRoutes,
 } from "@bunstation/shared";
@@ -21,6 +24,7 @@ import {
 } from "./lib/validation.ts";
 import { AGENT_NAME, AGENT_VERSION } from "./lib/version.ts";
 import type { LogEntry } from "./services/logs.ts";
+import type { RuntimeLogTarget } from "./services/runtime-logs.ts";
 import type { AgentCore } from "./server.ts";
 
 export function buildManagementApi(
@@ -76,6 +80,7 @@ export function buildManagementApi(
         await core.github.afterAppDeleted(app);
         await core.cloudflare.beforeAppDeleted(app);
         core.apps.delete(app.id);
+        core.runtimeLogs.clearApp(app.id);
         await core.cloudflare.afterAppDeleted(app);
         try {
           await core.removeAppFiles(app);
@@ -231,6 +236,21 @@ export function buildManagementApi(
         });
         return { deployment };
       },
+    },
+    "GET /apps/:appId/environments/:env/logs": ({ params }) => {
+      const environment = parseEnvironment(params.env);
+      const app = core.apps.get(params.appId);
+      const record = requireEnvironment(app, environment);
+      return { lines: core.runtimeLogs.list(runtimeLogTarget(app, record)) };
+    },
+    "GET /apps/:appId/environments/:env/logs/stream": ({ request, params }) => {
+      const environment = parseEnvironment(params.env);
+      const app = core.apps.get(params.appId);
+      const record = requireEnvironment(app, environment);
+      const lastEventId = request.headers.get("last-event-id") ?? undefined;
+      return sseResponse(
+        streamRuntimeLogs(core, app, record, request.signal, lastEventId),
+      );
     },
     "GET /apps/:appId/deploy-tokens": ({ params }) => ({
       deployTokens: core.tokens.list(params.appId),
@@ -517,6 +537,115 @@ async function* streamDeploymentLogs(
   }
 }
 
+async function* streamRuntimeLogs(
+  core: AgentCore,
+  app: Pick<AppWithEnvironments, "id" | "name">,
+  environment: Environment,
+  signal: AbortSignal | undefined,
+  lastEventId: string | undefined,
+): AsyncGenerator<{ id?: string | number; line: string }> {
+  const pending: LogEntry[] = [];
+  let wake: (() => void) | null = null;
+  const wakeUp = (): void => {
+    const resolve = wake;
+    wake = null;
+    resolve?.();
+  };
+  const epoch = core.runtimeLogs.epoch;
+  let cursor = parseRuntimeEventId(epoch, lastEventId);
+  let slot =
+    environment.name === "production" ? environment.activeColor : undefined;
+
+  const targetFor = (candidate: ColorSlot | undefined): RuntimeLogTarget => ({
+    appId: app.id,
+    appName: app.name,
+    environment: environment.name,
+    slot: candidate,
+  });
+  const subscribeTo = (
+    candidate: ColorSlot | undefined,
+  ): { target: RuntimeLogTarget; unsubscribe: () => void } => {
+    const target = targetFor(candidate);
+    const unsubscribe = core.runtimeLogs.subscribe(target, (entry) => {
+      pending.push(entry);
+      wakeUp();
+    });
+    return { target, unsubscribe };
+  };
+
+  let subscription = subscribeTo(slot);
+  let target = subscription.target;
+  signal?.addEventListener("abort", wakeUp, { once: true });
+
+  try {
+    for (const entry of core.runtimeLogs.listEntries(target, {
+      after: cursor,
+    })) {
+      if (entry.id <= cursor) continue;
+      cursor = entry.id;
+      yield { id: `${epoch}:${entry.id}`, line: entry.line };
+    }
+
+    for (;;) {
+      let emitted = false;
+      while (pending.length > 0) {
+        const entry = pending.shift()!;
+        if (entry.id <= cursor) continue;
+        cursor = entry.id;
+        emitted = true;
+        yield { id: `${epoch}:${entry.id}`, line: entry.line };
+      }
+      if (signal?.aborted) break;
+      if (core.apps.findById(app.id) === null) break;
+
+      if (environment.name === "production") {
+        const current = core.apps.findEnvironment(app.id, "production");
+        if (current === null) break;
+        if (current.activeColor !== slot) {
+          subscription.unsubscribe();
+          slot = current.activeColor;
+          subscription = subscribeTo(slot);
+          target = subscription.target;
+          yield { line: `--- switched production to ${slot} ---` };
+          for (const entry of core.runtimeLogs.listEntries(target, {
+            after: cursor,
+          })) {
+            if (entry.id <= cursor) continue;
+            cursor = entry.id;
+            yield { id: `${epoch}:${entry.id}`, line: entry.line };
+          }
+          continue;
+        }
+      }
+      if (emitted) continue;
+
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          wake = null;
+          resolve();
+        }, 250);
+        wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    }
+  } finally {
+    subscription.unsubscribe();
+    signal?.removeEventListener("abort", wakeUp);
+  }
+}
+
+function parseRuntimeEventId(epoch: string, value: string | undefined): number {
+  if (value === undefined) return 0;
+  const prefix = `${epoch}:`;
+  if (!value.startsWith(prefix)) return 0;
+  const suffix = value.slice(prefix.length);
+  if (!/^\d+$/.test(suffix)) return 0;
+  const id = Number(suffix);
+  return Number.isSafeInteger(id) ? id : 0;
+}
+
 function parseLastEventId(value: string | undefined): number | null {
   if (value === undefined) return null;
   const trimmed = value.trim();
@@ -546,6 +675,30 @@ function assertNoActiveDeploy(
     "DEPLOY_IN_PROGRESS",
     `A ${active.environment} deploy is ${active.status} for this app. Wait for it to finish before changing env vars or restoring data.`,
   );
+}
+
+function requireEnvironment(
+  app: AppWithEnvironments,
+  environment: EnvironmentName,
+): Environment {
+  const record = app.environments.find((item) => item.name === environment);
+  if (!record) {
+    throw notFound("Environment not found", "ENVIRONMENT_NOT_FOUND");
+  }
+  return record;
+}
+
+function runtimeLogTarget(
+  app: Pick<AppWithEnvironments, "id" | "name">,
+  environment: Environment,
+): RuntimeLogTarget {
+  return {
+    appId: app.id,
+    appName: app.name,
+    environment: environment.name,
+    slot:
+      environment.name === "production" ? environment.activeColor : undefined,
+  };
 }
 
 function getDeploymentOrThrow(
