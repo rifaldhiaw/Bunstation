@@ -503,6 +503,10 @@ open http://127.0.0.1:7777/</code></pre>
                   restore from the dashboard, drill with integrity_check, upload
                   to S3-compatible storage and release pruning.
                 </li>
+                <li>
+                  Separate <code>DATA_DIR</code> per environment, so staging
+                  never touches production's SQLite files.
+                </li>
                 <li>Live deploy logs over SSE while a deploy runs.</li>
                 <li>
                   Automatic GitHub webhook setup for each app, no copy and

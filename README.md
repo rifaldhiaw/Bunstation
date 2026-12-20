@@ -31,6 +31,10 @@ no Docker, SQLite by default.
   (manual, `Bun.cron` scheduled, restore, `PRAGMA integrity_check` drill,
   S3-compatible upload); agent DB + `apps/<app>/env/*.env` backups (manual and
   daily); old snapshots and releases pruned.
+- **App data:** each environment has its own `DATA_DIR` (production
+  `apps/<app>/data`, staging `apps/<app>/data/staging`), so staging never
+  touches production's SQLite files. Apps migrate their own database at startup
+  (see [App data and migrations](#app-data-and-migrations)).
 
 ## Requirements
 
@@ -128,6 +132,39 @@ tunnel token from Zero Trust. Custom domains (API mode only) are added per app i
 Settings; the longest matching zone in the account gets the proxied CNAME and
 tunnel ingress. Existing hostname records that do not match a proxied CNAME to the
 tunnel fail sync with the hostname named.
+
+## App data and migrations
+
+Each environment has its own `DATA_DIR`: production uses
+`/var/lib/bunstation/apps/<app>/data`, staging uses
+`/var/lib/bunstation/apps/<app>/data/staging`. Both sit under the app data
+directory that snapshots cover. Staging and production never share a database
+file.
+
+Bunstation does not run migrations. The pipeline installs, compiles, starts the
+release and waits for its health path, so your app migrates itself at startup
+before it starts listening: the health check only passes once the schema is
+ready, and a migration that throws keeps the old production colour serving.
+
+Production is blue-green: the old colour keeps serving the same database while
+the new colour starts and migrates, and rollback runs an older release against
+the current schema. Migrations must be expand/contract:
+
+- add first (tables, nullable columns), backfill, and drop or rename only in a
+  later deploy, once no production-live release uses the old shape;
+- versioned, idempotent and transactional, with WAL and a `busy_timeout`;
+- finished within the health timeout (`BUNSTATION_HEALTH_TIMEOUT_MS`, 15000 ms);
+- kept as `*.db` files inside `DATA_DIR`, the only writable path on systemd and
+  the only thing snapshots save.
+
+Rollback changes the release only and never touches data. Restore replaces the
+`*.db` files in the app data directory (production and staging) with the
+snapshot's, removes databases created since, and restarts the environments.
+Every production switch takes a `pre-production` snapshot first and every
+restore takes a `pre-restore` snapshot first. To recover from a bad migration,
+roll back the release and then restore the `pre-production` snapshot (restoring
+while the bad release is active would start it again and re-run its migration).
+Other files in `DATA_DIR`, such as uploads, are not in snapshots.
 
 ## Configuration
 

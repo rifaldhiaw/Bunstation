@@ -80,14 +80,21 @@ app.aot` → manifest + release row → activate → health check → rollback �
   (`deployments/:id/logs/stream`, `Last-Event-ID` resume, ends on terminal).
   One active deploy per app-env; newer queued supersedes; `recoverInterrupted`
   fails interrupted deploys.
-- **Staging vs production:** staging restarts in place on its port. Production is
+- **Staging vs production:** each environment runs with its own `DATA_DIR`
+  (`envDataDir` in `lib/paths.ts`: production `apps/<app>/data`, staging
+  `apps/<app>/data/staging`). Staging restarts in place on its port. Production is
   blue-green: `FrontDoor` (`deploy/frontdoor.ts`) listens on the environment
   port and proxies to the active colour port; deploy/promote/rollback/env change
   starts the idle colour, waits for health, flips, records `activeColor` +
   colour release ids, stops the old colour; failed health stops the new colour
   and keeps the old serving. `restoreFrontDoors()` in `createCore` resumes
   listeners for running production releases. Take a pre-production snapshot
-  before a production switch (fail the switch if snapshot fails).
+  before a production switch (fail the switch if snapshot fails). Apps own
+  their migrations: run them at startup before listening, and keep them
+  expand/contract (never drop/rename in the same deploy; the old colour serves
+  the same DB during the switch and rollback runs older code). Rollback only
+  swaps releases; only snapshot restore replaces DB files (roll back the
+  release first, then restore).
 - **Supervisors/units:** `LocalSupervisor` (dev child processes) and
   `SystemdSupervisor` (VPS). Staging/default unit
   `bunstation-app-<app>-<env>.service` + `apps/<app>/env/<env>.env`; production
@@ -124,10 +131,12 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
   apps behind the default runtime. Removal refuses the agent's runtime, default
   build runtime, releases referencing it, and units pointing at it
   (`RUNTIME_IN_USE`).
-- **Snapshots:** `VACUUM INTO` every `*.db` in `DATA_DIR` (reasons `manual`,
-  `pre-production`, `pre-restore`, `scheduled`) into `apps/<app>/snapshots/<id>/`
-  with `manifest.json`; last N kept. Restore saves `pre-restore`, stops
-  environments, replaces DB files (removing newer DBs), restarts. Drill opens
+- **Snapshots:** `VACUUM INTO` every `*.db` under the app data directory
+  (`apps/<app>/data`: production's `DATA_DIR` plus the `staging/` dir; reasons
+  `manual`, `pre-production`, `pre-restore`, `scheduled`) into
+  `apps/<app>/snapshots/<id>/` with `manifest.json`; last N kept. Restore saves
+  `pre-restore`, stops environments, replaces DB files (removing newer DBs in
+  either environment), restarts. Drill opens
   copies read-only, runs `PRAGMA integrity_check`, counts tables. Upload writes
   manifest + files via `StorageService`/`Bun.S3Client` to
   `BUNSTATION_S3_BUCKET` with prefix (`409 STORAGE_NOT_CONFIGURED` without
