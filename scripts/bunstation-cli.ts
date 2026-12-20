@@ -60,8 +60,11 @@ export interface ParsedArgs {
   noOpen: boolean;
   sha: string | null;
   ref: string | null;
+  release: string | null;
   wait: boolean;
 }
+
+export const DEFAULT_REPO = "rifaldhiaw/Bunstation";
 
 const USAGE = `Usage: bunstation <command> --host <user@vps> [options]
 
@@ -72,6 +75,7 @@ Commands:
   apps              List apps and their environment ports over SSH
   deploy <app>      Queue a staging deploy from a commit (needs --sha)
   logs <id>         Print stored deploy log lines
+  upgrade           Replace the agent on the VPS with a newer release
   backup            Back up the agent DB and app env files on the VPS
   backups           List the agent's own backups
   drill <app> <snapshot>   Check a snapshot with SQLite integrity_check
@@ -83,6 +87,7 @@ Options:
       --local-port <n> Local port for the dashboard tunnel (default 7777)
       --sha <40-hex>   Commit SHA to deploy
       --ref <ref>      Git ref for deploy (default refs/heads/<staging branch>)
+      --release <tag>  Release tag for upgrade (default: latest release)
       --wait           Wait for a deploy to finish (live or failed)
       --no-open        Do not open a browser for dashboard
   -h, --help           Show this help
@@ -100,6 +105,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     noOpen: false,
     sha: null,
     ref: null,
+    release: null,
     wait: false,
   };
   for (let index = 0; index < argv.length; index++) {
@@ -138,6 +144,8 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
         parsed.sha = value.trim().toLowerCase();
       } else if (name === "--ref") {
         parsed.ref = value;
+      } else if (name === "--release") {
+        parsed.release = value.trim();
       } else {
         throw new CliError(`Unknown option: ${name}`);
       }
@@ -210,6 +218,137 @@ export function apiCommand(
   ];
 }
 
+export interface UpgradeOptions {
+  repo?: string;
+  release?: string | null;
+}
+
+export function upgradeScript(options: UpgradeOptions = {}): string {
+  const repo = options.repo?.trim() || DEFAULT_REPO;
+  const release = options.release?.trim() ?? "";
+  const assetBase =
+    release === ""
+      ? `https://github.com/${repo}/releases/latest/download`
+      : `https://github.com/${repo}/releases/download/${encodeURIComponent(release)}`;
+  return `set -euo pipefail
+
+say() { printf '[bunstation] %s\\n' "$*"; }
+fail() { printf '[bunstation] %s\\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || fail "Run the upgrade as root (use --host root@<vps>)."
+[ "$(uname -s)" = "Linux" ] || fail "Bunstation runs on Linux with systemd."
+[ -d /run/systemd/system ] || fail "systemd is required (/run/systemd/system was not found)."
+for tool in systemctl curl sha256sum; do
+  command -v "$tool" >/dev/null 2>&1 || fail "$tool is required."
+done
+
+case "$(uname -m)" in
+  x86_64 | amd64) ARCH="x64" ;;
+  aarch64 | arm64) ARCH="arm64" ;;
+  *) fail "Unsupported CPU architecture: $(uname -m). Use x86_64 or aarch64." ;;
+esac
+
+INSTALL_DIR="/opt/bunstation"
+CONFIG_DIR="/etc/bunstation"
+AOT="$INSTALL_DIR/bunstation.aot"
+RELEASE=${shellQuote(release)}
+ASSET_BASE=${shellQuote(assetBase)}
+ASSET="bunstation-linux-$ARCH.aot"
+
+[ -f "$AOT" ] || fail "No Bunstation agent at $AOT. Install it first with scripts/install.sh."
+systemctl cat bunstation.service >/dev/null 2>&1 || fail "bunstation.service was not found. Install it first with scripts/install.sh."
+
+PORT=""
+TOKEN=""
+if [ -f "$CONFIG_DIR/agent.env" ]; then
+  PORT="$(grep '^BUNSTATION_PORT=' "$CONFIG_DIR/agent.env" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)"
+  TOKEN="$(grep '^BUNSTATION_GITHUB_TOKEN=' "$CONFIG_DIR/agent.env" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)"
+fi
+case "$PORT" in
+  '' | *[!0-9]*) PORT=7777 ;;
+esac
+
+health_version() {
+  curl -fsS "http://127.0.0.1:$PORT/api/v1/health" 2>/dev/null | sed -n 's/.*"version":"\\([^"]*\\)".*/\\1/p' | head -n 1 || true
+}
+
+download() {
+  if [ -n "$TOKEN" ]; then
+    curl -fsSL -H "authorization: Bearer $TOKEN" -o "$2" "$1"
+  else
+    curl -fsSL -o "$2" "$1"
+  fi
+}
+
+BEFORE="$(health_version)"
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+if [ -n "$RELEASE" ]; then
+  say "downloading Bunstation $RELEASE for linux-$ARCH"
+else
+  say "downloading the latest Bunstation release for linux-$ARCH"
+fi
+if ! download "$ASSET_BASE/$ASSET" "$WORKDIR/$ASSET"; then
+  fail "Could not download $ASSET_BASE/$ASSET. Publish a release tag first or pass --release <tag>."
+fi
+if download "$ASSET_BASE/SHA256SUMS" "$WORKDIR/SHA256SUMS" 2>/dev/null; then
+  line="$(grep " $ASSET\\$" "$WORKDIR/SHA256SUMS" || true)"
+  if [ -n "$line" ]; then
+    (cd "$WORKDIR" && printf '%s\\n' "$line" | sha256sum -c - >/dev/null) || fail "SHA256 checksum mismatch for $ASSET."
+    say "checksum verified"
+  else
+    say "warning: $ASSET is not listed in SHA256SUMS; skipping checksum"
+  fi
+else
+  say "warning: no SHA256SUMS in the release; skipping checksum"
+fi
+
+install -m 0644 "$WORKDIR/$ASSET" "$AOT.new"
+mv -f "$AOT.new" "$AOT"
+say "restarting bunstation.service"
+systemctl restart bunstation.service
+
+ready=""
+i=0
+while [ "$i" -lt 30 ]; do
+  if systemctl is-active --quiet bunstation.service && curl -fsS "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 0.5
+  i=$((i + 1))
+done
+if [ "$ready" != "1" ]; then
+  printf '[bunstation] bunstation.service did not come back. Recent log:\\n' >&2
+  journalctl -u bunstation.service -n 20 --no-pager >&2 || true
+  exit 1
+fi
+
+AFTER="$(health_version)"
+if [ -n "$BEFORE" ] && [ -n "$AFTER" ] && [ "$BEFORE" != "$AFTER" ]; then
+  say "upgraded Bunstation $BEFORE -> $AFTER"
+elif [ -n "$AFTER" ]; then
+  say "Bunstation $AFTER is running"
+else
+  say "Bunstation is running again"
+fi
+`;
+}
+
+export function upgradeCommand(
+  host: string,
+  sshPort: number | null,
+  script: string,
+): string[] {
+  return [
+    "ssh",
+    ...(sshPort === null ? [] : ["-p", String(sshPort)]),
+    host,
+    script,
+  ];
+}
+
 interface HealthPayload {
   ok?: boolean;
   name?: string;
@@ -243,6 +382,8 @@ export async function main(
         return await runDeployCommand(args, host, io);
       case "logs":
         return await runLogsCommand(args, host, io);
+      case "upgrade":
+        return await runUpgradeCommand(args, host, io);
       case "backup":
         return await runBackupCommand(args, host, io);
       case "backups":
@@ -480,6 +621,37 @@ async function runLogsCommand(
     return 0;
   }
   for (const line of body.lines) io.log(line);
+  return 0;
+}
+
+async function runUpgradeCommand(
+  args: ParsedArgs,
+  host: string,
+  io: CliIo,
+): Promise<number> {
+  const release = args.release;
+  if (release !== null && release.trim() === "") {
+    throw new CliError("--release needs a release tag, for example v0.2.0");
+  }
+  const repo = process.env.BUNSTATION_REPO?.trim() || DEFAULT_REPO;
+  const script = upgradeScript({ repo, release });
+  const result = await io.run(upgradeCommand(host, args.sshPort, script));
+  for (const line of result.stdout.split("\n")) {
+    if (line.trim() !== "") io.log(line);
+  }
+  if (result.code !== 0) {
+    const detail = (result.stderr || result.stdout).trim();
+    const hint =
+      result.code === 255 && args.sshPort === null
+        ? "\nIf SSH on the server is not on port 22, pass --ssh-port <n>."
+        : "";
+    throw new CliError(
+      `Upgrade failed on ${host} over SSH: ${
+        detail === "" ? `exit ${result.code}` : detail
+      }${hint}`,
+      1,
+    );
+  }
   return 0;
 }
 

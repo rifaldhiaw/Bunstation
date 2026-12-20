@@ -59,6 +59,21 @@ curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@<vps> b
 If SSH is not on port 22, add `-p <port>` to ssh; the installer prints the
 tunnel command with that port.
 
+Once installed, upgrade the agent from your machine with the local CLI instead
+of re-running the installer:
+
+```sh
+./bin/bunstation upgrade --host root@<vps>
+./bin/bunstation upgrade --host root@<vps> --release v0.2.0   # pin a release
+```
+
+It downloads `bunstation-linux-<arch>.aot` and `SHA256SUMS` from GitHub on
+the VPS, verifies the checksum, replaces
+`/opt/bunstation/bunstation.aot`, restarts `bunstation.service` and waits for
+`/api/v1/health` to answer. Apps, data, `/etc/bunstation/agent.env`, Bun and
+cloudflared are left as they are, and it works even when the old agent is not
+responding.
+
 This installs Bun 1.5.0 at `/opt/bun/versions/1.5.0/bun`, cloudflared,
 `/opt/bunstation/bunstation.aot`, `bunstation.service` and
 `/etc/bunstation/agent.env` (0600). Optional first-install variables:
@@ -80,6 +95,7 @@ authentication.
 ./bin/bunstation apps --host root@<vps>
 ./bin/bunstation deploy <app> --sha <40-hex> [--ref <ref>] [--wait] --host root@<vps>
 ./bin/bunstation logs <deployment-id> --host root@<vps>
+./bin/bunstation upgrade [--release <tag>] --host root@<vps>
 ./bin/bunstation drill <app> <snapshot-id> --host root@<vps>
 ./bin/bunstation upload <app> <snapshot-id> --host root@<vps>
 ./bin/bunstation backup --host root@<vps>
@@ -88,7 +104,8 @@ authentication.
 
 `BUNSTATION_HOST` replaces `--host`; `--ssh-port` adds `ssh -p` for servers
 whose SSH is not on port 22; `--local-port` moves the tunnel (default `7777`);
-`--no-open` skips the browser. Exit codes: `0` ok, `1` agent or SSH failure,
+`--no-open` skips the browser; `--release` pins the GitHub release for
+`upgrade` (default latest). Exit codes: `0` ok, `1` agent or SSH failure,
 `2` bad arguments.
 
 ## Development and usage
@@ -98,7 +115,7 @@ bun install
 bun run agent   # dashboard dev server (BUNSTATION_UI_DEV=1), HMR
 bun run build   # -> dist/bunstation.aot (agent + dashboard, ~3.8 MB)
 bun run start   # bun --aot-program-file dist/bunstation.aot
-bun test        # 144 tests across 26 files
+bun test        # 160 tests across 27 files
 bun check --no-script && bun lint && bun fmt --check
 bash -n scripts/install.sh
 ```
@@ -219,9 +236,9 @@ Snapshot upload: `BUNSTATION_S3_BUCKET`, `BUNSTATION_S3_ACCESS_KEY_ID`,
 `BUNSTATION_S3_SECRET_ACCESS_KEY`, `BUNSTATION_S3_ENDPOINT` (optional),
 `BUNSTATION_S3_REGION` (`auto`), `BUNSTATION_S3_PREFIX` (`bunstation`).
 
-Installer-only: `BUNSTATION_RELEASE`, `BUNSTATION_BUN_VERSION` (`1.5.0`),
-`BUNSTATION_REPO`. Package scripts do not shadow Bun's built-in `check`, `lint`,
-`fmt` or `compile`.
+Installer/upgrade: `BUNSTATION_RELEASE`, `BUNSTATION_BUN_VERSION` (`1.5.0`),
+`BUNSTATION_REPO` (also honored by `bunstation upgrade`). Package scripts do
+not shadow Bun's built-in `check`, `lint`, `fmt` or `compile`.
 
 ## Docs
 

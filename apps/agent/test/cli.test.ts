@@ -6,6 +6,7 @@ import {
   parseCliArgs,
   shellQuote,
   tunnelArgs,
+  upgradeScript,
   type CliIo,
   type TunnelHandle,
 } from "../../../scripts/bunstation-cli.ts";
@@ -100,6 +101,7 @@ describe("bunstation CLI arguments", () => {
       noOpen: true,
       sha: null,
       ref: null,
+      release: null,
       wait: false,
     });
     expect(parseCliArgs(["open", "-H", "root@vps"]).command).toBe("dashboard");
@@ -123,6 +125,10 @@ describe("bunstation CLI arguments", () => {
     expect(parseCliArgs(["status", "--host", "root@vps"]).host).toBe(
       "root@vps",
     );
+    expect(
+      parseCliArgs(["upgrade", "--host", "root@vps", "--release", "v0.2.0"])
+        .release,
+    ).toBe("v0.2.0");
   });
 
   test("rejects bad flags with a usage exit code", async () => {
@@ -633,6 +639,106 @@ describe("bunstation CLI commands", () => {
     );
     expect(missing.errors.join("\n")).toContain(
       "drill needs an app and snapshot id",
+    );
+  });
+
+  test("upgrade downloads the release over SSH, restarts the agent and reports versions", async () => {
+    const latest = createFakeIo({
+      run: () => ({
+        code: 0,
+        stdout:
+          "[bunstation] downloading the latest Bunstation release for linux-x64\n" +
+          "[bunstation] checksum verified\n" +
+          "[bunstation] restarting bunstation.service\n" +
+          "[bunstation] upgraded Bunstation 0.1.0 -> 0.2.0\n",
+        stderr: "",
+      }),
+    });
+    expect(await main(["upgrade", "--host", "root@vps"], latest.io)).toBe(0);
+    expect(latest.runs[0]!.argv.slice(0, 2)).toEqual(["ssh", "root@vps"]);
+    const script = latest.runs[0]!.argv[2]!;
+    expect(script).toContain(
+      "https://github.com/rifaldhiaw/Bunstation/releases/latest/download",
+    );
+    expect(script).toContain('ASSET="bunstation-linux-$ARCH.aot"');
+    expect(script).toContain("SHA256SUMS");
+    expect(script).toContain('INSTALL_DIR="/opt/bunstation"');
+    expect(script).toContain('AOT="$INSTALL_DIR/bunstation.aot"');
+    expect(script).toContain("systemctl restart bunstation.service");
+    expect(latest.logs).toContain(
+      "[bunstation] upgraded Bunstation 0.1.0 -> 0.2.0",
+    );
+
+    const pinned = createFakeIo({
+      run: () => ({
+        code: 0,
+        stdout: "[bunstation] Bunstation 0.2.0 is running\n",
+        stderr: "",
+      }),
+    });
+    expect(
+      await main(
+        [
+          "upgrade",
+          "--host",
+          "root@vps",
+          "--ssh-port",
+          "20142",
+          "--release",
+          "v0.2.0",
+        ],
+        pinned.io,
+      ),
+    ).toBe(0);
+    expect(pinned.runs[0]!.argv.slice(0, 4)).toEqual([
+      "ssh",
+      "-p",
+      "20142",
+      "root@vps",
+    ]);
+    expect(pinned.runs[0]!.argv[4]).toContain(
+      "https://github.com/rifaldhiaw/Bunstation/releases/download/v0.2.0",
+    );
+    expect(pinned.runs[0]!.argv[4]).toContain("RELEASE='v0.2.0'");
+    expect(pinned.logs).toContain("[bunstation] Bunstation 0.2.0 is running");
+
+    const failed = createFakeIo({
+      run: () => ({
+        code: 1,
+        stdout: "[bunstation] downloading the latest Bunstation release",
+        stderr:
+          "[bunstation] SHA256 checksum mismatch for bunstation-linux-x64.aot.",
+      }),
+    });
+    expect(await main(["upgrade", "--host", "root@vps"], failed.io)).toBe(1);
+    expect(failed.errors.join("\n")).toContain(
+      "Upgrade failed on root@vps over SSH: [bunstation] SHA256 checksum mismatch",
+    );
+
+    const sshFail = createFakeIo({
+      run: () => ({ code: 255, stdout: "", stderr: "ssh: connect refused" }),
+    });
+    expect(await main(["upgrade", "--host", "root@vps"], sshFail.io)).toBe(1);
+    expect(sshFail.errors.join("\n")).toContain("pass --ssh-port <n>");
+
+    const badRelease = createFakeIo();
+    expect(
+      await main(
+        ["upgrade", "--host", "root@vps", "--release", ""],
+        badRelease.io,
+      ),
+    ).toBe(2);
+    expect(badRelease.errors.join("\n")).toContain(
+      "--release needs a release tag",
+    );
+    expect(badRelease.runs).toHaveLength(0);
+
+    const custom = upgradeScript({
+      repo: "acme/bunstation-fork",
+      release: "v1.2.3",
+    });
+    expect(custom).toContain(
+      "https://github.com/acme/bunstation-fork/releases/download/v1.2.3",
     );
   });
 });
