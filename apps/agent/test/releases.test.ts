@@ -43,7 +43,6 @@ describe("ReleaseService.prune", () => {
     const all = Array.from({ length: 6 }, (_, index) =>
       createRelease(index + 1),
     );
-
     db.query(
       "UPDATE environments SET release_id = ? WHERE app_id = ? AND name = 'staging'",
     ).run(all[1]!.id, appId);
@@ -63,18 +62,26 @@ describe("ReleaseService.prune", () => {
       all[3]!.id,
       all[2]!.id,
     ]);
-
-    const remaining = releases.listByApp(appId).map((release) => release.id);
-    expect(remaining).toEqual([all[5]!.id, all[4]!.id, all[1]!.id, all[0]!.id]);
-
-    const queued = db
-      .query("SELECT release_id FROM deployments WHERE id = 'd-queued'")
-      .get() as { release_id: string | null };
-    expect(queued.release_id).toBe(all[0]!.id);
-    const live = db
-      .query("SELECT release_id FROM deployments WHERE id = 'd-live'")
-      .get() as { release_id: string | null };
-    expect(live.release_id).toBeNull();
+    expect(releases.listByApp(appId).map((release) => release.id)).toEqual([
+      all[5]!.id,
+      all[4]!.id,
+      all[1]!.id,
+      all[0]!.id,
+    ]);
+    expect(
+      (
+        db
+          .query("SELECT release_id FROM deployments WHERE id = 'd-queued'")
+          .get() as { release_id: string | null }
+      ).release_id,
+    ).toBe(all[0]!.id);
+    expect(
+      (
+        db
+          .query("SELECT release_id FROM deployments WHERE id = 'd-live'")
+          .get() as { release_id: string | null }
+      ).release_id,
+    ).toBeNull();
   });
 
   test("is a no-op under the limit and rejects bad retention", () => {
@@ -89,7 +96,6 @@ describe("ReleaseService.prune", () => {
       second.id,
       first.id,
     ]);
-
     expect(
       releases.prune(appId, { retain: 1 }).map((release) => release.id),
     ).toEqual([first.id]);

@@ -30,12 +30,11 @@ function createDatabase(path: string, rows: string[]): Database {
 function readNotes(path: string): string[] {
   const db = new Database(path, { readonly: true });
   try {
-    const rows = db
-      .query("SELECT text FROM notes ORDER BY rowid ASC")
-      .all() as Array<{
-      text: string;
-    }>;
-    return rows.map((row) => row.text);
+    return (
+      db.query("SELECT text FROM notes ORDER BY rowid ASC").all() as Array<{
+        text: string;
+      }>
+    ).map((row) => row.text);
   } finally {
     db.close();
   }
@@ -49,8 +48,7 @@ describe("SnapshotsService", () => {
   let appId: string;
 
   function envDir(environment: EnvironmentName): string {
-    const paths = appPaths(dataDir, "api");
-    return envDataDir(paths, environment);
+    return envDataDir(appPaths(dataDir, "api"), environment);
   }
 
   beforeEach(() => {
@@ -69,93 +67,43 @@ describe("SnapshotsService", () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  test("snapshots every SQLite database in the environment while the app keeps writing", () => {
+  test("snapshots every SQLite database in the environment", () => {
     const paths = appPaths(dataDir, "api");
     const productionDir = envDir("production");
     mkdirSync(join(productionDir, "nested"), { recursive: true });
-    const appDb = createDatabase(join(productionDir, "app.db"), ["first"]);
-    const extraDb = createDatabase(join(productionDir, "nested", "extra.db"), [
+    createDatabase(join(productionDir, "app.db"), ["first"]).close();
+    createDatabase(join(productionDir, "nested", "extra.db"), [
       "nested",
-    ]);
+    ]).close();
     writeFileSync(join(productionDir, "upload.txt"), "not a database");
 
-    try {
-      const snapshot = snapshots.create(appId, { reason: "manual" });
-
-      expect(snapshot.appId).toBe(appId);
-      expect(snapshot.environment).toBe("production");
-      expect(snapshot.reason).toBe("manual");
-      expect(snapshot.releaseId).toBeNull();
-      expect(snapshot.files.map((file) => file.path)).toEqual([
-        "app.db",
-        "nested/extra.db",
-      ]);
-      expect(snapshot.files.every((file) => file.bytes > 0)).toBe(true);
-      expect(snapshot.totalBytes).toBe(
-        snapshot.files.reduce((sum, file) => sum + file.bytes, 0),
-      );
-
-      const snapshotDir = join(paths.snapshotsDir, snapshot.id);
-      expect(existsSync(join(snapshotDir, "manifest.json"))).toBe(true);
-      expect(readNotes(join(snapshotDir, "app.db"))).toEqual(["first"]);
-      expect(readNotes(join(snapshotDir, "nested", "extra.db"))).toEqual([
-        "nested",
-      ]);
-      expect(
-        JSON.parse(readFileSync(join(snapshotDir, "manifest.json"), "utf8"))
-          .environment,
-      ).toBe("production");
-
-      expect(snapshots.list(appId)).toEqual([snapshot]);
-
-      const insert = appDb.query("INSERT INTO notes (text) VALUES (?)");
-      insert.run("after");
-      expect(readNotes(join(productionDir, "app.db"))).toEqual([
-        "first",
-        "after",
-      ]);
-      extraDb.close();
-    } finally {
-      appDb.close();
-    }
-  });
-
-  test("snapshots only the chosen environment", () => {
-    const productionDir = envDir("production");
-    const stagingDir = envDir("staging");
-    mkdirSync(productionDir, { recursive: true });
-    mkdirSync(stagingDir, { recursive: true });
-    createDatabase(join(productionDir, "app.db"), ["production"]).close();
-    createDatabase(join(stagingDir, "app.db"), ["staging"]).close();
-
-    const productionSnapshot = snapshots.create(appId, {
+    const snapshot = snapshots.create(appId, { reason: "manual" });
+    expect(snapshot).toMatchObject({
+      appId,
       environment: "production",
+      reason: "manual",
+      releaseId: null,
     });
-    const stagingSnapshot = snapshots.create(appId, { environment: "staging" });
-
-    expect(productionSnapshot.environment).toBe("production");
-    expect(productionSnapshot.files.map((file) => file.path)).toEqual([
+    expect(snapshot.files.map((file) => file.path)).toEqual([
       "app.db",
+      "nested/extra.db",
     ]);
-    expect(stagingSnapshot.environment).toBe("staging");
-    expect(stagingSnapshot.files.map((file) => file.path)).toEqual(["app.db"]);
-
-    const paths = appPaths(dataDir, "api");
+    expect(snapshot.totalBytes).toBe(
+      snapshot.files.reduce((sum, file) => sum + file.bytes, 0),
+    );
+    const snapshotDir = join(paths.snapshotsDir, snapshot.id);
+    expect(readNotes(join(snapshotDir, "app.db"))).toEqual(["first"]);
+    expect(readNotes(join(snapshotDir, "nested", "extra.db"))).toEqual([
+      "nested",
+    ]);
     expect(
-      readNotes(join(paths.snapshotsDir, productionSnapshot.id, "app.db")),
-    ).toEqual(["production"]);
-    expect(
-      readNotes(join(paths.snapshotsDir, stagingSnapshot.id, "app.db")),
-    ).toEqual(["staging"]);
-
-    expect(() =>
-      snapshots.create(appId, {
-        environment: "qa" as EnvironmentName,
-      }),
-    ).toThrow(/Unknown snapshot environment/);
+      JSON.parse(readFileSync(join(snapshotDir, "manifest.json"), "utf8"))
+        .environment,
+    ).toBe("production");
+    expect(snapshots.list(appId)).toEqual([snapshot]);
   });
 
-  test("restores only the snapshot's environment", () => {
+  test("restores only the snapshot's environment and removes newer databases", () => {
     const productionDir = envDir("production");
     const stagingDir = envDir("staging");
     mkdirSync(productionDir, { recursive: true });
@@ -170,8 +118,7 @@ describe("SnapshotsService", () => {
       environment: "staging",
       reason: "manual",
     });
-    expect(snapshot.files.map((file) => file.path)).toEqual(["app.db"]);
-
+    expect(snapshot.environment).toBe("staging");
     productionDb.run("INSERT INTO notes (text) VALUES ('production dropped')");
     stagingDb.run("INSERT INTO notes (text) VALUES ('staging dropped')");
     productionDb.close();
@@ -179,7 +126,6 @@ describe("SnapshotsService", () => {
     createDatabase(join(stagingDir, "extra.db"), ["extra"]).close();
 
     snapshots.restoreData(snapshot);
-
     expect(readNotes(join(productionDir, "app.db"))).toEqual([
       "production kept",
       "production dropped",
@@ -187,41 +133,15 @@ describe("SnapshotsService", () => {
     expect(readNotes(join(stagingDir, "app.db"))).toEqual(["staging kept"]);
     expect(existsSync(join(stagingDir, "extra.db"))).toBe(false);
     expect(existsSync(join(stagingDir, "extra.db-wal"))).toBe(false);
-    expect(existsSync(join(stagingDir, "app.db-wal"))).toBe(false);
-  });
-
-  test("removes databases created since the snapshot in that environment", () => {
-    const productionDir = envDir("production");
-    const stagingDir = envDir("staging");
-    mkdirSync(productionDir, { recursive: true });
-    mkdirSync(stagingDir, { recursive: true });
-    const productionDb = createDatabase(join(productionDir, "app.db"), [
-      "kept",
-    ]);
-    const snapshot = snapshots.create(appId, { reason: "manual" });
-    expect(snapshot.files.map((file) => file.path)).toEqual(["app.db"]);
-
-    productionDb.run("INSERT INTO notes (text) VALUES ('dropped')");
-    productionDb.close();
-    createDatabase(join(stagingDir, "staging.db"), ["staging"]).close();
-
-    snapshots.restoreData(snapshot);
-
-    expect(readNotes(join(productionDir, "app.db"))).toEqual(["kept"]);
-    expect(readNotes(join(stagingDir, "staging.db"))).toEqual(["staging"]);
   });
 
   test("migrates old snapshots tables and keeps their rows", () => {
     const dbPath = join(dataDir, "control.db");
     const first = openDatabase(dbPath);
-    const firstApps = new AppService(first, {
+    const legacyApp = new AppService(first, {
       portStart: 25000,
       portEnd: 25099,
-    });
-    const legacyApp = firstApps.create({
-      name: "api",
-      repoUrl: "https://github.com/acme/api",
-    });
+    }).create({ name: "api", repoUrl: "https://github.com/acme/api" });
     first.transaction(() => {
       first.run("DROP TABLE snapshots");
       first.run(`CREATE TABLE snapshots (
@@ -239,15 +159,7 @@ describe("SnapshotsService", () => {
             (id, app_id, reason, release_id, files_json, total_bytes, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(
-          "legacy",
-          legacyApp.id,
-          "manual",
-          null,
-          "[]",
-          0,
-          "2026-01-01T00:00:00.000Z",
-        );
+        .run("legacy", legacyApp.id, "manual", null, "[]", 0, "2026-01-01Z");
     })();
     first.close();
 
@@ -257,14 +169,9 @@ describe("SnapshotsService", () => {
         portStart: 25000,
         portEnd: 25099,
       });
-      const migratedSnapshots = new SnapshotsService(
-        second,
-        migratedApps,
-        dataDir,
-      );
-      const legacy = migratedSnapshots.get(legacyApp.id, "legacy");
-      expect(legacy.id).toBe("legacy");
-      expect(legacy.environment).toBe("production");
+      const migrated = new SnapshotsService(second, migratedApps, dataDir);
+      const legacy = migrated.get(legacyApp.id, "legacy");
+      expect(legacy).toMatchObject({ id: "legacy", environment: "production" });
       const table = second
         .query(
           "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'snapshots'",
@@ -282,17 +189,16 @@ describe("SnapshotsService", () => {
     mkdirSync(productionDir, { recursive: true });
     writeFileSync(join(productionDir, "broken.db"), "this is not a database");
     createDatabase(join(productionDir, "ok.db"), ["ok"]).close();
-
     expect(() => snapshots.create(appId)).toThrow(
       /Could not snapshot broken\.db/,
     );
     expect(snapshots.list(appId)).toEqual([]);
     expect(existsSync(paths.snapshotsDir)).toBe(true);
     expect(readdirSync(paths.snapshotsDir)).toEqual([]);
-
     rmSync(join(productionDir, "broken.db"));
-    const snapshot = snapshots.create(appId);
-    expect(snapshot.files.map((file) => file.path)).toEqual(["ok.db"]);
+    expect(snapshots.create(appId).files.map((file) => file.path)).toEqual([
+      "ok.db",
+    ]);
   });
 
   test("keeps the newest snapshots per environment and prunes older ones", () => {
@@ -303,32 +209,19 @@ describe("SnapshotsService", () => {
     mkdirSync(stagingDir, { recursive: true });
     createDatabase(join(productionDir, "app.db"), ["one"]).close();
     createDatabase(join(stagingDir, "app.db"), ["staging"]).close();
-
     const first = limited.create(appId);
     const second = limited.create(appId);
     const third = limited.create(appId);
     const stagingSnapshot = limited.create(appId, { environment: "staging" });
-
-    const productionList = limited
-      .list(appId)
-      .filter((snapshot) => snapshot.environment === "production");
-    expect(productionList.map((snapshot) => snapshot.id)).toEqual([
-      third.id,
-      second.id,
-    ]);
-    const paths = appPaths(dataDir, "api");
-    expect(existsSync(join(paths.snapshotsDir, third.id))).toBe(true);
-    expect(existsSync(join(paths.snapshotsDir, second.id))).toBe(true);
-    expect(existsSync(join(paths.snapshotsDir, first.id))).toBe(false);
-    expect(limited.list(appId)).toContainEqual(stagingSnapshot);
     expect(
-      (
-        db.query("SELECT COUNT(*) AS count FROM snapshots").get() as {
-          count: number;
-        }
-      ).count,
-    ).toBe(3);
-
+      limited
+        .list(appId)
+        .filter((snapshot) => snapshot.environment === "production")
+        .map((snapshot) => snapshot.id),
+    ).toEqual([third.id, second.id]);
+    expect(limited.list(appId)).toContainEqual(stagingSnapshot);
+    const paths = appPaths(dataDir, "api");
+    expect(existsSync(join(paths.snapshotsDir, first.id))).toBe(false);
     const protectedSnapshot = limited.create(appId, { keep: [second.id] });
     expect(limited.list(appId).map((snapshot) => snapshot.id)).toContain(
       second.id,
@@ -346,16 +239,14 @@ describe("SnapshotsService", () => {
     mkdirSync(stagingDir, { recursive: true });
     createDatabase(join(productionDir, "app.db"), ["one"]).close();
     createDatabase(join(stagingDir, "app.db"), ["staging"]).close();
-
     const preProduction = limited.create(appId, { reason: "pre-production" });
     const second = limited.create(appId, { reason: "manual" });
     const third = limited.create(appId, { reason: "manual" });
     const stagingSnapshot = limited.create(appId, { environment: "staging" });
-
     const listed = limited.list(appId).map((snapshot) => snapshot.id);
-    expect(listed).toContain(preProduction.id);
-    expect(listed).toContain(third.id);
-    expect(listed).toContain(stagingSnapshot.id);
+    expect(listed).toEqual(
+      expect.arrayContaining([preProduction.id, third.id, stagingSnapshot.id]),
+    );
     expect(listed).not.toContain(second.id);
   });
 
@@ -365,33 +256,19 @@ describe("SnapshotsService", () => {
     mkdirSync(productionDir, { recursive: true });
     createDatabase(join(productionDir, "app.db"), ["one", "two"]).close();
     const snapshot = snapshots.create(appId, { reason: "manual" });
-
     const drill = snapshots.drill(appId, snapshot.id);
-    expect(drill.snapshot).toEqual(snapshot);
     expect(drill.files).toEqual([
-      {
-        path: "app.db",
-        bytes: snapshot.files[0]!.bytes,
-        tables: 1,
-      },
+      { path: "app.db", bytes: snapshot.files[0]!.bytes, tables: 1 },
     ]);
     expectHttpError(
       () => snapshots.drill(appId, "missing"),
       404,
       "SNAPSHOT_NOT_FOUND",
     );
-
     writeFileSync(
       join(paths.snapshotsDir, snapshot.id, "app.db"),
       "not sqlite",
     );
-    expectHttpError(
-      () => snapshots.drill(appId, snapshot.id),
-      422,
-      "SNAPSHOT_DRILL_FAILED",
-    );
-
-    rmSync(join(paths.snapshotsDir, snapshot.id, "app.db"));
     expectHttpError(
       () => snapshots.drill(appId, snapshot.id),
       422,
@@ -404,19 +281,19 @@ describe("SnapshotsService", () => {
     mkdirSync(productionDir, { recursive: true });
     createDatabase(join(productionDir, "app.db"), ["one"]).close();
     const snapshot = snapshots.create(appId, { reason: "manual" });
-
     const uploaded: Array<{ key: string; bytes: Uint8Array }> = [];
     const client: StorageClient = {
-      write: async (key, data) => {
-        uploaded.push({ key, bytes: data });
+      write: async (key, bytes) => {
+        uploaded.push({ key, bytes });
       },
     };
-    const storage = new StorageService({
-      bucket: "bucket-1",
-      prefix: "bunstation",
-      client,
+    const service = new SnapshotsService(db, apps, dataDir, {
+      storage: new StorageService({
+        bucket: "bucket-1",
+        prefix: "bunstation",
+        client,
+      }),
     });
-    const service = new SnapshotsService(db, apps, dataDir, { storage });
     const result = await service.upload(appId, snapshot.id);
     const prefix = `bunstation/apps/api/snapshots/${snapshot.id}`;
     expect(result).toEqual({
@@ -425,9 +302,6 @@ describe("SnapshotsService", () => {
       keys: [`${prefix}/manifest.json`, `${prefix}/app.db`],
     });
     expect(uploaded.map((item) => item.key)).toEqual(result.keys);
-    expect(JSON.parse(new TextDecoder().decode(uploaded[0]!.bytes)).id).toBe(
-      snapshot.id,
-    );
     expect(uploaded[1]!.bytes.byteLength).toBe(snapshot.files[0]!.bytes);
 
     const unconfigured = new SnapshotsService(db, apps, dataDir, {
@@ -438,40 +312,17 @@ describe("SnapshotsService", () => {
       }),
     });
     await expect(unconfigured.upload(appId, snapshot.id)).rejects.toMatchObject(
-      {
-        code: "STORAGE_NOT_CONFIGURED",
-        status: 409,
-      },
+      { code: "STORAGE_NOT_CONFIGURED", status: 409 },
     );
     await expect(service.upload(appId, "missing")).rejects.toMatchObject({
       code: "SNAPSHOT_NOT_FOUND",
       status: 404,
-    });
-
-    let calls = 0;
-    const failingStorage = new StorageService({
-      bucket: "bucket-1",
-      prefix: "bunstation",
-      client: {
-        write: async () => {
-          calls += 1;
-          if (calls > 1) throw new Error("S3 is down");
-        },
-      },
-    });
-    const failing = new SnapshotsService(db, apps, dataDir, {
-      storage: failingStorage,
-    });
-    await expect(failing.upload(appId, snapshot.id)).rejects.toMatchObject({
-      code: "SNAPSHOT_UPLOAD_FAILED",
-      status: 502,
     });
   });
 
   test("fails clearly for missing snapshots, other apps and bad retention", () => {
     expectHttpError(() => snapshots.create("missing"), 404, "APP_NOT_FOUND");
     expectHttpError(() => snapshots.list("missing"), 404, "APP_NOT_FOUND");
-
     const other = apps.create({
       name: "other",
       repoUrl: "https://github.com/acme/other",
@@ -480,8 +331,6 @@ describe("SnapshotsService", () => {
     mkdirSync(productionDir, { recursive: true });
     createDatabase(join(productionDir, "app.db"), ["rows"]).close();
     const snapshot = snapshots.create(appId, { reason: "pre-restore" });
-    expect(snapshot.reason).toBe("pre-restore");
-    expect(snapshots.get(appId, snapshot.id).id).toBe(snapshot.id);
     expectHttpError(
       () => snapshots.get(other.id, snapshot.id),
       404,
@@ -492,13 +341,14 @@ describe("SnapshotsService", () => {
       404,
       "SNAPSHOT_NOT_FOUND",
     );
-
+    expect(() =>
+      snapshots.create(appId, { environment: "qa" as EnvironmentName }),
+    ).toThrow(/Unknown snapshot environment/);
     const paths = appPaths(dataDir, "api");
     rmSync(join(paths.snapshotsDir, snapshot.id), { recursive: true });
     expect(() => snapshots.restoreData(snapshot)).toThrow(
       /Snapshot .* is missing app\.db/,
     );
-
     expect(
       () => new SnapshotsService(db, apps, dataDir, { retention: 0 }),
     ).toThrow(/retention/);

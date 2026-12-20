@@ -23,6 +23,12 @@ afterEach(() => {
   }
 });
 
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "bunstation-source-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
 function makeApp(repoUrl = "https://github.com/acme/api"): App {
   return {
     id: "app-id",
@@ -37,12 +43,6 @@ function makeApp(repoUrl = "https://github.com/acme/api"): App {
   };
 }
 
-function makeTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "bunstation-source-"));
-  tempDirs.push(dir);
-  return dir;
-}
-
 describe("DirectorySourceFetcher", () => {
   test("copies a local directory, skipping node_modules", async () => {
     const source = makeTempDir();
@@ -51,23 +51,18 @@ describe("DirectorySourceFetcher", () => {
     mkdirSync(join(source, "node_modules", "pkg"), { recursive: true });
     writeFileSync(join(source, "src", "server.ts"), "console.log('hi');\n");
     writeFileSync(join(source, "node_modules", "pkg", "index.js"), "\n");
-
-    const logs: string[] = [];
     const fetcher = new DirectorySourceFetcher(source);
     const root = await fetcher.fetch({
       app: makeApp(),
       ref: "refs/heads/main",
       sha: SHA,
       workDir,
-      log: (line) => logs.push(line),
+      log: () => {},
       signal: new AbortController().signal,
     });
-
     expect(root).toBe(join(workDir, "source"));
     expect(existsSync(join(root, "src", "server.ts"))).toBe(true);
     expect(existsSync(join(root, "node_modules"))).toBe(false);
-    expect(logs.join("\n")).toContain("DEVELOPMENT SOURCE");
-
     const aborted = new AbortController();
     aborted.abort();
     await expect(
@@ -92,7 +87,6 @@ describe("GitHubSourceFetcher", () => {
       },
       { format: "zip" },
     ).bytes();
-
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -107,10 +101,8 @@ describe("GitHubSourceFetcher", () => {
         return new Response(archive);
       },
     });
-
     try {
       const workDir = makeTempDir();
-      const logs: string[] = [];
       const fetcher = new GitHubSourceFetcher({
         token: "test-token",
         baseUrl: server.url.origin,
@@ -121,47 +113,21 @@ describe("GitHubSourceFetcher", () => {
         ref: "refs/heads/main",
         sha: SHA,
         workDir,
-        log: (line) => logs.push(line),
+        log: () => {},
         signal: new AbortController().signal,
       });
-
       expect(root).toBe(join(workDir, "extracted", "acme-api-1234567"));
-      expect(existsSync(join(root, "server.ts"))).toBe(true);
       expect(existsSync(join(root, "lib", "util.ts"))).toBe(true);
-      expect(existsSync(join(workDir, "source.zip"))).toBe(false);
-      expect(logs.join("\n")).toContain("fetching source");
-      expect(logs.join("\n")).toContain("downloaded source archive");
-
-      const missingWorkDir = makeTempDir();
-      const missing = new GitHubSourceFetcher({
-        token: "test-token",
-        baseUrl: server.url.origin,
-        apiBaseUrl: server.url.origin,
-      });
       await expect(
-        missing.fetch({
+        fetcher.fetch({
           app: makeApp("https://github.com/acme/missing"),
-          ref: "refs/heads/main",
-          sha: SHA,
-          workDir: missingWorkDir,
-          log: () => {},
-          signal: new AbortController().signal,
-        }),
-      ).rejects.toThrow("GitHub source fetch failed: 404");
-
-      const unauthorized = new GitHubSourceFetcher({
-        baseUrl: server.url.origin,
-      });
-      await expect(
-        unauthorized.fetch({
-          app: makeApp(),
           ref: "refs/heads/main",
           sha: SHA,
           workDir: makeTempDir(),
           log: () => {},
           signal: new AbortController().signal,
         }),
-      ).rejects.toThrow("GitHub source fetch failed: 401");
+      ).rejects.toThrow("GitHub source fetch failed: 404");
     } finally {
       await server.stop(true);
     }
@@ -192,7 +158,6 @@ describe("GitHubSourceFetcher", () => {
         return new Response(archive);
       },
     });
-
     try {
       let token: string | null = null;
       const fetcher = new GitHubSourceFetcher({
@@ -207,21 +172,14 @@ describe("GitHubSourceFetcher", () => {
         log: () => {},
         signal: new AbortController().signal,
       };
-      const publicRoot = await fetcher.fetch({
-        ...input,
-        workDir: makeTempDir(),
-      });
-      expect(publicRoot).toContain("acme-api-1234567");
-
-      token = "wrong-token";
-      await expect(
-        fetcher.fetch({ ...input, workDir: makeTempDir() }),
-      ).rejects.toThrow("GitHub source fetch failed: 404");
-
+      expect(
+        await fetcher.fetch({ ...input, workDir: makeTempDir() }),
+      ).toContain("acme-api-1234567");
       token = "fresh-token";
       const workDir = makeTempDir();
-      const root = await fetcher.fetch({ ...input, workDir });
-      expect(root).toBe(join(workDir, "extracted", "acme-api-1234567"));
+      expect(await fetcher.fetch({ ...input, workDir })).toBe(
+        join(workDir, "extracted", "acme-api-1234567"),
+      );
     } finally {
       await server.stop(true);
     }

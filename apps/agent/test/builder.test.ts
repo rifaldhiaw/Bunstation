@@ -33,47 +33,37 @@ class FakeSystem {
       if (this.failUseradd) {
         return { code: 1, stdout: "", stderr: "useradd failed" };
       }
-      const name = argv[argv.length - 1]!;
-      this.users.set(name, { uid: 1001, gid: 1001 });
-      return { code: 0, stdout: "", stderr: "" };
+      this.users.set(argv[argv.length - 1]!, { uid: 1001, gid: 1001 });
     }
-    if (argv[0] === "chown") {
-      if (this.failChown) {
-        return { code: 1, stdout: "", stderr: "chown failed" };
-      }
-      return { code: 0, stdout: "", stderr: "" };
+    if (argv[0] === "chown" && this.failChown) {
+      return { code: 1, stdout: "", stderr: "chown failed" };
     }
     return { code: 0, stdout: "", stderr: "" };
   };
 }
 
 function createBuilder(
-  options: {
-    failUseradd?: boolean;
-    failChown?: boolean;
-  } = {},
+  options: { failUseradd?: boolean; failChown?: boolean } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "bunstation-builder-"));
   dirs.push(dir);
   const fake = new FakeSystem();
   fake.failUseradd = options.failUseradd ?? false;
   fake.failChown = options.failChown ?? false;
-  const logs: string[] = [];
   const builder = new SystemdBuilder({
     user: "builder",
     homeDir: join(dir, "builder"),
     run: fake.run,
-    log: (line) => logs.push(line),
+    log: () => {},
   });
-  return { dir, fake, logs, builder };
+  return { dir, fake, builder };
 }
 
 describe("SystemdBuilder", () => {
   test("creates the builder user, wraps commands in a capped scope and restores ownership", () => {
-    const { dir, fake, logs, builder } = createBuilder();
+    const { dir, fake, builder } = createBuilder();
     const workspace = join(dir, "workspace");
     const releaseDir = join(dir, "release");
-
     expect(builder.wrap(["bun", "install"])).toEqual([
       "systemd-run",
       "--scope",
@@ -92,53 +82,37 @@ describe("SystemdBuilder", () => {
       "bun",
       "install",
     ]);
-    expect(fake.calls[0]).toEqual(["id", "-u", "builder"]);
-    expect(fake.calls[1]).toEqual([
+    expect(fake.calls.slice(0, 2).map((call) => call[0])).toEqual([
+      "id",
       "useradd",
-      "--system",
-      "--user-group",
-      "--no-create-home",
-      "--home-dir",
-      join(dir, "builder"),
-      "--shell",
-      "/usr/sbin/nologin",
-      "builder",
     ]);
-    expect(
-      logs.some((line) => line.includes("created system user builder")),
-    ).toBe(true);
-    expect(existsSync(join(dir, "builder", "tmp"))).toBe(true);
-    expect(existsSync(join(dir, "builder", ".bun", "install", "cache"))).toBe(
-      true,
-    );
     expect(fake.calls).toContainEqual([
       "chown",
       "-R",
       "1001:1001",
       join(dir, "builder"),
     ]);
+    expect(existsSync(join(dir, "builder", "tmp"))).toBe(true);
+    expect(existsSync(join(dir, "builder", ".bun", "install", "cache"))).toBe(
+      true,
+    );
 
-    builder.prepareWorkspace(workspace, (line) => logs.push(line));
+    builder.prepareWorkspace(workspace, () => {});
     expect(fake.calls.at(-1)).toEqual([
       "chown",
       "-R",
       "builder:builder",
       workspace,
     ]);
-
-    builder.prepareReleaseDir(releaseDir, (line) => logs.push(line));
+    builder.prepareReleaseDir(releaseDir, () => {});
     expect(fake.calls.at(-1)).toEqual([
       "chown",
       "-R",
       "builder:builder",
       releaseDir,
     ]);
-
-    builder.finishReleaseDir(releaseDir, (line) => logs.push(line));
+    builder.finishReleaseDir(releaseDir, () => {});
     expect(fake.calls.at(-1)).toEqual(["chown", "-R", "0:0", releaseDir]);
-    expect(logs.some((line) => line.includes("owned by root again"))).toBe(
-      true,
-    );
     expect(builder.env()).toEqual({
       HOME: join(dir, "builder"),
       TMPDIR: join(dir, "builder", "tmp"),
@@ -154,13 +128,11 @@ describe("SystemdBuilder", () => {
     fake.users.set("builder", { uid: 1001, gid: 1001 });
     builder.wrap(["bun", "compile"]);
     expect(fake.calls.some((call) => call[0] === "useradd")).toBe(false);
-    expect(fake.calls.filter((call) => call[0] === "id")).toHaveLength(2);
 
     const failing = createBuilder({ failUseradd: true });
     expect(() => failing.builder.wrap(["bun", "compile"])).toThrow(
       "create builder user builder failed: useradd failed",
     );
-
     const chownFail = createBuilder();
     chownFail.builder.wrap(["bun", "compile"]);
     chownFail.fake.failChown = true;

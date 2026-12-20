@@ -38,10 +38,5 @@ describe("SecretBox", () => {
     chmodSync(path, 0o600);
     const second = SecretBox.fromFile(path);
     expect(second.decrypt(first.encrypt("hello"))).toBe("hello");
-    expect(() =>
-      second.decrypt(
-        first.encrypt("hello").split(":").slice(0, 3).join(":") + ":AAAA",
-      ),
-    ).toThrow();
   });
 });

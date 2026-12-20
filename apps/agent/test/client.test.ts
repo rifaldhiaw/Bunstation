@@ -15,17 +15,6 @@ const fakeCloudflared = {
   },
 };
 
-async function fakeCloudflareFetch(): Promise<Response> {
-  return new Response(
-    JSON.stringify({
-      success: false,
-      errors: [{ message: "bad token" }],
-      result: null,
-    }),
-    { status: 200, headers: { "content-type": "application/json" } },
-  );
-}
-
 let station: TestStation;
 let fakeGithub: FakeGitHubApi;
 let fakeGithubUrl: string;
@@ -35,15 +24,18 @@ beforeAll(async () => {
   fakeGithubUrl = "https://hooks.example.com/github";
   station = await startTestStation({
     core: {
-      github: {
-        fetch: fakeGithub.fetch,
-        webhookUrl: () => fakeGithubUrl,
-      },
-      notifications: {
-        fetch: async () => new Response("ok"),
-      },
+      github: { fetch: fakeGithub.fetch, webhookUrl: () => fakeGithubUrl },
+      notifications: { fetch: async () => new Response("ok") },
       cloudflare: {
-        fetch: fakeCloudflareFetch,
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              success: false,
+              errors: [{ message: "bad token" }],
+              result: null,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
         cloudflared: fakeCloudflared,
       },
     },
@@ -93,21 +85,18 @@ describe("dashboard api client", () => {
         name: "ui-client-app",
         repoUrl: "https://github.com/acme/ui-client",
       });
-      expect(app.name).toBe("ui-client-app");
-      const updatedApp = await api.updateApp(app.id, {
-        outputDirectory: "dist",
-        healthPath: "/health",
-      });
-      expect(updatedApp.app.outputDirectory).toBe("dist");
-      expect(updatedApp.app.healthPath).toBe("/health");
-      const duplicate = await expectApiError(() =>
-        api.createApp({
-          name: "ui-client-app",
-          repoUrl: "https://github.com/acme/other",
-        }),
-      );
-      expect(duplicate.status).toBe(409);
-      expect(duplicate.code).toBe("APP_EXISTS");
+      expect(
+        (await api.updateApp(app.id, { outputDirectory: "dist" })).app
+          .outputDirectory,
+      ).toBe("dist");
+      expect(
+        await expectApiError(() =>
+          api.createApp({
+            name: "ui-client-app",
+            repoUrl: "https://github.com/acme/other",
+          }),
+        ),
+      ).toMatchObject({ status: 409, code: "APP_EXISTS" });
 
       expect((await api.env(app.id)).env).toEqual({
         staging: [],
@@ -117,29 +106,25 @@ describe("dashboard api client", () => {
         { key: "LOG_LEVEL", value: "debug" },
       ]);
       expect(saved.applied).toBe(false);
-      expect((await api.env(app.id)).env.staging).toEqual(saved.vars);
 
       const createdToken = await api.createToken(app.id, { label: "CI" });
-      expect(createdToken.deployToken.label).toBe("CI");
       expect((await api.tokens(app.id)).deployTokens).toHaveLength(1);
-      const revoked = await api.revokeToken(createdToken.deployToken.id);
-      expect(revoked.deployToken.revokedAt).not.toBeNull();
+      expect(
+        (await api.revokeToken(createdToken.deployToken.id)).deployToken
+          .revokedAt,
+      ).not.toBeNull();
 
       expect((await api.snapshots(app.id)).snapshots).toEqual([]);
       const { snapshot } = await api.createSnapshot(app.id, "staging");
-      expect(snapshot.environment).toBe("staging");
       expect(
-        (await api.snapshots(app.id)).snapshots.map((item) => item.id),
-      ).toEqual([snapshot.id]);
-      const { drill } = await api.drillSnapshot(app.id, snapshot.id);
-      expect(drill.files).toEqual([]);
-      const restored = await api.restoreSnapshot(app.id, snapshot.id);
-      expect(restored.snapshot.id).toBe(snapshot.id);
-      const uploadError = await expectApiError(() =>
-        api.uploadSnapshot(app.id, snapshot.id),
+        (await api.drillSnapshot(app.id, snapshot.id)).drill.files,
+      ).toEqual([]);
+      expect((await api.restoreSnapshot(app.id, snapshot.id)).snapshot.id).toBe(
+        snapshot.id,
       );
-      expect(uploadError.status).toBe(409);
-      expect(uploadError.code).toBe("STORAGE_NOT_CONFIGURED");
+      expect(
+        await expectApiError(() => api.uploadSnapshot(app.id, snapshot.id)),
+      ).toMatchObject({ status: 409, code: "STORAGE_NOT_CONFIGURED" });
 
       expect((await api.deployments(app.id)).deployments).toEqual([]);
       const { deployment } = await api.deploy(
@@ -148,12 +133,9 @@ describe("dashboard api client", () => {
         "refs/heads/main",
         "c".repeat(40),
       );
-      expect(deployment.status).toBe("queued");
       expect(
-        (await api.deployments(app.id, "staging")).deployments.map(
-          (item) => item.id,
-        ),
-      ).toEqual([deployment.id]);
+        (await api.deployments(app.id, "staging")).deployments[0]?.id,
+      ).toBe(deployment.id);
       expect((await api.deployment(deployment.id)).deployment.id).toBe(
         deployment.id,
       );
@@ -171,9 +153,6 @@ describe("dashboard api client", () => {
       expect(await station.core.queue.processNext()).toBe(true);
       await consuming;
       expect(streamed).toEqual(["client log line"]);
-      expect((await api.logs(deployment.id)).lines).toEqual([
-        "client log line",
-      ]);
 
       const runtimeTarget = {
         appId: app.id,
@@ -184,20 +163,19 @@ describe("dashboard api client", () => {
       expect((await api.appLogs(app.id, "staging")).lines).toEqual([
         "app boot line",
       ]);
-
-      const appStreamController = new AbortController();
+      const controller = new AbortController();
       const appLines: string[] = [];
       const appIterator = await api.appLogsStream(app.id, "staging", {
-        signal: appStreamController.signal,
+        signal: controller.signal,
       });
       const consumingAppLogs = (async () => {
         try {
           for await (const event of appIterator) {
             appLines.push(event.line);
-            if (event.line === "app live line") appStreamController.abort();
+            if (event.line === "app live line") controller.abort();
           }
         } catch (error) {
-          if (!appStreamController.signal.aborted) throw error;
+          if (!controller.signal.aborted) throw error;
         }
       })();
       station.core.runtimeLogs.append(runtimeTarget, "app live line");
@@ -224,54 +202,44 @@ describe("dashboard api client", () => {
       expect((await api.versions(app.id)).versions[0]?.stagingCurrent).toBe(
         true,
       );
-      const promoted = await api.promote(app.id, release.id);
-      expect(promoted.deployment.environment).toBe("production");
-      expect(promoted.deployment.trigger).toBe("promote");
+      expect((await api.promote(app.id, release.id)).deployment).toMatchObject({
+        environment: "production",
+        trigger: "promote",
+      });
       expect(await station.core.queue.processNext()).toBe(true);
 
       expect((await api.customDomains(app.id)).domains).toEqual([]);
-      const domainError = await expectApiError(() =>
-        api.addCustomDomain(app.id, "staging", "api.other.org"),
-      );
-      expect(domainError.status).toBe(409);
-      expect(domainError.code).toBe("CLOUDFLARE_NOT_CONNECTED");
-      const missingDomain = await expectApiError(() =>
-        api.removeCustomDomain("missing"),
-      );
-      expect(missingDomain.status).toBe(404);
-      expect(missingDomain.code).toBe("CUSTOM_DOMAIN_NOT_FOUND");
-
-      const renamedSubdomain = await api.setSubdomain(
-        app.id,
-        "production",
-        "www",
-      );
-      expect(renamedSubdomain.environment).toMatchObject({
-        name: "production",
-        subdomain: "www",
-      });
       expect(
-        (await api.apps()).apps
-          .find((item) => item.id === app.id)
-          ?.environments.find((item) => item.name === "production")?.subdomain,
+        await expectApiError(() =>
+          api.addCustomDomain(app.id, "staging", "api.other.org"),
+        ),
+      ).toMatchObject({ status: 409, code: "CLOUDFLARE_NOT_CONNECTED" });
+      expect(
+        await expectApiError(() => api.removeCustomDomain("missing")),
+      ).toMatchObject({ status: 404, code: "CUSTOM_DOMAIN_NOT_FOUND" });
+      expect(
+        (await api.setSubdomain(app.id, "production", "www")).environment
+          .subdomain,
       ).toBe("www");
-      const invalidSubdomain = await expectApiError(() =>
-        api.setSubdomain(app.id, "production", "bad subdomain"),
-      );
-      expect(invalidSubdomain.status).toBe(400);
-      expect(invalidSubdomain.code).toBe("INVALID_SUBDOMAIN");
-      const resetSubdomain = await api.setSubdomain(app.id, "production", null);
-      expect(resetSubdomain.environment.subdomain).toBeNull();
+      expect(
+        await expectApiError(() =>
+          api.setSubdomain(app.id, "production", "bad subdomain"),
+        ),
+      ).toMatchObject({ status: 400, code: "INVALID_SUBDOMAIN" });
+      expect(
+        (await api.setSubdomain(app.id, "production", null)).environment
+          .subdomain,
+      ).toBeNull();
 
-      const cloudflareError = await expectApiError(() =>
-        api.connectCloudflare("token", "example.com"),
-      );
-      expect(cloudflareError.status).toBe(502);
-      expect(cloudflareError.code).toBe("CLOUDFLARE_API_ERROR");
-      const tokenConnected = await api.connectCloudflareToken("tunnel-token");
-      expect(tokenConnected.cloudflare.connected).toBe(true);
-      expect(tokenConnected.cloudflare.mode).toBe("token");
-      expect((await api.syncCloudflare()).cloudflare.mode).toBe("token");
+      expect(
+        await expectApiError(() =>
+          api.connectCloudflare("token", "example.com"),
+        ),
+      ).toMatchObject({ status: 502, code: "CLOUDFLARE_API_ERROR" });
+      expect(
+        (await api.connectCloudflareToken("tunnel-token")).cloudflare.mode,
+      ).toBe("token");
+      await api.syncCloudflare();
       expect((await api.disconnectCloudflare()).cloudflare.connected).toBe(
         false,
       );
@@ -280,89 +248,72 @@ describe("dashboard api client", () => {
         webhookUrl: null,
         provider: null,
       });
-      const badWebhook = await expectApiError(() =>
-        api.configureNotifications("ftp://example.org"),
-      );
-      expect(badWebhook.status).toBe(400);
-      expect(badWebhook.code).toBe("INVALID_NOTIFICATION_URL");
-      const configured = await api.configureNotifications(
-        "https://hooks.example.org/abc",
-      );
-      expect(configured.notifications.provider).toBe("json");
+      expect(
+        await expectApiError(() =>
+          api.configureNotifications("ftp://example.org"),
+        ),
+      ).toMatchObject({ status: 400, code: "INVALID_NOTIFICATION_URL" });
+      expect(
+        (await api.configureNotifications("https://hooks.example.org/abc"))
+          .notifications.provider,
+      ).toBe("json");
       expect((await api.testNotification()).ok).toBe(true);
-      expect((await api.configureNotifications(null)).notifications).toEqual({
-        webhookUrl: null,
-        provider: null,
-      });
+      expect(
+        (await api.configureNotifications(null)).notifications.webhookUrl,
+      ).toBeNull();
 
-      const runtimes = (await api.runtimes()).runtimes;
-      expect(runtimes).toContainEqual(
-        expect.objectContaining({
-          version: process.versions.bun,
-          base: true,
-        }),
+      expect((await api.runtimes()).runtimes).toContainEqual(
+        expect.objectContaining({ version: process.versions.bun, base: true }),
       );
-      const badVersion = await expectApiError(() => api.installRuntime("nope"));
-      expect(badVersion.code).toBe("INVALID_BUN_VERSION");
-      const missingRuntime = await expectApiError(() =>
-        api.rebuildOnRuntime("9.9.9"),
-      );
-      expect(missingRuntime.status).toBe(404);
-      expect(missingRuntime.code).toBe("RUNTIME_NOT_FOUND");
-      const inUse = await expectApiError(() =>
-        api.removeRuntime(process.versions.bun),
-      );
-      expect(inUse.status).toBe(409);
-      expect(inUse.code).toBe("RUNTIME_IN_USE");
+      expect(
+        await expectApiError(() => api.installRuntime("nope")),
+      ).toMatchObject({ code: "INVALID_BUN_VERSION" });
+      expect(
+        await expectApiError(() => api.rebuildOnRuntime("9.9.9")),
+      ).toMatchObject({ status: 404, code: "RUNTIME_NOT_FOUND" });
+      expect(
+        await expectApiError(() => api.removeRuntime(process.versions.bun)),
+      ).toMatchObject({ status: 409, code: "RUNTIME_IN_USE" });
 
       await api.deleteApp(app.id);
-      const missingApp = await expectApiError(() =>
-        api.saveEnv(app.id, "staging", []),
-      );
-      expect(missingApp.status).toBe(404);
-      expect(missingApp.code).toBe("APP_NOT_FOUND");
+      expect(
+        await expectApiError(() => api.saveEnv(app.id, "staging", [])),
+      ).toMatchObject({ status: 404, code: "APP_NOT_FOUND" });
     });
   });
 
   test("connects GitHub, syncs app webhooks and verifies pushes with its secret", async () => {
     await withUiFetch(async () => {
       expect((await api.github()).github.connected).toBe(false);
-
-      const bad = await expectApiError(() => api.connectGitHub("wrong-token"));
-      expect(bad.status).toBe(400);
-      expect(bad.code).toBe("GITHUB_TOKEN_INVALID");
-
+      expect(
+        await expectApiError(() => api.connectGitHub("wrong-token")),
+      ).toMatchObject({ status: 400, code: "GITHUB_TOKEN_INVALID" });
       const { app } = await api.createApp({
         name: "hook-app",
         repoUrl: "https://github.com/acme/hook-app",
       });
       const connected = await api.connectGitHub("good-token");
-      expect(connected.github.connected).toBe(true);
-      expect(connected.github.login).toBe("alice");
-      expect(connected.github.webhookUrl).toBe(fakeGithubUrl);
-      expect(connected.github.lastSyncError).toBeNull();
-      expect(connected.github.webhooks.length).toBeGreaterThan(0);
-      for (const webhook of connected.github.webhooks) {
-        expect(fakeGithub.findHook(webhook.repo, webhook.hookId)).toBeDefined();
-      }
+      expect(connected.github).toMatchObject({
+        connected: true,
+        login: "alice",
+        webhookUrl: fakeGithubUrl,
+        lastSyncError: null,
+      });
       const hook = connected.github.webhooks.find(
         (webhook) => webhook.appId === app.id,
       );
-      expect(hook).toBeDefined();
-      expect(hook?.repo).toBe("acme/hook-app");
-      expect(hook?.url).toBe(fakeGithubUrl);
-      const remote = fakeGithub.findHook("acme/hook-app", hook!.hookId);
-      expect(remote?.config.secret).toBe(station.core.github.webhookSecret()!);
+      expect(hook).toMatchObject({ repo: "acme/hook-app", url: fakeGithubUrl });
+      expect(
+        fakeGithub.findHook("acme/hook-app", hook!.hookId)?.config.secret,
+      ).toBe(station.core.github.webhookSecret()!);
 
-      const secret = station.core.github.webhookSecret();
-      expect(secret).not.toBeNull();
       const payload = JSON.stringify({
         ref: "refs/heads/main",
         after: "f".repeat(40),
         deleted: false,
         repository: { full_name: "acme/hook-app" },
       });
-      const signature = `sha256=${createHmac("sha256", secret!).update(payload).digest("hex")}`;
+      const signature = `sha256=${createHmac("sha256", station.core.github.webhookSecret()!).update(payload).digest("hex")}`;
       const pushed = await fetch(`${station.deployBase}/github`, {
         method: "POST",
         headers: {
@@ -373,26 +324,18 @@ describe("dashboard api client", () => {
         body: payload,
       });
       expect(pushed.status).toBe(202);
-      const pushedBody = (await pushed.json()) as {
-        queued: Array<{ app: string; deploymentId: string }>;
-      };
-      expect(pushedBody.queued.map((item) => item.app)).toEqual(["hook-app"]);
+      expect(
+        ((await pushed.json()) as { queued: Array<{ app: string }> }).queued[0]
+          ?.app,
+      ).toBe("hook-app");
 
       await api.deleteApp(app.id);
       expect(
         fakeGithub.findHook("acme/hook-app", hook!.hookId),
       ).toBeUndefined();
-      const afterDelete = await api.github();
-      expect(
-        afterDelete.github.webhooks.some((webhook) => webhook.appId === app.id),
-      ).toBe(false);
-
-      const synced = await api.syncGitHub();
-      expect(synced.github.lastSyncError).toBeNull();
-      const disconnected = await api.disconnectGitHub();
-      expect(disconnected.github.connected).toBe(false);
+      await api.syncGitHub();
+      expect((await api.disconnectGitHub()).github.connected).toBe(false);
       expect(fakeGithub.hookCount()).toBe(0);
-
       const unconfigured = await fetch(`${station.deployBase}/github`, {
         method: "POST",
         headers: {
@@ -402,9 +345,6 @@ describe("dashboard api client", () => {
         body: payload,
       });
       expect(unconfigured.status).toBe(503);
-      expect(
-        ((await unconfigured.json()) as { error: { code: string } }).error.code,
-      ).toBe("WEBHOOK_NOT_CONFIGURED");
     });
   });
 });

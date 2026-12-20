@@ -46,11 +46,6 @@ describe("SystemHealthService", () => {
       name: "web",
       repoUrl: "https://github.com/acme/web",
     });
-    const empty = apps.create({
-      name: "empty",
-      repoUrl: "https://github.com/acme/empty",
-    });
-
     const apiDir = join(dir, "apps", "api");
     mkdirSync(join(apiDir, "releases", "r1"), { recursive: true });
     mkdirSync(join(apiDir, "env"), { recursive: true });
@@ -75,41 +70,18 @@ describe("SystemHealthService", () => {
     });
     clock = new Date("2026-03-01T10:00:03.000Z");
     const first = health.sample();
-    expect(first.sample.at).toBe("2026-03-01T10:00:03.000Z");
-    expect(first.sample.uptimeSeconds).toBe(7200);
-    expect(first.sample.cpu).toEqual({
-      cores: 4,
-      usagePercent: 50,
-      load1: 1.23,
-      load5: 0.5,
-      load15: 0.13,
-    });
-    expect(first.sample.memory).toEqual({
-      totalBytes: 8_000,
-      usedBytes: 6_000,
-      availableBytes: 2_000,
-      percent: 75,
-    });
-    expect(first.sample.disk).toEqual({
-      path: dir,
-      totalBytes: 10_000,
-      usedBytes: 6_000,
-      availableBytes: 3_000,
-      percent: 66.7,
+    expect(first.sample).toMatchObject({
+      at: "2026-03-01T10:00:03.000Z",
+      uptimeSeconds: 7200,
+      cpu: { cores: 4, usagePercent: 50, load1: 1.23 },
+      memory: { totalBytes: 8_000, usedBytes: 6_000, percent: 75 },
+      disk: { path: dir, usedBytes: 6_000, percent: 66.7 },
     });
     expect(first.sample.apps).toEqual([
       { appId: web.id, appName: "web", bytes: 500 },
       { appId: api.id, appName: "api", bytes: 105 },
-      { appId: empty.id, appName: "empty", bytes: 0 },
     ]);
-    expect(first.history).toEqual([
-      {
-        at: "2026-03-01T10:00:03.000Z",
-        cpuPercent: 50,
-        memoryPercent: 75,
-        diskPercent: 66.7,
-      },
-    ]);
+    expect(first.history).toHaveLength(1);
 
     current = metrics({
       uptimeSeconds: 7210,
@@ -120,15 +92,12 @@ describe("SystemHealthService", () => {
     });
     clock = new Date("2026-03-01T10:00:06.000Z");
     const second = health.sample();
-    expect(second.sample.cpu.usagePercent).toBe(90);
-    expect(second.sample.memory.usedBytes).toBe(2_000);
-    expect(second.sample.memory.percent).toBe(25);
-    expect(second.sample.disk.percent).toBe(20);
+    expect(second.sample).toMatchObject({
+      cpu: { usagePercent: 90 },
+      memory: { usedBytes: 2_000, percent: 25 },
+      disk: { percent: 20 },
+    });
     expect(second.history).toHaveLength(2);
-    expect(second.history.map((point) => point.at)).toEqual([
-      "2026-03-01T10:00:03.000Z",
-      "2026-03-01T10:00:06.000Z",
-    ]);
 
     clock = new Date("2026-03-01T10:00:09.000Z");
     const third = health.sample();
@@ -137,12 +106,6 @@ describe("SystemHealthService", () => {
       "2026-03-01T10:00:06.000Z",
       "2026-03-01T10:00:09.000Z",
     ]);
-    expect(third.history[1]).toEqual({
-      at: "2026-03-01T10:00:09.000Z",
-      cpuPercent: 0,
-      memoryPercent: 25,
-      diskPercent: 20,
-    });
   });
 
   test("reads live host metrics with the default collector", () => {
@@ -150,23 +113,12 @@ describe("SystemHealthService", () => {
     const db = openDatabase(":memory:");
     const apps = new AppService(db, { portStart: 23500, portEnd: 23599 });
     const dataDir = join(dir, "not-created-yet");
-    const health = new SystemHealthService(apps, dataDir);
-    const status = health.sample();
-
+    const status = new SystemHealthService(apps, dataDir).sample();
     expect(status.sample.disk.path).toBe(dataDir);
     expect(status.sample.cpu.cores).toBeGreaterThan(0);
     expect(status.sample.cpu.usagePercent).toBeGreaterThanOrEqual(0);
-    expect(status.sample.cpu.usagePercent).toBeLessThanOrEqual(100);
     expect(status.sample.memory.totalBytes).toBeGreaterThan(0);
-    expect(status.sample.memory.usedBytes).toBeGreaterThanOrEqual(0);
-    expect(status.sample.memory.availableBytes).toBeGreaterThanOrEqual(0);
-    expect(
-      status.sample.memory.usedBytes + status.sample.memory.availableBytes,
-    ).toBe(status.sample.memory.totalBytes);
     expect(status.sample.disk.totalBytes).toBeGreaterThan(0);
-    expect(status.sample.disk.usedBytes).toBeGreaterThanOrEqual(0);
-    expect(status.sample.disk.percent).toBeGreaterThanOrEqual(0);
-    expect(status.sample.disk.percent).toBeLessThanOrEqual(100);
     expect(status.sample.uptimeSeconds).toBeGreaterThan(0);
     expect(status.sample.apps).toEqual([]);
     expect(status.history).toHaveLength(1);

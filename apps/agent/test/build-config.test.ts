@@ -19,7 +19,7 @@ function makeRoot(): string {
 }
 
 describe("resolveEntry", () => {
-  test("detects a common entry or an explicit one", () => {
+  test("detects entries and handles static output directories", () => {
     const root = makeRoot();
     writeFileSync(join(root, "server.ts"), "console.log('hi');\n");
     expect(resolveEntry(root, null)).toBe("server.ts");
@@ -31,12 +31,10 @@ describe("resolveEntry", () => {
     expect(() => resolveEntry(root, "bin/missing.ts")).toThrow(
       "Entry 'bin/missing.ts' was not found",
     );
-  });
 
-  test("returns null for an output directory when no entry file exists", () => {
-    const root = makeRoot();
-    writeFileSync(join(root, "index.html"), "<!doctype html>\n");
-    expect(resolveEntry(root, null, "dist")).toBeNull();
+    const staticRoot = makeRoot();
+    writeFileSync(join(staticRoot, "index.html"), "<!doctype html>\n");
+    expect(resolveEntry(staticRoot, null, "dist")).toBeNull();
 
     const empty = makeRoot();
     writeFileSync(

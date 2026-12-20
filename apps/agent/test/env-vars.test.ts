@@ -59,8 +59,8 @@ describe("EnvVarsService", () => {
     const production = envs.replace(appId, "production", {
       vars: [{ key: "API_KEY", value: "prod" }],
     });
-    expect(production).toEqual([{ key: "API_KEY", value: "prod" }]);
     expect(envs.listFor(appId, "staging")).toEqual(saved);
+    expect(envs.listFor(appId, "production")).toEqual(production);
 
     envs.replace(appId, "staging", {
       vars: [{ key: "LOG_LEVEL", value: "debug" }],
@@ -68,11 +68,9 @@ describe("EnvVarsService", () => {
     expect(envs.listFor(appId, "staging")).toEqual([
       { key: "LOG_LEVEL", value: "debug" },
     ]);
-    expect(envs.listFor(appId, "production")).toEqual(production);
 
     envs.replace(appId, "staging", { vars: [] });
     expect(envs.listFor(appId, "staging")).toEqual([]);
-
     apps.delete(appId);
     expect(
       (

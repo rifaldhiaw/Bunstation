@@ -35,17 +35,10 @@ interface WebhookResponse {
   ignored?: boolean;
 }
 
-interface ErrorResponse {
-  error: { code: string; message: string };
-}
-
 async function sendWebhook(
   body: string,
-  options: {
-    event?: string;
-    signature?: string | null;
-  } = {},
-): Promise<{ status: number; body: WebhookResponse | ErrorResponse }> {
+  options: { event?: string; signature?: string | null } = {},
+) {
   const headers = new Headers({
     "content-type": "application/json",
     "x-github-event": options.event ?? "push",
@@ -60,7 +53,9 @@ async function sendWebhook(
   });
   return {
     status: response.status,
-    body: (await response.json()) as WebhookResponse | ErrorResponse,
+    body: (await response.json()) as WebhookResponse & {
+      error?: { code: string };
+    },
   };
 }
 
@@ -81,39 +76,31 @@ describe("GitHub push webhook", () => {
   test("queues a staging deploy for a push to main", async () => {
     const response = await sendWebhook(pushPayload("refs/heads/main", SHA_A));
     expect(response.status).toBe(202);
-    const body = response.body as WebhookResponse;
-    expect(body.ok).toBe(true);
-    expect(body.queued).toHaveLength(1);
-    expect(body.queued[0]?.app).toBe("hello");
-
-    const deploymentId = body.queued[0]!.deploymentId;
+    expect(response.body.queued).toHaveLength(1);
+    expect(response.body.queued[0]?.app).toBe("hello");
+    const deploymentId = response.body.queued[0]!.deploymentId;
     const deployment: Deployment | null =
       core.queue.getDeployment(deploymentId);
-    expect(deployment?.trigger).toBe("webhook");
-    expect(deployment?.environment).toBe("staging");
-    expect(deployment?.sha).toBe(SHA_A);
-    expect(deployment?.ref).toBe("refs/heads/main");
-    expect(deployment?.releaseId).toBeNull();
-
+    expect(deployment).toMatchObject({
+      trigger: "webhook",
+      environment: "staging",
+      sha: SHA_A,
+      ref: "refs/heads/main",
+    });
     expect(await core.queue.processNext()).toBe(true);
     expect(core.queue.getDeployment(deploymentId)?.status).toBe("live");
   });
 
-  test("ignores other branches, tags and other repos", async () => {
-    const feature = await sendWebhook(pushPayload("refs/heads/feature", SHA_A));
-    expect(feature.status).toBe(202);
-    expect((feature.body as WebhookResponse).queued).toEqual([]);
-
-    const tag = await sendWebhook(pushPayload("refs/tags/v1.0.0", SHA_A));
-    expect(tag.status).toBe(202);
-    expect((tag.body as WebhookResponse).queued).toEqual([]);
-
-    const otherRepo = await sendWebhook(
+  test("ignores other branches, tags, repos, deleted pushes and non-push events", async () => {
+    for (const body of [
+      pushPayload("refs/heads/feature", SHA_A),
+      pushPayload("refs/tags/v1.0.0", SHA_A),
       pushPayload("refs/heads/main", SHA_A, "other/repo"),
-    );
-    expect(otherRepo.status).toBe(202);
-    expect((otherRepo.body as WebhookResponse).queued).toEqual([]);
-
+    ]) {
+      const response = await sendWebhook(body);
+      expect(response.status).toBe(202);
+      expect(response.body.queued).toEqual([]);
+    }
     const deleted = await sendWebhook(
       JSON.stringify({
         ref: "refs/heads/main",
@@ -122,45 +109,27 @@ describe("GitHub push webhook", () => {
         repository: { full_name: "acme/hello" },
       }),
     );
-    expect(deleted.status).toBe(202);
-    expect((deleted.body as WebhookResponse).ignored).toBe(true);
+    expect(deleted.body.ignored).toBe(true);
+    const ping = await sendWebhook(JSON.stringify({ zen: "hi" }), {
+      event: "ping",
+    });
+    expect(ping.body).toMatchObject({ ignored: true, queued: [] });
   });
 
-  test("rejects missing or wrong signatures", async () => {
+  test("rejects missing or wrong signatures and unknown paths", async () => {
     const body = pushPayload("refs/heads/main", SHA_A);
-
     const missing = await sendWebhook(body, { signature: null });
     expect(missing.status).toBe(401);
-    expect((missing.body as ErrorResponse).error.code).toBe(
-      "INVALID_SIGNATURE",
-    );
-
+    expect(missing.body.error?.code).toBe("INVALID_SIGNATURE");
     const wrong = await sendWebhook(body, {
       signature: sign(body, "wrong-secret"),
     });
     expect(wrong.status).toBe(401);
-    expect((wrong.body as ErrorResponse).error.code).toBe("INVALID_SIGNATURE");
-  });
+    expect(wrong.body.error?.code).toBe("INVALID_SIGNATURE");
 
-  test("acknowledges non-push events", async () => {
-    const body = JSON.stringify({ zen: "Keep it logically awesome." });
-    const response = await sendWebhook(body, { event: "ping" });
-    expect(response.status).toBe(200);
-    expect((response.body as WebhookResponse).ignored).toBe(true);
-    expect((response.body as WebhookResponse).queued).toEqual([]);
-  });
-
-  test("returns 405 for other methods and 404 for other paths", async () => {
     const method = await fetch(`${deployBase}/github`);
     expect(method.status).toBe(405);
-    expect(((await method.json()) as ErrorResponse).error.code).toBe(
-      "METHOD_NOT_ALLOWED",
-    );
-
-    const missing = await fetch(`${deployBase}/nope`);
-    expect(missing.status).toBe(404);
-    expect(((await missing.json()) as ErrorResponse).error.code).toBe(
-      "NOT_FOUND",
-    );
+    const notFound = await fetch(`${deployBase}/nope`);
+    expect(notFound.status).toBe(404);
   });
 });

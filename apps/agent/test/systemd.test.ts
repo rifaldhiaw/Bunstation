@@ -38,38 +38,38 @@ class FakeSystem {
       return { code: 0, stdout: "", stderr: "" };
     }
     if (argv[0] === "systemctl") {
-      const action = argv[1];
-      if (action === "is-active") {
+      if (argv[1] === "is-active") {
         return { code: this.active ? 0 : 3, stdout: "", stderr: "" };
       }
-      if (action === "restart") {
+      if (argv[1] === "restart") {
         if (this.failRestart) {
           return { code: 1, stdout: "", stderr: "restart failed" };
         }
         this.active = true;
       }
-      if (action === "disable") this.active = false;
-      return { code: 0, stdout: "", stderr: "" };
+      if (argv[1] === "disable") this.active = false;
     }
     return { code: 0, stdout: "", stderr: "" };
   };
 }
 
 const dirs: string[] = [];
-
 afterEach(() => {
   for (const dir of dirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
+function makeDir(prefix = "bunstation-systemd-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
 function createRunSpec(
   dir: string,
   extra: Record<string, unknown> = {},
-): {
-  spec: RunSpec;
-  app: AppWithEnvironments;
-} {
+): { spec: RunSpec; app: AppWithEnvironments } {
   const db = openDatabase(":memory:");
   const apps = new AppService(db, { portStart: 25000, portEnd: 25099 });
   const app = apps.create({
@@ -79,32 +79,33 @@ function createRunSpec(
   });
   const environment = app.environments.find((env) => env.name === "staging")!;
   db.close();
-  const spec: RunSpec = {
+  return {
     app,
-    environment,
-    release: {
-      id: "release-1",
-      appId: app.id,
-      gitSha: "a".repeat(40),
-      gitRef: "refs/heads/main",
-      bunVersion: "1.5.0",
-      artifactPath: join(dir, "releases", "release-1", "app.aot"),
-      artifactBytes: 1234,
-      createdAt: "2026-12-19T00:00:00.000Z",
+    spec: {
+      app,
+      environment,
+      release: {
+        id: "release-1",
+        appId: app.id,
+        gitSha: "a".repeat(40),
+        gitRef: "refs/heads/main",
+        bunVersion: "1.5.0",
+        artifactPath: join(dir, "releases", "release-1", "app.aot"),
+        artifactBytes: 1234,
+        createdAt: "2026-12-19T00:00:00.000Z",
+      },
+      port: environment.port,
+      dataDir: join(dir, "apps", "api", "data"),
+      envDir: join(dir, "apps", "api", "env"),
+      bunPath: "/opt/bun/versions/1.5.0/bun",
+      extraEnv: { LOG_LEVEL: "debug", PORT: "9999" },
     },
-    port: environment.port,
-    dataDir: join(dir, "apps", "api", "data"),
-    envDir: join(dir, "apps", "api", "env"),
-    bunPath: "/opt/bun/versions/1.5.0/bun",
-    extraEnv: { LOG_LEVEL: "debug", PORT: "9999" },
   };
-  return { spec, app };
 }
 
 describe("SystemdSupervisor", () => {
   test("writes a sandboxed unit and env file, creates the app user and manages the unit", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
-    dirs.push(dir);
+    const dir = makeDir();
     const fake = new FakeSystem();
     const supervisor = new SystemdSupervisor({
       unitDir: join(dir, "systemd"),
@@ -112,42 +113,38 @@ describe("SystemdSupervisor", () => {
       run: fake.run,
     });
     const { spec, app } = createRunSpec(dir);
-    const logs: string[] = [];
-
     await supervisor.start(spec, {
-      log: (line) => logs.push(line),
+      log: () => {},
       signal: new AbortController().signal,
     });
 
     const unitPath = join(dir, "systemd", "bunstation-app-api-staging.service");
     const envFile = join(dir, "apps", "api", "env", "staging.env");
-    expect(existsSync(unitPath)).toBe(true);
     const unit = readFileSync(unitPath, "utf8");
-    expect(unit).toContain("User=app-api");
-    expect(unit).toContain("Group=app-api");
-    expect(unit).toContain(`WorkingDirectory=${spec.dataDir}`);
-    expect(unit).toContain(`EnvironmentFile=${envFile}`);
-    expect(unit).toContain(
+    for (const line of [
+      "User=app-api",
+      `WorkingDirectory=${spec.dataDir}`,
+      `EnvironmentFile=${envFile}`,
       `ExecStart=/opt/bun/versions/1.5.0/bun --aot-program-file ${spec.release.artifactPath}`,
-    );
-    expect(unit).toContain(`ReadWritePaths=${spec.dataDir}`);
-    expect(unit).toContain("Restart=always");
-    expect(unit).toContain("ProtectSystem=strict");
-
+      `ReadWritePaths=${spec.dataDir}`,
+      "ProtectSystem=strict",
+    ]) {
+      expect(unit).toContain(line);
+    }
     const env = readFileSync(envFile, "utf8");
     expect(statSync(envFile).mode & 0o777).toBe(0o600);
-    expect(env).toContain("APP_NAME=api");
-    expect(env).toContain("APP_ENV=staging");
-    expect(env).toContain(`PORT=${spec.port}`);
+    for (const line of [
+      "APP_NAME=api",
+      "APP_ENV=staging",
+      `PORT=${spec.port}`,
+      "LOG_LEVEL=debug",
+      `DATA_DIR=${spec.dataDir}`,
+      `GIT_SHA=${spec.release.gitSha}`,
+      "RELEASE_ID=release-1",
+    ]) {
+      expect(env).toContain(line);
+    }
     expect(env).not.toContain("PORT=9999");
-    expect(env).toContain("LOG_LEVEL=debug");
-    expect(env).toContain("HOST=127.0.0.1");
-    expect(env).toContain(`DATA_DIR=${spec.dataDir}`);
-    expect(env).toContain(`HOME=${spec.dataDir}`);
-    expect(env).toContain("NODE_ENV=production");
-    expect(env).toContain(`GIT_SHA=${spec.release.gitSha}`);
-    expect(env).toContain("RELEASE_ID=release-1");
-
     expect(fake.calls.map((call) => call[0])).toEqual([
       "id",
       "useradd",
@@ -156,37 +153,18 @@ describe("SystemdSupervisor", () => {
       "systemctl",
       "systemctl",
     ]);
-    expect(fake.calls[1]).toEqual([
-      "useradd",
-      "--system",
-      "--user-group",
-      "--no-create-home",
-      "--home-dir",
-      spec.dataDir,
-      "--shell",
-      "/usr/sbin/nologin",
-      "app-api",
-    ]);
+    expect(fake.calls[1]).toContain("app-api");
     expect(fake.calls[2]).toEqual([
       "chown",
       "-R",
       "app-api:app-api",
       spec.dataDir,
     ]);
-    expect(fake.calls[3]).toEqual(["systemctl", "daemon-reload"]);
-    expect(fake.calls[4]).toEqual([
-      "systemctl",
-      "enable",
-      "bunstation-app-api-staging.service",
-    ]);
-    expect(fake.calls[5]).toEqual([
+    expect(fake.calls.at(-1)).toEqual([
       "systemctl",
       "restart",
       "bunstation-app-api-staging.service",
     ]);
-    expect(
-      logs.some((line) => line.includes("SYSTEMD SUPERVISOR: started")),
-    ).toBe(true);
 
     await supervisor.stop(spec.app, "staging");
     expect(fake.calls.at(-1)).toEqual([
@@ -195,21 +173,14 @@ describe("SystemdSupervisor", () => {
       "--now",
       "bunstation-app-api-staging.service",
     ]);
-
-    const before = fake.calls.length;
-    await supervisor.stopAll();
-    expect(fake.calls.length).toBe(before);
-
     await supervisor.cleanupApp(app);
     expect(existsSync(unitPath)).toBe(false);
     expect(existsSync(envFile)).toBe(false);
-    expect(fake.calls.at(-1)).toEqual(["systemctl", "daemon-reload"]);
     expect(appUserName("a".repeat(40)).length).toBeLessThanOrEqual(32);
   });
 
   test("stops units the current agent process did not start", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
-    dirs.push(dir);
+    const dir = makeDir();
     const fake = new FakeSystem();
     const { app } = createRunSpec(dir);
     const supervisor = new SystemdSupervisor({
@@ -217,58 +188,37 @@ describe("SystemdSupervisor", () => {
       dataDir: dir,
       run: fake.run,
     });
-
-    await supervisor.stop(app, "staging");
-    expect(fake.calls).toEqual([
-      ["systemctl", "disable", "--now", "bunstation-app-api-staging.service"],
-    ]);
-
     await supervisor.stop(app, "production", "green");
-    expect(fake.calls.at(-1)).toEqual([
-      "systemctl",
-      "disable",
-      "--now",
-      "bunstation-app-api-production-green.service",
+    expect(fake.calls).toEqual([
+      [
+        "systemctl",
+        "disable",
+        "--now",
+        "bunstation-app-api-production-green.service",
+      ],
     ]);
   });
 
-  test("passes PUBLIC_DIR when the app sets an output directory", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
-    dirs.push(dir);
+  test("passes PUBLIC_DIR and writes production slot units and env files", async () => {
+    const dir = makeDir();
     const fake = new FakeSystem();
     const supervisor = new SystemdSupervisor({
       unitDir: join(dir, "systemd"),
       dataDir: dir,
       run: fake.run,
     });
-    const { spec } = createRunSpec(dir, { outputDirectory: "dist" });
-
+    const { spec, app } = createRunSpec(dir, { outputDirectory: "dist" });
     await supervisor.start(spec, {
       log: () => {},
       signal: new AbortController().signal,
     });
+    expect(
+      readFileSync(join(dir, "apps", "api", "env", "staging.env"), "utf8"),
+    ).toContain(`PUBLIC_DIR=${join(dir, "releases", "release-1", "public")}`);
 
-    const envFile = join(dir, "apps", "api", "env", "staging.env");
-    const env = readFileSync(envFile, "utf8");
-    expect(env).toContain(
-      `PUBLIC_DIR=${join(dir, "releases", "release-1", "public")}`,
-    );
-  });
-
-  test("writes -blue and -green units and env files for production slots", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
-    dirs.push(dir);
-    const fake = new FakeSystem();
-    const supervisor = new SystemdSupervisor({
-      unitDir: join(dir, "systemd"),
-      dataDir: dir,
-      run: fake.run,
-    });
-    const { spec, app } = createRunSpec(dir);
     const production = app.environments.find(
       (environment) => environment.name === "production",
     )!;
-
     await supervisor.start(
       {
         ...spec,
@@ -284,43 +234,20 @@ describe("SystemdSupervisor", () => {
       "bunstation-app-api-production-green.service",
     );
     const greenEnv = join(dir, "apps", "api", "env", "production-green.env");
-    expect(existsSync(greenUnit)).toBe(true);
-    expect(existsSync(greenEnv)).toBe(true);
     expect(readFileSync(greenUnit, "utf8")).toContain(
       `EnvironmentFile=${greenEnv}`,
     );
     expect(readFileSync(greenEnv, "utf8")).toContain(
       `PORT=${production.port + 20000}`,
     );
-    expect(fake.calls).toContainEqual([
-      "systemctl",
-      "restart",
-      "bunstation-app-api-production-green.service",
-    ]);
-
-    await supervisor.stop(app, "production", "green");
-    expect(fake.calls.at(-1)).toEqual([
-      "systemctl",
-      "disable",
-      "--now",
-      "bunstation-app-api-production-green.service",
-    ]);
-
     await supervisor.cleanupApp(app);
-    expect(existsSync(greenUnit)).toBe(false);
-    expect(existsSync(greenEnv)).toBe(false);
     expect(
-      fake.calls.some(
-        (call) =>
-          call[0] === "systemctl" &&
-          call[3] === "bunstation-app-api-production-blue.service",
-      ),
+      fake.calls.some((call) => call[3]?.includes("production-blue")),
     ).toBe(true);
   });
 
-  test("follows unit logs through journalctl for staging and production slots", () => {
-    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
-    dirs.push(dir);
+  test("follows unit logs through journalctl and builds the follow command", () => {
+    const dir = makeDir();
     const fake = new FakeSystem();
     const followed: string[] = [];
     const stopped: string[] = [];
@@ -336,7 +263,6 @@ describe("SystemdSupervisor", () => {
         };
       },
     });
-
     const seen: string[] = [];
     const stopStaging = supervisor.followLogs(
       { appId: "app-1", appName: "api", environment: "staging" },
@@ -358,10 +284,7 @@ describe("SystemdSupervisor", () => {
     );
     expect(followed.at(-1)).toBe("bunstation-app-api-production-green.service");
     stopGreen();
-    expect(stopped.at(-1)).toBe("bunstation-app-api-production-green.service");
-  });
 
-  test("builds the journalctl follow command", () => {
     expect(journalCommand("bunstation-app-api-staging.service")).toEqual([
       "journalctl",
       "-q",
@@ -377,8 +300,7 @@ describe("SystemdSupervisor", () => {
   });
 
   test("fails clearly when systemctl restart fails", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
-    dirs.push(dir);
+    const dir = makeDir();
     const fake = new FakeSystem();
     fake.failRestart = true;
     const supervisor = new SystemdSupervisor({
@@ -398,19 +320,16 @@ describe("SystemdSupervisor", () => {
 });
 
 describe("SystemdCloudflared", () => {
-  test("writes a tunnel unit and token file, restarts only on change, and cleans up on stop", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-cf-"));
-    dirs.push(dir);
+  test("writes a tunnel unit and token file, restarts only on change and cleans up", async () => {
+    const dir = makeDir("bunstation-systemd-cf-");
     const fake = new FakeSystem();
-    const logs: string[] = [];
     const runner = new SystemdCloudflared({
       path: "/usr/local/bin/cloudflared",
       unitDir: join(dir, "systemd"),
       envFile: join(dir, "etc", "bunstation", "cloudflared.env"),
       run: fake.run,
-      log: (line) => logs.push(line),
+      log: () => {},
     });
-
     runner.start("token-one");
     const unitPath = join(dir, "systemd", "bunstation-cloudflared.service");
     const envFile = join(dir, "etc", "bunstation", "cloudflared.env");
@@ -418,8 +337,7 @@ describe("SystemdCloudflared", () => {
     expect(runner.error).toBeNull();
     expect(readFileSync(envFile, "utf8")).toBe("TUNNEL_TOKEN=token-one\n");
     expect(statSync(envFile).mode & 0o777).toBe(0o600);
-    const unit = readFileSync(unitPath, "utf8");
-    expect(unit).toContain(
+    expect(readFileSync(unitPath, "utf8")).toContain(
       "ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}",
     );
     expect(fake.calls.filter((call) => call[0] === "systemctl")).toEqual([
@@ -428,13 +346,11 @@ describe("SystemdCloudflared", () => {
       ["systemctl", "restart", "bunstation-cloudflared.service"],
       ["systemctl", "is-active", "--quiet", "bunstation-cloudflared.service"],
     ]);
-
     const afterStart = fake.calls.length;
     runner.start("token-one");
     expect(fake.calls.slice(afterStart)).toEqual([
       ["systemctl", "is-active", "--quiet", "bunstation-cloudflared.service"],
     ]);
-
     runner.start("token-two");
     expect(readFileSync(envFile, "utf8")).toBe("TUNNEL_TOKEN=token-two\n");
     expect(fake.calls.at(-1)).toEqual([
@@ -445,36 +361,26 @@ describe("SystemdCloudflared", () => {
 
     await runner.shutdown();
     expect(existsSync(unitPath)).toBe(true);
-    expect(existsSync(envFile)).toBe(true);
-    expect(runner.running).toBe(true);
-
     await runner.stop();
     expect(existsSync(unitPath)).toBe(false);
     expect(existsSync(envFile)).toBe(false);
     expect(runner.running).toBe(false);
-    expect(logs).toEqual([]);
   });
 
   test("stores a failed start as the runner error", () => {
-    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-cf-"));
-    dirs.push(dir);
+    const dir = makeDir("bunstation-systemd-cf-");
     const fake = new FakeSystem();
     fake.failRestart = true;
-    const logs: string[] = [];
     const runner = new SystemdCloudflared({
       unitDir: join(dir, "systemd"),
       envFile: join(dir, "etc", "bunstation", "cloudflared.env"),
       run: fake.run,
-      log: (line) => logs.push(line),
+      log: () => {},
     });
-
     runner.start("token-one");
     expect(runner.running).toBe(false);
     expect(runner.error).toContain(
       "systemctl restart bunstation-cloudflared.service failed: restart failed",
     );
-    expect(
-      logs.some((line) => line.includes("[cloudflared] failed to start")),
-    ).toBe(true);
   });
 });

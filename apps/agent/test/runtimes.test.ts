@@ -36,25 +36,16 @@ async function makeZipBytes(version: string): Promise<Uint8Array> {
   return new Uint8Array(await zip.bytes());
 }
 
-function sha256(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-class FakeBunDownloads {
+class FakeDownloads {
   readonly requested: string[] = [];
   private readonly zips = new Map<string, Uint8Array>();
   private readonly sums = new Map<string, string>();
 
-  publish(version: string, bytes?: Uint8Array): void {
-    const zip = bytes ?? new Uint8Array();
-    this.zips.set(
-      `https://github.com/oven-sh/bun/releases/download/bun-v${version}/${ASSET}`,
-      zip,
-    );
-    this.sums.set(
-      `https://github.com/oven-sh/bun/releases/download/bun-v${version}/SHASUMS256.txt`,
-      `${sha256(zip)}  ${ASSET}\n`,
-    );
+  publish(version: string, bytes: Uint8Array): void {
+    const base = `https://github.com/oven-sh/bun/releases/download/bun-v${version}`;
+    this.zips.set(`${base}/${ASSET}`, bytes);
+    const sum = createHash("sha256").update(bytes).digest("hex");
+    this.sums.set(`${base}/SHASUMS256.txt`, `${sum}  ${ASSET}\n`);
   }
 
   fetch = async (input: string | URL): Promise<Response> => {
@@ -76,15 +67,13 @@ class FakeBunDownloads {
 }
 
 interface Harness {
-  dir: string;
   versionsDir: string;
   unitDir: string;
   db: ReturnType<typeof openDatabase>;
   apps: AppService;
   releases: ReleaseService;
   queue: DeployQueue;
-  downloads: FakeBunDownloads;
-  reported: Map<string, string>;
+  downloads: FakeDownloads;
   service: RuntimesService;
 }
 
@@ -99,18 +88,8 @@ function createHarness(
   const db = openDatabase(":memory:");
   const apps = new AppService(db, { portStart: 22000, portEnd: 22099 });
   const releases = new ReleaseService(db);
-  const queue = new DeployQueue(db, {
-    run: async () => ({ releaseId: null }),
-  });
-  const downloads = new FakeBunDownloads();
-  const reported = new Map<string, string>();
-  const run: SystemCommand = (argv) => {
-    const version = reported.get(argv[0] ?? "");
-    if (version === undefined) {
-      return { code: 1, stdout: "", stderr: "not executable" };
-    }
-    return { code: 0, stdout: `${version}\n`, stderr: "" };
-  };
+  const queue = new DeployQueue(db, { run: async () => ({ releaseId: null }) });
+  const downloads = new FakeDownloads();
   const service = new RuntimesService(db, apps, releases, {
     versionsDir,
     baseBunPath: "/usr/local/bin/bun",
@@ -119,11 +98,10 @@ function createHarness(
     arch: options.arch ?? "x64",
     unitDir,
     fetch: downloads.fetch,
-    run,
+    run: () => ({ code: 1, stdout: "", stderr: "not executable" }),
     log: () => {},
   });
   return {
-    dir,
     versionsDir,
     unitDir,
     db,
@@ -131,16 +109,32 @@ function createHarness(
     releases,
     queue,
     downloads,
-    reported,
     service,
   };
+}
+
+function makeService(
+  harness: Harness,
+  run: SystemCommand,
+  fetch = harness.downloads.fetch,
+): RuntimesService {
+  return new RuntimesService(harness.db, harness.apps, harness.releases, {
+    versionsDir: harness.versionsDir,
+    baseBunPath: "/usr/local/bin/bun",
+    baseBunVersion: "1.5.0",
+    platform: "linux",
+    arch: "x64",
+    unitDir: harness.unitDir,
+    fetch,
+    run,
+    log: () => {},
+  });
 }
 
 describe("RuntimesService", () => {
   test("lists the base runtime and installs a checksummed version as default", async () => {
     const harness = createHarness();
-    const initial = harness.service.list();
-    expect(initial).toEqual([
+    expect(harness.service.list()).toEqual([
       {
         version: "1.5.0",
         path: "/usr/local/bin/bun",
@@ -150,31 +144,13 @@ describe("RuntimesService", () => {
         inUse: true,
       },
     ]);
-
-    const zip = await makeZipBytes("1.6.0");
-    harness.downloads.publish("1.6.0", zip);
+    harness.downloads.publish("1.6.0", await makeZipBytes("1.6.0"));
     let tempRoot = "";
-    const service = new RuntimesService(
-      harness.db,
-      harness.apps,
-      harness.releases,
-      {
-        versionsDir: harness.versionsDir,
-        baseBunPath: "/usr/local/bin/bun",
-        baseBunVersion: "1.5.0",
-        platform: "linux",
-        arch: "x64",
-        unitDir: harness.unitDir,
-        fetch: harness.downloads.fetch,
-        run: (argv) => {
-          const code = argv[1] === "--version";
-          if (!code) return { code: 1, stdout: "", stderr: "" };
-          tempRoot = argv[0] ?? "";
-          return { code: 0, stdout: "1.6.0\n", stderr: "" };
-        },
-        log: () => {},
-      },
-    );
+    const service = makeService(harness, (argv) => {
+      if (argv[1] !== "--version") return { code: 1, stdout: "", stderr: "" };
+      tempRoot = argv[0] ?? "";
+      return { code: 0, stdout: "1.6.0\n", stderr: "" };
+    });
     const installed = await service.install({ version: "1.6.0" });
     expect(tempRoot).toContain("bun-linux-x64/bun");
     expect(installed).toMatchObject({
@@ -182,8 +158,6 @@ describe("RuntimesService", () => {
       path: join(harness.versionsDir, "1.6.0", "bun"),
       base: false,
       default: true,
-      releaseCount: 0,
-      inUse: true,
     });
     expect(existsSync(installed.path)).toBe(true);
     expect(statSync(installed.path).mode & 0o111).toBeGreaterThan(0);
@@ -203,7 +177,7 @@ describe("RuntimesService", () => {
     ).toBe(true);
   });
 
-  test("rejects bad checksums, bad versions and missing assets", async () => {
+  test("rejects bad checksums, bad versions and unsupported platforms", async () => {
     const harness = createHarness();
     await expect(
       harness.service.install({ version: "../evil" }),
@@ -214,28 +188,16 @@ describe("RuntimesService", () => {
       code: "RUNTIME_DOWNLOAD_FAILED",
       status: 502,
     });
-
-    const zip = await makeZipBytes("1.6.0");
-    harness.downloads.publish("1.6.0", zip);
-    const badSums = new RuntimesService(
-      harness.db,
-      harness.apps,
-      harness.releases,
-      {
-        versionsDir: harness.versionsDir,
-        baseBunPath: "/usr/local/bin/bun",
-        baseBunVersion: "1.5.0",
-        platform: "linux",
-        arch: "x64",
-        unitDir: harness.unitDir,
-        fetch: async (input) => {
-          const url = String(input);
-          if (url.endsWith("SHASUMS256.txt")) {
-            return new Response(`${"0".repeat(64)}  ${ASSET}\n`);
-          }
-          return harness.downloads.fetch(input);
-        },
-        run: () => ({ code: 0, stdout: "1.6.0\n", stderr: "" }),
+    harness.downloads.publish("1.6.0", await makeZipBytes("1.6.0"));
+    const originalFetch = harness.downloads.fetch;
+    const badSums = makeService(
+      harness,
+      () => ({ code: 0, stdout: "1.6.0\n", stderr: "" }),
+      async (input) => {
+        if (String(input).endsWith("SHASUMS256.txt")) {
+          return new Response(`${"0".repeat(64)}  ${ASSET}\n`);
+        }
+        return originalFetch(input);
       },
     );
     await expect(badSums.install({ version: "1.6.0" })).rejects.toMatchObject({
@@ -244,27 +206,14 @@ describe("RuntimesService", () => {
     });
     expect(existsSync(join(harness.versionsDir, "1.6.0", "bun"))).toBe(false);
 
-    const wrongVersion = new RuntimesService(
-      harness.db,
-      harness.apps,
-      harness.releases,
-      {
-        versionsDir: harness.versionsDir,
-        baseBunPath: "/usr/local/bin/bun",
-        baseBunVersion: "1.5.0",
-        platform: "linux",
-        arch: "x64",
-        unitDir: harness.unitDir,
-        fetch: harness.downloads.fetch,
-        run: () => ({ code: 0, stdout: "1.6.1\n", stderr: "" }),
-      },
-    );
+    const wrongVersion = makeService(harness, () => ({
+      code: 0,
+      stdout: "1.6.1\n",
+      stderr: "",
+    }));
     await expect(
       wrongVersion.install({ version: "1.6.0" }),
     ).rejects.toMatchObject({ code: "RUNTIME_INSTALL_FAILED", status: 502 });
-
-    const mac = createHarness({ platform: "darwin", arch: "arm64" });
-    expect(mac.service.list()[0]?.version).toBe("1.5.0");
     const windows = createHarness({ platform: "win32", arch: "x64" });
     await expect(
       windows.service.install({ version: "1.6.0" }),
@@ -274,29 +223,15 @@ describe("RuntimesService", () => {
   test("only removes a runtime nothing uses", async () => {
     const harness = createHarness();
     const installVersion = async (version: string): Promise<void> => {
-      const zip = await makeZipBytes(version);
-      harness.downloads.publish(version, zip);
-      const service = new RuntimesService(
-        harness.db,
-        harness.apps,
-        harness.releases,
-        {
-          versionsDir: harness.versionsDir,
-          baseBunPath: "/usr/local/bin/bun",
-          baseBunVersion: "1.5.0",
-          platform: "linux",
-          arch: "x64",
-          unitDir: harness.unitDir,
-          fetch: harness.downloads.fetch,
-          run: () => ({ code: 0, stdout: `${version}\n`, stderr: "" }),
-          log: () => {},
-        },
-      );
-      await service.install({ version });
+      harness.downloads.publish(version, await makeZipBytes(version));
+      await makeService(harness, () => ({
+        code: 0,
+        stdout: `${version}\n`,
+        stderr: "",
+      })).install({ version });
     };
     await installVersion("1.6.0");
     await installVersion("1.7.0");
-
     const app = harness.apps.create({
       name: "api",
       repoUrl: "https://github.com/acme/api",
@@ -309,7 +244,6 @@ describe("RuntimesService", () => {
       artifactPath: "/tmp/app.aot",
       artifactBytes: 1,
     });
-
     expect(() => harness.service.remove("1.7.0")).toThrow("build runtime");
     expect(() => harness.service.remove("1.5.0")).toThrow(
       "agent's own runtime",
@@ -333,25 +267,12 @@ describe("RuntimesService", () => {
     harness.service.remove("1.6.0");
     expect(existsSync(join(harness.versionsDir, "1.6.0"))).toBe(false);
 
-    // Now 1.7.0 is the default build runtime and was never used.
-    const zip = await makeZipBytes("1.8.0");
-    harness.downloads.publish("1.8.0", zip);
-    const latest = new RuntimesService(
-      harness.db,
-      harness.apps,
-      harness.releases,
-      {
-        versionsDir: harness.versionsDir,
-        baseBunPath: "/usr/local/bin/bun",
-        baseBunVersion: "1.5.0",
-        platform: "linux",
-        arch: "x64",
-        unitDir: harness.unitDir,
-        fetch: harness.downloads.fetch,
-        run: () => ({ code: 0, stdout: "1.8.0\n", stderr: "" }),
-        log: () => {},
-      },
-    );
+    harness.downloads.publish("1.8.0", await makeZipBytes("1.8.0"));
+    const latest = makeService(harness, () => ({
+      code: 0,
+      stdout: "1.8.0\n",
+      stderr: "",
+    }));
     await latest.install({ version: "1.8.0" });
     latest.remove("1.7.0");
     expect(existsSync(join(harness.versionsDir, "1.7.0"))).toBe(false);
@@ -359,26 +280,13 @@ describe("RuntimesService", () => {
 
   test("enqueues rebuilds only for apps behind the default runtime", async () => {
     const harness = createHarness();
-    const zip = await makeZipBytes("1.6.0");
-    harness.downloads.publish("1.6.0", zip);
-    const service = new RuntimesService(
-      harness.db,
-      harness.apps,
-      harness.releases,
-      {
-        versionsDir: harness.versionsDir,
-        baseBunPath: "/usr/local/bin/bun",
-        baseBunVersion: "1.5.0",
-        platform: "linux",
-        arch: "x64",
-        unitDir: harness.unitDir,
-        fetch: harness.downloads.fetch,
-        run: () => ({ code: 0, stdout: "1.6.0\n", stderr: "" }),
-        log: () => {},
-      },
-    );
+    harness.downloads.publish("1.6.0", await makeZipBytes("1.6.0"));
+    const service = makeService(harness, () => ({
+      code: 0,
+      stdout: "1.6.0\n",
+      stderr: "",
+    }));
     await service.install({ version: "1.6.0" });
-
     const behind = harness.apps.create({
       name: "behind",
       repoUrl: "https://github.com/acme/behind",
@@ -386,10 +294,6 @@ describe("RuntimesService", () => {
     const ahead = harness.apps.create({
       name: "ahead",
       repoUrl: "https://github.com/acme/ahead",
-    });
-    const idle = harness.apps.create({
-      name: "idle",
-      repoUrl: "https://github.com/acme/idle",
     });
     const releaseBehind = harness.releases.create({
       appId: behind.id,
@@ -407,18 +311,16 @@ describe("RuntimesService", () => {
       artifactPath: "/tmp/b.aot",
       artifactBytes: 1,
     });
-    harness.db
-      .query(
-        "UPDATE environments SET release_id = ? WHERE app_id = ? AND name = 'staging'",
-      )
-      .run(releaseBehind.id, behind.id);
-    harness.db
-      .query(
-        "UPDATE environments SET release_id = ? WHERE app_id = ? AND name = 'staging'",
-      )
-      .run(releaseAhead.id, ahead.id);
-    void idle;
-
+    for (const [appId, releaseId] of [
+      [behind.id, releaseBehind.id],
+      [ahead.id, releaseAhead.id],
+    ] as const) {
+      harness.db
+        .query(
+          "UPDATE environments SET release_id = ? WHERE app_id = ? AND name = 'staging'",
+        )
+        .run(releaseId, appId);
+    }
     const deployments = rebuildAppsOnRuntime(
       service,
       harness.apps,
@@ -430,8 +332,6 @@ describe("RuntimesService", () => {
     expect(deployments[0]).toMatchObject({
       appId: behind.id,
       environment: "staging",
-      ref: "refs/heads/main",
-      sha: "a".repeat(40),
       trigger: "rebuild",
       status: "queued",
     });

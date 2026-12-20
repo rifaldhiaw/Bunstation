@@ -37,7 +37,6 @@ describe("LogService", () => {
     for (let index = 0; index < 2005; index++) {
       logs.append(deployment.id, `line-${index}`);
     }
-
     const lines = logs.list(deployment.id);
     expect(lines).toHaveLength(2000);
     expect(lines[0]).toBe("line-5");
@@ -59,13 +58,10 @@ describe("LogService", () => {
 
     expect(seen).toEqual(["three"]);
     const entries = logs.listEntries(deployment.id);
-    const afterFirst = logs.listEntries(deployment.id, {
-      after: entries[0]!.id,
-    });
-    expect(afterFirst.map((entry) => entry.line)).toEqual([
-      "two",
-      "three",
-      "four",
-    ]);
+    expect(
+      logs
+        .listEntries(deployment.id, { after: entries[0]!.id })
+        .map((entry) => entry.line),
+    ).toEqual(["two", "three", "four"]);
   });
 });

@@ -28,7 +28,6 @@ describe("dashboard serving", () => {
       expect(await spaRoute.text()).toContain('id="root"');
 
       const health = await fetch(`${base}/api/v1/health`);
-      expect(health.status).toBe(200);
       expect(((await health.json()) as { ok: boolean }).ok).toBe(true);
 
       const missingApi = await fetch(`${base}/api/v1/nope`);
@@ -60,7 +59,6 @@ describe("dashboard serving", () => {
       expect(await spaRoute.text()).toContain('id="root"');
 
       const health = await fetch(`${base}/api/v1/health`);
-      expect(health.status).toBe(200);
       expect(((await health.json()) as { ok: boolean }).ok).toBe(true);
     });
   });

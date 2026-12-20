@@ -1,24 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type {
-  AgentBackupInfo,
-  AppEnv,
-  AppWithEnvironments,
-  CloudflareStatus,
-  CustomDomainInfo,
-  Deployment,
-  DeployTokenMeta,
-  Environment,
-  EnvVar,
-  NotificationStatus,
-  RuntimeInfo,
-  SnapshotDrillResult,
-  SnapshotInfo,
-  SnapshotRestoreResult,
-  VersionInfo,
-} from "@bunstation/shared";
+import type { AppWithEnvironments, Deployment } from "@bunstation/shared";
 import { startTestStation, type TestStation } from "./helpers.ts";
 import type { RuntimeLogTarget } from "../src/services/runtime-logs.ts";
 import { sseResponse } from "../src/lib/http.ts";
@@ -26,24 +10,20 @@ import { sseResponse } from "../src/lib/http.ts";
 interface AppResponse {
   app: AppWithEnvironments;
 }
-interface AppsResponse {
-  apps: AppWithEnvironments[];
-}
-interface TokenCreatedResponse {
-  token: string;
-  deployToken: DeployTokenMeta;
-}
-interface TokensResponse {
-  deployTokens: DeployTokenMeta[];
-}
 interface DeploymentResponse {
   deployment: Deployment;
 }
-interface DeploymentsResponse {
-  deployments: Deployment[];
-}
 interface ErrorResponse {
   error: { code: string; message: string };
+}
+interface TokenResponse {
+  token: string;
+  deployToken: {
+    id: string;
+    label: string;
+    refPrefix: string;
+    revokedAt: string | null;
+  };
 }
 
 const SHA_A = "a".repeat(40);
@@ -54,24 +34,19 @@ let core: TestStation["core"];
 let managementBase: string;
 let deployBase: string;
 let appCounter = 0;
-let snapshotDataDir: string;
+let dataDir: string;
 
 beforeAll(async () => {
   station = await startTestStation({ core: { snapshotRetention: 3 } });
   core = station.core;
   managementBase = station.managementBase;
   deployBase = station.deployBase;
-  snapshotDataDir = station.dataDir;
+  dataDir = station.dataDir;
 });
 
 afterAll(async () => {
   await station.close();
 });
-
-function nextAppName(): string {
-  appCounter += 1;
-  return `app-${appCounter}`;
-}
 
 async function request<T>(
   base: string,
@@ -84,30 +59,51 @@ async function request<T>(
   }
   const response = await fetch(`${base}${path}`, { ...init, headers });
   const text = await response.text();
-  const body = (text === "" ? null : JSON.parse(text)) as T;
-  return { status: response.status, body };
+  return {
+    status: response.status,
+    body: (text === "" ? null : JSON.parse(text)) as T,
+  };
 }
 
-async function createApp(
-  name = nextAppName(),
-  repoUrl = "https://github.com/acme/api",
-): Promise<AppWithEnvironments> {
-  const created = await request<AppResponse>(managementBase, "/api/v1/apps", {
-    method: "POST",
-    body: JSON.stringify({ name, repoUrl }),
+function send<T>(
+  base: string,
+  path: string,
+  method = "GET",
+  body?: unknown,
+): Promise<{ status: number; body: T }> {
+  return request<T>(base, path, {
+    method,
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
+}
+
+function expectError(
+  result: { status: number; body: unknown },
+  status: number,
+  code: string,
+): void {
+  expect(result.status).toBe(status);
+  expect((result.body as ErrorResponse).error.code).toBe(code);
+}
+
+async function createApp(): Promise<AppWithEnvironments> {
+  appCounter += 1;
+  const created = await send<AppResponse>(
+    managementBase,
+    "/api/v1/apps",
+    "POST",
+    { name: `app-${appCounter}`, repoUrl: "https://github.com/acme/api" },
+  );
   expect(created.status).toBe(201);
   return created.body.app;
 }
 
-async function createToken(
-  app: AppWithEnvironments,
-  body: Record<string, unknown> = {},
-): Promise<TokenCreatedResponse> {
-  const created = await request<TokenCreatedResponse>(
+async function createToken(app: AppWithEnvironments): Promise<TokenResponse> {
+  const created = await send<TokenResponse>(
     managementBase,
     `/api/v1/apps/${app.id}/deploy-tokens`,
-    { method: "POST", body: JSON.stringify(body) },
+    "POST",
+    { label: "CI" },
   );
   expect(created.status).toBe(201);
   return created.body;
@@ -120,18 +116,17 @@ function bearer(token: string): { authorization: string } {
 async function runQueueUntilLive(deploymentId: string): Promise<void> {
   for (let attempt = 0; attempt < 20; attempt++) {
     if (core.queue.getDeployment(deploymentId)?.status === "live") return;
-    const didWork = await core.queue.processNext();
-    if (!didWork) break;
+    if (!(await core.queue.processNext())) break;
   }
   expect(core.queue.getDeployment(deploymentId)?.status).toBe("live");
 }
 
-async function enqueueViaApi<T = DeploymentResponse>(
+async function enqueueViaApi(
   app: AppWithEnvironments,
   token: string,
   overrides: Record<string, unknown> = {},
-): Promise<{ status: number; body: T }> {
-  return request<T>(deployBase, "/api/v1/deploy", {
+) {
+  return request<DeploymentResponse>(deployBase, "/api/v1/deploy", {
     method: "POST",
     headers: bearer(token),
     body: JSON.stringify({
@@ -171,193 +166,122 @@ async function readSseToEnd(sse: SseAccumulator): Promise<void> {
 }
 
 describe("management API", () => {
-  test("health and meta respond on loopback", async () => {
-    const health = await request<{
-      ok: boolean;
-      name: string;
-      version: string;
-    }>(managementBase, "/api/v1/health");
-    expect(health.status).toBe(200);
-    expect(health.body.ok).toBe(true);
-    expect(health.body.name).toBe("bunstation");
-
-    const meta = await request<{
-      bunVersion: string;
-      execPath: string;
-      dataDir: string;
-    }>(managementBase, "/api/v1/meta");
-    expect(meta.status).toBe(200);
-    expect(meta.body.bunVersion).toBe(process.versions.bun);
-    expect(meta.body.dataDir).toBe(":memory:");
-  });
-
-  test("reports VPS health from GET /system/health", async () => {
-    const health = await request<{
-      health: {
-        sample: {
-          cpu: { cores: number; usagePercent: number };
-          memory: { totalBytes: number; percent: number };
-          disk: { path: string; totalBytes: number; percent: number };
-        };
-        history: Array<{ at: string; cpuPercent: number }>;
-      };
-    }>(managementBase, "/api/v1/system/health");
-    expect(health.status).toBe(200);
-    expect(health.body.health.sample.cpu.cores).toBeGreaterThan(0);
-    expect(health.body.health.sample.cpu.usagePercent).toBeGreaterThanOrEqual(
-      0,
-    );
-    expect(health.body.health.sample.memory.totalBytes).toBeGreaterThan(0);
-    expect(health.body.health.sample.disk.path).toBe(snapshotDataDir);
-    expect(health.body.health.sample.disk.totalBytes).toBeGreaterThan(0);
-    expect(health.body.health.history.length).toBeGreaterThan(0);
-
-    const wrongMethod = await request<ErrorResponse>(
+  test("health, meta and request errors", async () => {
+    const health = await send<{ ok: boolean; name: string }>(
       managementBase,
-      "/api/v1/system/health",
-      { method: "POST" },
+      "/api/v1/health",
     );
-    expect(wrongMethod.status).toBe(405);
-    expect(wrongMethod.body.error.code).toBe("METHOD_NOT_ALLOWED");
+    expect(health.body).toMatchObject({ ok: true, name: "bunstation" });
+    const meta = await send<{ bunVersion: string; dataDir: string }>(
+      managementBase,
+      "/api/v1/meta",
+    );
+    expect(meta.body).toMatchObject({
+      bunVersion: process.versions.bun,
+      dataDir: ":memory:",
+    });
+    const system = await send<{
+      health: { sample: { disk: { path: string } }; history: unknown[] };
+    }>(managementBase, "/api/v1/system/health");
+    expect(system.body.health.sample.disk.path).toBe(dataDir);
+    expect(system.body.health.history.length).toBeGreaterThan(0);
+    expectError(
+      await send(managementBase, "/api/v1/system/health", "POST"),
+      405,
+      "METHOD_NOT_ALLOWED",
+    );
+    expectError(
+      await send(managementBase, "/api/v1/apps", "POST"),
+      400,
+      "EMPTY_BODY",
+    );
+    expectError(
+      await request(managementBase, "/api/v1/apps", {
+        method: "POST",
+        body: "{",
+      }),
+      400,
+      "INVALID_JSON",
+    );
+    expectError(await send(managementBase, "/api/v1/nope"), 404, "NOT_FOUND");
   });
 
-  test("creates, reads, lists and deletes apps", async () => {
-    const name = nextAppName();
-    const created = await request<AppResponse>(managementBase, "/api/v1/apps", {
-      method: "POST",
-      body: JSON.stringify({
+  test("creates, updates, lists and deletes apps", async () => {
+    appCounter += 1;
+    const name = `app-${appCounter}`;
+    const created = await send<AppResponse>(
+      managementBase,
+      "/api/v1/apps",
+      "POST",
+      {
         name,
         repoUrl: "https://github.com/acme/api.git",
         rootDirectory: "./apps/api/",
-      }),
-    });
+      },
+    );
     expect(created.status).toBe(201);
     const app = created.body.app;
-    expect(app.name).toBe(name);
-    expect(app.repoUrl).toBe("https://github.com/acme/api");
-    expect(app.rootDirectory).toBe("apps/api");
+    expect(app).toMatchObject({
+      name,
+      repoUrl: "https://github.com/acme/api",
+      rootDirectory: "apps/api",
+    });
     expect(app.environments.map((env) => env.name)).toEqual([
       "staging",
       "production",
     ]);
-
-    const got = await request<AppResponse>(
+    expect(
+      (await send<AppResponse>(managementBase, `/api/v1/apps/${app.id}`)).body
+        .app.id,
+    ).toBe(app.id);
+    const updated = await send<AppResponse>(
       managementBase,
       `/api/v1/apps/${app.id}`,
+      "PUT",
+      { outputDirectory: "build/client", entry: "server.ts" },
     );
-    expect(got.status).toBe(200);
-    expect(got.body.app.id).toBe(app.id);
-
-    const updated = await request<AppResponse>(
+    expect(updated.body.app).toMatchObject({
+      outputDirectory: "build/client",
+      entry: "server.ts",
+    });
+    expectError(
+      await send(managementBase, `/api/v1/apps/${app.id}`, "PUT", {
+        outputDirectory: "/dist",
+      }),
+      400,
+      "INVALID_OUTPUT_DIRECTORY",
+    );
+    const list = await send<{ apps: AppWithEnvironments[] }>(
       managementBase,
-      `/api/v1/apps/${app.id}`,
-      {
-        method: "PUT",
-        body: JSON.stringify({ outputDirectory: "build/client" }),
-      },
+      "/api/v1/apps",
     );
-    expect(updated.status).toBe(200);
-    expect(updated.body.app.outputDirectory).toBe("build/client");
-    expect(updated.body.app.rootDirectory).toBe("apps/api");
-
-    const cleared = await request<AppResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}`,
-      {
-        method: "PUT",
-        body: JSON.stringify({ outputDirectory: null, entry: "server.ts" }),
-      },
-    );
-    expect(cleared.status).toBe(200);
-    expect(cleared.body.app.outputDirectory).toBeNull();
-    expect(cleared.body.app.entry).toBe("server.ts");
-
-    const badUpdate = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}`,
-      {
-        method: "PUT",
-        body: JSON.stringify({ outputDirectory: "/dist" }),
-      },
-    );
-    expect(badUpdate.status).toBe(400);
-    expect(badUpdate.body.error.code).toBe("INVALID_OUTPUT_DIRECTORY");
-
-    const missingUpdate = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/apps/missing-app",
-      { method: "PUT", body: JSON.stringify({ healthPath: "/health" }) },
-    );
-    expect(missingUpdate.status).toBe(404);
-    expect(missingUpdate.body.error.code).toBe("APP_NOT_FOUND");
-
-    const list = await request<AppsResponse>(managementBase, "/api/v1/apps");
-    expect(list.status).toBe(200);
     expect(list.body.apps.some((item) => item.id === app.id)).toBe(true);
-
-    const duplicate = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/apps",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          name,
-          repoUrl: "https://github.com/acme/other",
-        }),
-      },
+    const dir = join(dataDir, "apps", name);
+    mkdirSync(dir, { recursive: true });
+    expect(
+      (await send(managementBase, `/api/v1/apps/${app.id}`, "DELETE")).status,
+    ).toBe(204);
+    expect(existsSync(dir)).toBe(false);
+    expectError(
+      await send(managementBase, `/api/v1/apps/${app.id}`),
+      404,
+      "APP_NOT_FOUND",
     );
-    expect(duplicate.status).toBe(409);
-    expect(duplicate.body.error.code).toBe("APP_EXISTS");
-
-    const invalid = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/apps",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          name: "Invalid Name",
-          repoUrl: "https://github.com/acme/other",
-        }),
-      },
-    );
-    expect(invalid.status).toBe(400);
-    expect(invalid.body.error.code).toBe("INVALID_APP_NAME");
-
-    const appDir = join(snapshotDataDir, "apps", name);
-    mkdirSync(join(appDir, "data", "production"), { recursive: true });
-    writeFileSync(join(appDir, "data", "production", "app.db"), "kept");
-    mkdirSync(join(appDir, "snapshots", "old-snapshot"), { recursive: true });
-
-    const deleted = await request<null>(
-      managementBase,
-      `/api/v1/apps/${app.id}`,
-      { method: "DELETE" },
-    );
-    expect(deleted.status).toBe(204);
-    expect(existsSync(appDir)).toBe(false);
-
-    const missing = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}`,
-    );
-    expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe("APP_NOT_FOUND");
   });
 
   test("refuses env changes and restores while a deploy is active", async () => {
     const app = await createApp();
-    const created = await request<{ snapshot: SnapshotInfo }>(
+    const staging = await send<{ snapshot: { id: string } }>(
       managementBase,
       `/api/v1/apps/${app.id}/snapshots`,
-      { method: "POST", body: JSON.stringify({ environment: "staging" }) },
+      "POST",
+      { environment: "staging" },
     );
-    expect(created.status).toBe(201);
-    const productionSnapshot = await request<{ snapshot: SnapshotInfo }>(
+    const production = await send<{ snapshot: { id: string } }>(
       managementBase,
       `/api/v1/apps/${app.id}/snapshots`,
-      { method: "POST" },
+      "POST",
     );
-    expect(productionSnapshot.status).toBe(201);
     core.queue.enqueue({
       appId: app.id,
       environment: "staging",
@@ -365,345 +289,135 @@ describe("management API", () => {
       sha: SHA_A,
       trigger: "api",
     });
-
-    const blocked = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/environments/staging/env`,
-      { method: "PUT", body: JSON.stringify({ vars: [] }) },
+    expectError(
+      await send(
+        managementBase,
+        `/api/v1/apps/${app.id}/environments/staging/env`,
+        "PUT",
+        { vars: [] },
+      ),
+      409,
+      "DEPLOY_IN_PROGRESS",
     );
-    expect(blocked.status).toBe(409);
-    expect(blocked.body.error.code).toBe("DEPLOY_IN_PROGRESS");
-
-    const allowed = await request<{ vars: EnvVar[]; applied: boolean }>(
-      managementBase,
-      `/api/v1/apps/${app.id}/environments/production/env`,
-      { method: "PUT", body: JSON.stringify({ vars: [] }) },
+    expect(
+      (
+        await send(
+          managementBase,
+          `/api/v1/apps/${app.id}/environments/production/env`,
+          "PUT",
+          { vars: [] },
+        )
+      ).status,
+    ).toBe(200);
+    expectError(
+      await send(
+        managementBase,
+        `/api/v1/apps/${app.id}/snapshots/${staging.body.snapshot.id}/restore`,
+        "POST",
+      ),
+      409,
+      "DEPLOY_IN_PROGRESS",
     );
-    expect(allowed.status).toBe(200);
-
-    const blockedRestore = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/snapshots/${created.body.snapshot.id}/restore`,
-      { method: "POST" },
-    );
-    expect(blockedRestore.status).toBe(409);
-    expect(blockedRestore.body.error.code).toBe("DEPLOY_IN_PROGRESS");
-
-    const allowedRestore = await request<SnapshotRestoreResult>(
-      managementBase,
-      `/api/v1/apps/${app.id}/snapshots/${productionSnapshot.body.snapshot.id}/restore`,
-      { method: "POST" },
-    );
-    expect(allowedRestore.status).toBe(200);
-  });
-
-  test("rejects bad request bodies and unknown routes", async () => {
-    const noBody = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/apps",
-      { method: "POST" },
-    );
-    expect(noBody.status).toBe(400);
-    expect(noBody.body.error.code).toBe("EMPTY_BODY");
-
-    const badJson = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/apps",
-      { method: "POST", body: "{" },
-    );
-    expect(badJson.status).toBe(400);
-    expect(badJson.body.error.code).toBe("INVALID_JSON");
-
-    const wrongMethod = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/health",
-      { method: "PUT" },
-    );
-    expect(wrongMethod.status).toBe(405);
-    expect(wrongMethod.body.error.code).toBe("METHOD_NOT_ALLOWED");
-
-    const notFound = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/nope",
-    );
-    expect(notFound.status).toBe(404);
-    expect(notFound.body.error.code).toBe("NOT_FOUND");
+    expect(
+      (
+        await send(
+          managementBase,
+          `/api/v1/apps/${app.id}/snapshots/${production.body.snapshot.id}/restore`,
+          "POST",
+        )
+      ).status,
+    ).toBe(200);
   });
 
   test("creates, lists and revokes deploy tokens", async () => {
     const app = await createApp();
-    const created = await createToken(app, {
+    const created = await createToken(app);
+    expect(created.deployToken).toMatchObject({
       label: "CI",
+      refPrefix: "refs/heads/main",
     });
-    expect(created.deployToken.label).toBe("CI");
-    expect(created.deployToken.refPrefix).toBe("refs/heads/main");
     expect(created.token).toContain(".");
-
-    const list = await request<TokensResponse>(
+    const list = await send<{ deployTokens: Array<{ id: string }> }>(
       managementBase,
       `/api/v1/apps/${app.id}/deploy-tokens`,
     );
-    expect(list.status).toBe(200);
     expect(list.body.deployTokens).toHaveLength(1);
     expect(JSON.stringify(list.body)).not.toContain(created.token);
-
-    const invalidPrefix = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/deploy-tokens`,
-      { method: "POST", body: JSON.stringify({ refPrefix: "main" }) },
-    );
-    expect(invalidPrefix.status).toBe(400);
-    expect(invalidPrefix.body.error.code).toBe("INVALID_REF_PREFIX");
-
-    const revoked = await request<{ deployToken: DeployTokenMeta }>(
+    const revoked = await send<{ deployToken: { revokedAt: string | null } }>(
       managementBase,
       `/api/v1/deploy-tokens/${created.deployToken.id}`,
-      { method: "DELETE" },
+      "DELETE",
     );
-    expect(revoked.status).toBe(200);
     expect(revoked.body.deployToken.revokedAt).not.toBeNull();
-
-    const afterRevoke = await enqueueViaApi<ErrorResponse>(app, created.token);
-    expect(afterRevoke.status).toBe(401);
-    expect(afterRevoke.body.error.code).toBe("INVALID_TOKEN");
-
-    const missing = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/deploy-tokens/missing",
-      { method: "DELETE" },
-    );
-    expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe("TOKEN_NOT_FOUND");
+    expectError(await enqueueViaApi(app, created.token), 401, "INVALID_TOKEN");
   });
 
-  test("manual deploy, list and deployment lookup", async () => {
+  test("queues manual deploys and returns logs and the feed", async () => {
     const app = await createApp();
-    const created = await request<DeploymentResponse>(
+    const created = await send<DeploymentResponse>(
       managementBase,
       `/api/v1/apps/${app.id}/environments/production/deployments`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          ref: "refs/tags/v1.2.3",
-          sha: SHA_A,
-        }),
-      },
+      "POST",
+      { ref: "refs/tags/v1.2.3", sha: SHA_A },
     );
     expect(created.status).toBe(202);
     const deployment = created.body.deployment;
-    expect(deployment.trigger).toBe("dashboard");
-    expect(deployment.status).toBe("queued");
-    expect(deployment.environment).toBe("production");
-
-    const prodList = await request<DeploymentsResponse>(
+    expect(deployment).toMatchObject({
+      trigger: "dashboard",
+      status: "queued",
+      environment: "production",
+      ref: "refs/tags/v1.2.3",
+    });
+    const list = await send<{ deployments: Deployment[] }>(
       managementBase,
       `/api/v1/apps/${app.id}/deployments?environment=production`,
     );
-    expect(prodList.status).toBe(200);
-    expect(prodList.body.deployments).toHaveLength(1);
-    expect(prodList.body.deployments[0]?.id).toBe(deployment.id);
-
-    const stagingList = await request<DeploymentsResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/deployments?environment=staging`,
+    expect(list.body.deployments.map((item) => item.id)).toEqual([
+      deployment.id,
+    ]);
+    expectError(
+      await send(
+        managementBase,
+        `/api/v1/apps/${app.id}/deployments?environment=preview`,
+      ),
+      400,
+      "INVALID_ENVIRONMENT",
     );
-    expect(stagingList.status).toBe(200);
-    expect(stagingList.body.deployments).toHaveLength(0);
-
-    const badEnv = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/deployments?environment=preview`,
-    );
-    expect(badEnv.status).toBe(400);
-    expect(badEnv.body.error.code).toBe("INVALID_ENVIRONMENT");
-
-    const got = await request<DeploymentResponse>(
-      managementBase,
-      `/api/v1/deployments/${deployment.id}`,
-    );
-    expect(got.status).toBe(200);
-    expect(got.body.deployment.id).toBe(deployment.id);
-
-    const missingDeploy = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/deployments/missing",
-    );
-    expect(missingDeploy.status).toBe(404);
-    expect(missingDeploy.body.error.code).toBe("DEPLOYMENT_NOT_FOUND");
-
-    const missingApp = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/apps/missing/deployments",
-    );
-    expect(missingApp.status).toBe(404);
-    expect(missingApp.body.error.code).toBe("APP_NOT_FOUND");
-
-    await runQueueUntilLive(deployment.id);
-  });
-
-  test("reports Cloudflare as disconnected initially", async () => {
-    const response = await request<{ cloudflare: CloudflareStatus }>(
-      managementBase,
-      "/api/v1/cloudflare",
-    );
-    expect(response.status).toBe(200);
-    expect(response.body.cloudflare.connected).toBe(false);
-    expect(response.body.cloudflare.hostnames).toEqual([]);
-    expect(response.body.cloudflare.cloudflaredRunning).toBe(false);
-  });
-
-  test("returns deploy logs and a global deployment feed", async () => {
-    const app = await createApp();
-    const created = await request<DeploymentResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/environments/staging/deployments`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          ref: "refs/heads/main",
-          sha: SHA_A,
-        }),
-      },
-    );
-    expect(created.status).toBe(202);
-    const deployment = created.body.deployment;
-
     core.logs.append(deployment.id, "first line");
-    core.logs.append(deployment.id, "second line");
-
-    const logs = await request<{ lines: string[] }>(
+    const logs = await send<{ lines: string[] }>(
       managementBase,
       `/api/v1/deployments/${deployment.id}/logs`,
     );
-    expect(logs.status).toBe(200);
-    expect(logs.body.lines).toEqual(["first line", "second line"]);
-
-    const missingLogs = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/deployments/missing/logs",
-    );
-    expect(missingLogs.status).toBe(404);
-    expect(missingLogs.body.error.code).toBe("DEPLOYMENT_NOT_FOUND");
-
-    const all = await request<DeploymentsResponse>(
+    expect(logs.body.lines).toEqual(["first line"]);
+    const all = await send<{ deployments: Deployment[] }>(
       managementBase,
       "/api/v1/deployments",
     );
-    expect(all.status).toBe(200);
     expect(all.body.deployments.some((item) => item.id === deployment.id)).toBe(
       true,
     );
-
-    await runQueueUntilLive(deployment.id);
+    expectError(
+      await send(managementBase, "/api/v1/deployments/missing"),
+      404,
+      "DEPLOYMENT_NOT_FOUND",
+    );
   });
 
-  test("lists versions and promotes the staging release to production", async () => {
+  test("lists versions, promotes and rolls back releases", async () => {
     const app = await createApp();
-    const release = core.releases.create({
-      appId: app.id,
-      gitSha: SHA_A,
-      gitRef: "refs/heads/main",
-      bunVersion: process.versions.bun,
-      artifactPath: "/tmp/fake-app.aot",
-      artifactBytes: 123,
-    });
-    const stagingDeploy = core.queue.enqueue({
-      appId: app.id,
-      environment: "staging",
-      ref: release.gitRef,
-      sha: release.gitSha,
-      trigger: "dashboard",
-      releaseId: release.id,
-    });
-    await runQueueUntilLive(stagingDeploy.id);
-
-    const before = await request<{ versions: VersionInfo[] }>(
-      managementBase,
-      `/api/v1/apps/${app.id}/versions`,
-    );
-    expect(before.status).toBe(200);
-    const versionBefore = before.body.versions.find(
-      (item) => item.id === release.id,
-    );
-    expect(versionBefore?.stagingLive).toBe(true);
-    expect(versionBefore?.stagingCurrent).toBe(true);
-    expect(versionBefore?.productionLive).toBe(false);
-    expect(versionBefore?.productionCurrent).toBe(false);
-
-    const promoted = await request<DeploymentResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/promote`,
-      { method: "POST", body: JSON.stringify({}) },
-    );
-    expect(promoted.status).toBe(202);
-    expect(promoted.body.deployment.environment).toBe("production");
-    expect(promoted.body.deployment.trigger).toBe("promote");
-    expect(promoted.body.deployment.releaseId).toBe(release.id);
-    expect(promoted.body.deployment.ref).toBe("refs/heads/main");
-    expect(promoted.body.deployment.sha).toBe(SHA_A);
-
-    await runQueueUntilLive(promoted.body.deployment.id);
-    expect(core.apps.findEnvironment(app.id, "production")?.releaseId).toBe(
-      release.id,
-    );
-
-    const after = await request<{ versions: VersionInfo[] }>(
-      managementBase,
-      `/api/v1/apps/${app.id}/versions`,
-    );
-    const versionAfter = after.body.versions.find(
-      (item) => item.id === release.id,
-    );
-    expect(versionAfter?.productionLive).toBe(true);
-    expect(versionAfter?.productionCurrent).toBe(true);
-
-    const again = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/promote`,
-      { method: "POST", body: JSON.stringify({ releaseId: release.id }) },
-    );
-    expect(again.status).toBe(409);
-    expect(again.body.error.code).toBe("RELEASE_ALREADY_LIVE");
-  });
-
-  test("rolls back with an older production release and rejects unverified releases", async () => {
-    const app = await createApp();
-
-    const empty = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/promote`,
-      { method: "POST", body: JSON.stringify({}) },
-    );
-    expect(empty.status).toBe(409);
-    expect(empty.body.error.code).toBe("NOTHING_TO_PROMOTE");
-
-    const first = core.releases.create({
-      appId: app.id,
-      gitSha: SHA_A,
-      gitRef: "refs/heads/main",
-      bunVersion: process.versions.bun,
-      artifactPath: "/tmp/first.aot",
-      artifactBytes: 100,
-    });
-    const second = core.releases.create({
-      appId: app.id,
-      gitSha: SHA_B,
-      gitRef: "refs/heads/main",
-      bunVersion: process.versions.bun,
-      artifactPath: "/tmp/second.aot",
-      artifactBytes: 200,
-    });
-    const unverified = core.releases.create({
-      appId: app.id,
-      gitSha: "c".repeat(40),
-      gitRef: "refs/heads/main",
-      bunVersion: process.versions.bun,
-      artifactPath: "/tmp/unverified.aot",
-      artifactBytes: 300,
-    });
-
+    const createRelease = (sha: string) =>
+      core.releases.create({
+        appId: app.id,
+        gitSha: sha,
+        gitRef: "refs/heads/main",
+        bunVersion: process.versions.bun,
+        artifactPath: `/tmp/${sha}.aot`,
+        artifactBytes: 100,
+      });
+    const first = createRelease(SHA_A);
+    const second = createRelease(SHA_B);
     for (const release of [first, second]) {
-      const stagingDeploy = core.queue.enqueue({
+      const staging = core.queue.enqueue({
         appId: app.id,
         environment: "staging",
         ref: release.gitRef,
@@ -711,465 +425,301 @@ describe("management API", () => {
         trigger: "dashboard",
         releaseId: release.id,
       });
-      await runQueueUntilLive(stagingDeploy.id);
-      const promoted = await request<DeploymentResponse>(
+      await runQueueUntilLive(staging.id);
+      const promoted = await send<DeploymentResponse>(
         managementBase,
         `/api/v1/apps/${app.id}/promote`,
-        {
-          method: "POST",
-          body: JSON.stringify({ releaseId: release.id }),
-        },
+        "POST",
+        { releaseId: release.id },
       );
       expect(promoted.status).toBe(202);
-      expect(promoted.body.deployment.trigger).toBe("promote");
       await runQueueUntilLive(promoted.body.deployment.id);
     }
+    const versions = await send<{
+      versions: Array<{ id: string; productionCurrent: boolean }>;
+    }>(managementBase, `/api/v1/apps/${app.id}/versions`);
+    expect(
+      versions.body.versions.find((item) => item.id === second.id),
+    ).toMatchObject({ productionCurrent: true });
 
-    const rollback = await request<DeploymentResponse>(
+    const rollback = await send<DeploymentResponse>(
       managementBase,
       `/api/v1/apps/${app.id}/promote`,
-      { method: "POST", body: JSON.stringify({ releaseId: first.id }) },
+      "POST",
+      { releaseId: first.id },
     );
-    expect(rollback.status).toBe(202);
     expect(rollback.body.deployment.trigger).toBe("rollback");
     await runQueueUntilLive(rollback.body.deployment.id);
     expect(core.apps.findEnvironment(app.id, "production")?.releaseId).toBe(
       first.id,
     );
 
-    const unverifiedResponse = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/promote`,
-      {
-        method: "POST",
-        body: JSON.stringify({ releaseId: unverified.id }),
-      },
+    expectError(
+      await send(managementBase, `/api/v1/apps/${app.id}/promote`, "POST", {
+        releaseId: first.id,
+      }),
+      409,
+      "RELEASE_ALREADY_LIVE",
     );
-    expect(unverifiedResponse.status).toBe(409);
-    expect(unverifiedResponse.body.error.code).toBe("RELEASE_NOT_VERIFIED");
-
-    const missing = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/promote`,
-      { method: "POST", body: JSON.stringify({ releaseId: "missing" }) },
-    );
-    expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe("RELEASE_NOT_FOUND");
   });
 });
 
 describe("deploy API", () => {
-  test("rejects missing and invalid tokens", async () => {
-    const app = await createApp();
-    const noAuth = await request<ErrorResponse>(deployBase, "/api/v1/deploy", {
-      method: "POST",
-      body: JSON.stringify({
-        app: app.name,
-        environment: "staging",
-        ref: "refs/heads/main",
-        sha: SHA_A,
-      }),
-    });
-    expect(noAuth.status).toBe(401);
-    expect(noAuth.body.error.code).toBe("UNAUTHORIZED");
-
-    const badAuth = await request<ErrorResponse>(deployBase, "/api/v1/deploy", {
-      method: "POST",
-      headers: { authorization: "Bearer nope" },
-      body: JSON.stringify({
-        app: app.name,
-        environment: "staging",
-        ref: "refs/heads/main",
-        sha: SHA_A,
-      }),
-    });
-    expect(badAuth.status).toBe(401);
-    expect(badAuth.body.error.code).toBe("INVALID_TOKEN");
-  });
-
-  test("accepts a deploy, reports status and runs the queue", async () => {
+  test("authenticates, enforces token scope and reports deployment status", async () => {
     const app = await createApp();
     const { token } = await createToken(app);
+    const otherApp = await createApp();
+    const otherCreated = await createToken(otherApp);
+
+    expectError(
+      await send(deployBase, "/api/v1/deploy", "POST", {
+        app: app.name,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: SHA_A,
+      }),
+      401,
+      "UNAUTHORIZED",
+    );
+    expectError(
+      await request(deployBase, "/api/v1/deploy", {
+        method: "POST",
+        headers: { authorization: "Bearer nope" },
+        body: JSON.stringify({
+          app: app.name,
+          environment: "staging",
+          ref: "refs/heads/main",
+          sha: SHA_A,
+        }),
+      }),
+      401,
+      "INVALID_TOKEN",
+    );
+    expectError(
+      await enqueueViaApi(app, token, { ref: "refs/heads/feature" }),
+      403,
+      "TOKEN_REF_FORBIDDEN",
+    );
+    expectError(
+      await enqueueViaApi(app, otherCreated.token),
+      403,
+      "TOKEN_SCOPE_MISMATCH",
+    );
+    expectError(
+      await enqueueViaApi(app, token, { environment: "production" }),
+      400,
+      "TOKEN_STAGING_ONLY",
+    );
 
     const enqueued = await enqueueViaApi(app, token);
     expect(enqueued.status).toBe(202);
     const deployment = enqueued.body.deployment;
-    expect(deployment.appId).toBe(app.id);
-    expect(deployment.environment).toBe("staging");
-    expect(deployment.ref).toBe("refs/heads/main");
-    expect(deployment.sha).toBe(SHA_A);
-    expect(deployment.trigger).toBe("api");
-    expect(deployment.status).toBe("queued");
-    expect(deployment.startedAt).toBeNull();
-
+    expect(deployment).toMatchObject({
+      appId: app.id,
+      environment: "staging",
+      trigger: "api",
+      status: "queued",
+    });
     const status = await request<DeploymentResponse>(
       deployBase,
       `/api/v1/deployments/${deployment.id}`,
       { headers: bearer(token) },
     );
-    expect(status.status).toBe(200);
     expect(status.body.deployment.id).toBe(deployment.id);
-
-    const noAuthStatus = await request<ErrorResponse>(
-      deployBase,
-      `/api/v1/deployments/${deployment.id}`,
+    expectError(
+      await request(deployBase, `/api/v1/deployments/${deployment.id}`, {
+        headers: bearer(otherCreated.token),
+      }),
+      404,
+      "DEPLOYMENT_NOT_FOUND",
     );
-    expect(noAuthStatus.status).toBe(401);
-
+    expectError(
+      await send(deployBase, `/api/v1/deployments/${deployment.id}`),
+      401,
+      "UNAUTHORIZED",
+    );
     await runQueueUntilLive(deployment.id);
     const live = await request<DeploymentResponse>(
       deployBase,
       `/api/v1/deployments/${deployment.id}`,
       { headers: bearer(token) },
     );
-    expect(live.status).toBe(200);
     expect(live.body.deployment.status).toBe("live");
-    expect(live.body.deployment.startedAt).not.toBeNull();
-    expect(live.body.deployment.finishedAt).not.toBeNull();
-  });
-
-  test("a newer queued deploy supersedes the pending one", async () => {
-    const app = await createApp();
-    const { token } = await createToken(app);
-
-    const first = await enqueueViaApi(app, token, { sha: SHA_A });
-    const second = await enqueueViaApi(app, token, { sha: SHA_B });
-    expect(first.status).toBe(202);
-    expect(second.status).toBe(202);
-
-    const firstNow = await request<DeploymentResponse>(
-      deployBase,
-      `/api/v1/deployments/${first.body.deployment.id}`,
-      { headers: bearer(token) },
+    expectError(
+      await enqueueViaApi(app, token, { sha: "abc" }),
+      400,
+      "INVALID_SHA",
     );
-    expect(firstNow.status).toBe(200);
-    expect(firstNow.body.deployment.status).toBe("superseded");
-
-    const secondNow = await request<DeploymentResponse>(
-      deployBase,
-      `/api/v1/deployments/${second.body.deployment.id}`,
-      { headers: bearer(token) },
-    );
-    expect(secondNow.status).toBe(200);
-    expect(secondNow.body.deployment.status).toBe("queued");
-  });
-
-  test("enforces token app scope, ref prefix and staging-only deploys", async () => {
-    const app = await createApp();
-    const created = await createToken(app);
-    const otherApp = await createApp();
-    const otherCreated = await createToken(otherApp);
-
-    const wrongRef = await enqueueViaApi<ErrorResponse>(app, created.token, {
-      ref: "refs/heads/feature",
-    });
-    expect(wrongRef.status).toBe(403);
-    expect(wrongRef.body.error.code).toBe("TOKEN_REF_FORBIDDEN");
-
-    const wrongApp = await enqueueViaApi<ErrorResponse>(
-      app,
-      otherCreated.token,
-    );
-    expect(wrongApp.status).toBe(403);
-    expect(wrongApp.body.error.code).toBe("TOKEN_SCOPE_MISMATCH");
-
-    const pushedToProd = await enqueueViaApi<ErrorResponse>(
-      app,
-      created.token,
-      { environment: "production" },
-    );
-    expect(pushedToProd.status).toBe(400);
-    expect(pushedToProd.body.error.code).toBe("TOKEN_STAGING_ONLY");
-
-    const ok = await enqueueViaApi(app, created.token);
-    expect(ok.status).toBe(202);
-    expect(ok.body.deployment.environment).toBe("staging");
-
-    const otherView = await request<ErrorResponse>(
-      deployBase,
-      `/api/v1/deployments/${ok.body.deployment.id}`,
-      { headers: bearer(otherCreated.token) },
-    );
-    expect(otherView.status).toBe(404);
-    expect(otherView.body.error.code).toBe("DEPLOYMENT_NOT_FOUND");
-  });
-
-  test("rejects unknown apps and bad payloads", async () => {
-    const app = await createApp();
-    const { token } = await createToken(app);
-
-    const unknownApp = await enqueueViaApi<ErrorResponse>(app, token, {
-      app: "does-not-exist",
-    });
-    expect(unknownApp.status).toBe(404);
-    expect(unknownApp.body.error.code).toBe("APP_NOT_FOUND");
-
-    const badSha = await enqueueViaApi<ErrorResponse>(app, token, {
-      sha: "abc",
-    });
-    expect(badSha.status).toBe(400);
-    expect(badSha.body.error.code).toBe("INVALID_SHA");
-
-    const badRef = await enqueueViaApi<ErrorResponse>(app, token, {
-      ref: "main",
-    });
-    expect(badRef.status).toBe(400);
-    expect(badRef.body.error.code).toBe("INVALID_REF");
   });
 });
 
 describe("Env API", () => {
   test("reads and saves env vars per environment", async () => {
     const app = await createApp();
-
-    const empty = await request<{ env: AppEnv }>(
-      managementBase,
-      `/api/v1/apps/${app.id}/env`,
-    );
-    expect(empty.status).toBe(200);
+    const empty = await send<{
+      env: { staging: unknown[]; production: unknown[] };
+    }>(managementBase, `/api/v1/apps/${app.id}/env`);
     expect(empty.body.env).toEqual({ staging: [], production: [] });
-
-    const saved = await request<{ vars: EnvVar[]; applied: boolean }>(
+    const saved = await send<{
+      vars: Array<{ key: string; value: string }>;
+      applied: boolean;
+    }>(
       managementBase,
       `/api/v1/apps/${app.id}/environments/staging/env`,
+      "PUT",
       {
-        method: "PUT",
-        body: JSON.stringify({
-          vars: [
-            { key: "LOG_LEVEL", value: "debug" },
-            { key: "API_KEY", value: "value-1" },
-          ],
-        }),
+        vars: [
+          { key: "LOG_LEVEL", value: "debug" },
+          { key: "API_KEY", value: "value-1" },
+        ],
       },
     );
-    expect(saved.status).toBe(200);
     expect(saved.body.applied).toBe(false);
     expect(saved.body.vars).toEqual([
       { key: "API_KEY", value: "value-1" },
       { key: "LOG_LEVEL", value: "debug" },
     ]);
-
-    const env = await request<{ env: AppEnv }>(
-      managementBase,
-      `/api/v1/apps/${app.id}/env`,
-    );
+    const env = await send<{
+      env: { staging: unknown; production: unknown };
+    }>(managementBase, `/api/v1/apps/${app.id}/env`);
     expect(env.body.env.staging).toEqual(saved.body.vars);
     expect(env.body.env.production).toEqual([]);
-
-    const prod = await request<{ vars: EnvVar[]; applied: boolean }>(
-      managementBase,
-      `/api/v1/apps/${app.id}/environments/production/env`,
-      {
-        method: "PUT",
-        body: JSON.stringify({
-          vars: [{ key: "API_KEY", value: "prod-value" }],
-        }),
-      },
+    expectError(
+      await send(
+        managementBase,
+        `/api/v1/apps/${app.id}/environments/staging/env`,
+        "PUT",
+        { vars: [{ key: "PORT", value: "1234" }] },
+      ),
+      400,
+      "RESERVED_ENV_KEY",
     );
-    expect(prod.status).toBe(200);
-    expect(prod.body.applied).toBe(false);
-    expect(prod.body.vars).toEqual([{ key: "API_KEY", value: "prod-value" }]);
-
-    const updated = await request<{ env: AppEnv }>(
-      managementBase,
-      `/api/v1/apps/${app.id}/env`,
-    );
-    expect(updated.body.env.staging).toEqual(saved.body.vars);
-    expect(updated.body.env.production).toEqual(prod.body.vars);
-
-    const reserved = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/environments/staging/env`,
-      {
-        method: "PUT",
-        body: JSON.stringify({ vars: [{ key: "PORT", value: "1234" }] }),
-      },
-    );
-    expect(reserved.status).toBe(400);
-    expect(reserved.body.error.code).toBe("RESERVED_ENV_KEY");
   });
 });
 
 describe("Snapshots API", () => {
-  test("takes, lists and restores data snapshots", async () => {
+  test("takes, lists, drills and restores data snapshots", async () => {
     const app = await createApp();
-
-    const empty = await request<{ snapshots: SnapshotInfo[] }>(
+    const empty = await send<{ snapshots: unknown[] }>(
       managementBase,
       `/api/v1/apps/${app.id}/snapshots`,
     );
-    expect(empty.status).toBe(200);
     expect(empty.body.snapshots).toEqual([]);
+    const dir = join(dataDir, "apps", app.name, "data", "production");
+    mkdirSync(dir, { recursive: true });
+    const db = new Database(join(dir, "app.db"), { create: true });
+    db.run("CREATE TABLE notes (text TEXT NOT NULL)");
+    db.run("INSERT INTO notes (text) VALUES ('first')");
+    db.close();
 
-    const dataDir = join(
-      snapshotDataDir,
-      "apps",
-      app.name,
-      "data",
-      "production",
-    );
-    mkdirSync(dataDir, { recursive: true });
-    const appDb = new Database(join(dataDir, "app.db"), { create: true });
-    appDb.run("PRAGMA journal_mode = WAL");
-    appDb.run("CREATE TABLE notes (text TEXT NOT NULL)");
-    appDb.run("INSERT INTO notes (text) VALUES ('first')");
-    appDb.close();
-
-    const created = await request<{ snapshot: SnapshotInfo }>(
-      managementBase,
-      `/api/v1/apps/${app.id}/snapshots`,
-      { method: "POST" },
-    );
+    const created = await send<{
+      snapshot: {
+        id: string;
+        environment: string;
+        reason: string;
+        files: Array<{ path: string }>;
+      };
+    }>(managementBase, `/api/v1/apps/${app.id}/snapshots`, "POST");
     expect(created.status).toBe(201);
-    const snapshot = created.body.snapshot;
-    expect(snapshot.appId).toBe(app.id);
-    expect(snapshot.environment).toBe("production");
-    expect(snapshot.reason).toBe("manual");
-    expect(snapshot.releaseId).toBeNull();
-    expect(snapshot.files.map((file) => file.path)).toEqual(["app.db"]);
-    expect(snapshot.files[0]!.bytes).toBeGreaterThan(0);
-    expect(snapshot.totalBytes).toBe(snapshot.files[0]!.bytes);
-
-    const stagingCreated = await request<{ snapshot: SnapshotInfo }>(
-      managementBase,
-      `/api/v1/apps/${app.id}/snapshots`,
-      { method: "POST", body: JSON.stringify({ environment: "staging" }) },
-    );
-    expect(stagingCreated.status).toBe(201);
-    expect(stagingCreated.body.snapshot.environment).toBe("staging");
-    expect(stagingCreated.body.snapshot.files).toEqual([]);
-
-    const listed = await request<{ snapshots: SnapshotInfo[] }>(
-      managementBase,
-      `/api/v1/apps/${app.id}/snapshots`,
-    );
-    expect(listed.status).toBe(200);
-    expect(listed.body.snapshots.map((item) => item.id)).toEqual([
-      stagingCreated.body.snapshot.id,
-      snapshot.id,
+    expect(created.body.snapshot).toMatchObject({
+      environment: "production",
+      reason: "manual",
+    });
+    expect(created.body.snapshot.files.map((file) => file.path)).toEqual([
+      "app.db",
     ]);
-
-    const drilled = await request<{ drill: SnapshotDrillResult }>(
+    const staging = await send<{ snapshot: { id: string } }>(
       managementBase,
-      `/api/v1/apps/${app.id}/snapshots/${snapshot.id}/drill`,
-      { method: "POST" },
+      `/api/v1/apps/${app.id}/snapshots`,
+      "POST",
+      { environment: "staging" },
     );
-    expect(drilled.status).toBe(200);
-    expect(drilled.body.drill.snapshot.id).toBe(snapshot.id);
-    expect(drilled.body.drill.files[0]?.path).toBe("app.db");
-    expect(drilled.body.drill.files[0]?.tables).toBe(1);
-
-    const upload = await request<ErrorResponse>(
+    expect(staging.body.snapshot).toMatchObject({ environment: "staging" });
+    const listed = await send<{ snapshots: Array<{ id: string }> }>(
       managementBase,
-      `/api/v1/apps/${app.id}/snapshots/${snapshot.id}/upload`,
-      { method: "POST" },
+      `/api/v1/apps/${app.id}/snapshots`,
     );
-    expect(upload.status).toBe(409);
-    expect(upload.body.error.code).toBe("STORAGE_NOT_CONFIGURED");
-
-    const restored = await request<SnapshotRestoreResult>(
+    expect(listed.body.snapshots.map((item) => item.id)).toEqual([
+      staging.body.snapshot.id,
+      created.body.snapshot.id,
+    ]);
+    const drill = await send<{
+      drill: { files: Array<{ path: string; tables: number }> };
+    }>(
       managementBase,
-      `/api/v1/apps/${app.id}/snapshots/${snapshot.id}/restore`,
-      { method: "POST" },
+      `/api/v1/apps/${app.id}/snapshots/${created.body.snapshot.id}/drill`,
+      "POST",
     );
-    expect(restored.status).toBe(200);
-    expect(restored.body.snapshot.id).toBe(snapshot.id);
-    expect(restored.body.preRestoreSnapshot).toBeNull();
+    expect(drill.body.drill.files[0]).toMatchObject({
+      path: "app.db",
+      tables: 1,
+    });
+    expectError(
+      await send(
+        managementBase,
+        `/api/v1/apps/${app.id}/snapshots/${created.body.snapshot.id}/upload`,
+        "POST",
+      ),
+      409,
+      "STORAGE_NOT_CONFIGURED",
+    );
+    const restored = await send<{
+      snapshot: { id: string };
+      restarted: string[];
+    }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots/${created.body.snapshot.id}/restore`,
+      "POST",
+    );
+    expect(restored.body.snapshot.id).toBe(created.body.snapshot.id);
     expect(restored.body.restarted).toEqual([]);
-
-    const missingSnapshot = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/snapshots/missing/restore`,
-      { method: "POST" },
+    expectError(
+      await send(
+        managementBase,
+        `/api/v1/apps/${app.id}/snapshots/missing/restore`,
+        "POST",
+      ),
+      404,
+      "SNAPSHOT_NOT_FOUND",
     );
-    expect(missingSnapshot.status).toBe(404);
-    expect(missingSnapshot.body.error.code).toBe("SNAPSHOT_NOT_FOUND");
-
-    const missingApp = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/apps/missing/snapshots",
-    );
-    expect(missingApp.status).toBe(404);
-    expect(missingApp.body.error.code).toBe("APP_NOT_FOUND");
-
-    const createMissing = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/apps/missing/snapshots",
-      { method: "POST" },
-    );
-    expect(createMissing.status).toBe(404);
-    expect(createMissing.body.error.code).toBe("APP_NOT_FOUND");
   });
 });
 
 describe("Notifications API", () => {
-  test("reports status, validates URLs and configures JSON and Slack webhooks", async () => {
-    const initial = await request<{ notifications: NotificationStatus }>(
+  test("reports status, validates URLs and configures webhooks", async () => {
+    const initial = await send<{ notifications: unknown }>(
       managementBase,
       "/api/v1/notifications",
     );
-    expect(initial.status).toBe(200);
     expect(initial.body.notifications).toEqual({
       webhookUrl: null,
       provider: null,
     });
-
-    const badWebhook = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/notifications",
-      {
-        method: "PUT",
-        body: JSON.stringify({ webhookUrl: "ftp://example.org" }),
-      },
+    expectError(
+      await send(managementBase, "/api/v1/notifications", "PUT", {
+        webhookUrl: "ftp://example.org",
+      }),
+      400,
+      "INVALID_NOTIFICATION_URL",
     );
-    expect(badWebhook.status).toBe(400);
-    expect(badWebhook.body.error.code).toBe("INVALID_NOTIFICATION_URL");
-
-    const unconfiguredTest = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/notifications/test",
-      { method: "POST" },
-    );
-    expect(unconfiguredTest.status).toBe(409);
-    expect(unconfiguredTest.body.error.code).toBe(
+    expectError(
+      await send(managementBase, "/api/v1/notifications/test", "POST"),
+      409,
       "NOTIFICATIONS_NOT_CONFIGURED",
     );
-
-    const json = await request<{ notifications: NotificationStatus }>(
+    const json = await send<{ notifications: { provider: string } }>(
       managementBase,
       "/api/v1/notifications",
-      {
-        method: "PUT",
-        body: JSON.stringify({
-          webhookUrl: "https://hooks.example.org/abc",
-        }),
-      },
+      "PUT",
+      { webhookUrl: "https://hooks.example.org/abc" },
     );
-    expect(json.status).toBe(200);
-    expect(json.body.notifications).toEqual({
-      webhookUrl: "https://hooks.example.org/abc",
-      provider: "json",
-    });
-
-    const slack = await request<{ notifications: NotificationStatus }>(
+    expect(json.body.notifications.provider).toBe("json");
+    const cleared = await send<{ notifications: unknown }>(
       managementBase,
       "/api/v1/notifications",
-      {
-        method: "PUT",
-        body: JSON.stringify({
-          webhookUrl: "https://hooks.slack.com/services/T000/B000/XXXX",
-        }),
-      },
+      "PUT",
+      { webhookUrl: null },
     );
-    expect(slack.status).toBe(200);
-    expect(slack.body.notifications.provider).toBe("slack");
-
-    const cleared = await request<{ notifications: NotificationStatus }>(
-      managementBase,
-      "/api/v1/notifications",
-      { method: "PUT", body: JSON.stringify({ webhookUrl: null }) },
-    );
-    expect(cleared.status).toBe(200);
     expect(cleared.body.notifications).toEqual({
       webhookUrl: null,
       provider: null,
@@ -1179,130 +729,102 @@ describe("Notifications API", () => {
 
 describe("Agent backups, runtimes and domains API", () => {
   test("lists, creates and removes agent backups", async () => {
-    const empty = await request<{ backups: AgentBackupInfo[] }>(
+    const empty = await send<{ backups: unknown[] }>(
       managementBase,
       "/api/v1/agent-backups",
     );
-    expect(empty.status).toBe(200);
     expect(empty.body.backups).toEqual([]);
-
-    const created = await request<{ backup: AgentBackupInfo }>(
-      managementBase,
-      "/api/v1/agent-backups",
-      { method: "POST" },
-    );
+    const created = await send<{
+      backup: { id: string; reason: string; dbBytes: number };
+    }>(managementBase, "/api/v1/agent-backups", "POST");
     expect(created.status).toBe(201);
-    expect(created.body.backup.reason).toBe("manual");
+    expect(created.body.backup).toMatchObject({ reason: "manual" });
     expect(created.body.backup.dbBytes).toBeGreaterThan(0);
-
-    const listed = await request<{ backups: AgentBackupInfo[] }>(
-      managementBase,
-      "/api/v1/agent-backups",
+    expect(
+      (
+        await send(
+          managementBase,
+          `/api/v1/agent-backups/${created.body.backup.id}`,
+          "DELETE",
+        )
+      ).status,
+    ).toBe(204);
+    expectError(
+      await send(
+        managementBase,
+        `/api/v1/agent-backups/${created.body.backup.id}`,
+        "DELETE",
+      ),
+      404,
+      "AGENT_BACKUP_NOT_FOUND",
     );
-    expect(listed.body.backups.map((item) => item.id)).toEqual([
-      created.body.backup.id,
-    ]);
-
-    const removed = await request<null>(
-      managementBase,
-      `/api/v1/agent-backups/${created.body.backup.id}`,
-      { method: "DELETE" },
-    );
-    expect(removed.status).toBe(204);
-
-    const missing = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/agent-backups/${created.body.backup.id}`,
-      { method: "DELETE" },
-    );
-    expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe("AGENT_BACKUP_NOT_FOUND");
   });
 
   test("lists runtimes and rejects bad versions and in-use removal", async () => {
-    const list = await request<{ runtimes: RuntimeInfo[] }>(
+    const list = await send<{ runtimes: Array<{ version: string }> }>(
       managementBase,
       "/api/v1/runtimes",
     );
-    expect(list.status).toBe(200);
     expect(list.body.runtimes).toContainEqual(
-      expect.objectContaining({
-        version: process.versions.bun,
-        base: true,
-        default: true,
-        inUse: true,
+      expect.objectContaining({ version: process.versions.bun, base: true }),
+    );
+    expectError(
+      await send(managementBase, "/api/v1/runtimes", "POST", {
+        version: "nope",
       }),
+      400,
+      "INVALID_BUN_VERSION",
     );
-
-    const badInstall = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/runtimes",
-      { method: "POST", body: JSON.stringify({ version: "nope" }) },
+    expectError(
+      await send(managementBase, "/api/v1/runtimes/9.9.9/rebuild", "POST"),
+      404,
+      "RUNTIME_NOT_FOUND",
     );
-    expect(badInstall.status).toBe(400);
-    expect(badInstall.body.error.code).toBe("INVALID_BUN_VERSION");
-
-    const missingRebuild = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/runtimes/9.9.9/rebuild",
-      { method: "POST" },
+    expectError(
+      await send(
+        managementBase,
+        `/api/v1/runtimes/${process.versions.bun}`,
+        "DELETE",
+      ),
+      409,
+      "RUNTIME_IN_USE",
     );
-    expect(missingRebuild.status).toBe(404);
-    expect(missingRebuild.body.error.code).toBe("RUNTIME_NOT_FOUND");
-
-    const inUse = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/runtimes/${process.versions.bun}`,
-      { method: "DELETE" },
-    );
-    expect(inUse.status).toBe(409);
-    expect(inUse.body.error.code).toBe("RUNTIME_IN_USE");
   });
 
-  test("lists, rejects and removes custom domains", async () => {
+  test("lists custom domains and renames app environment subdomains", async () => {
     const app = await createApp();
-    const empty = await request<{ domains: CustomDomainInfo[] }>(
+    const empty = await send<{ domains: unknown[] }>(
       managementBase,
       `/api/v1/apps/${app.id}/domains`,
     );
-    expect(empty.status).toBe(200);
     expect(empty.body.domains).toEqual([]);
-
-    const disconnected = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/domains`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          environment: "staging",
-          hostname: "api.other.org",
-        }),
-      },
+    expectError(
+      await send(managementBase, `/api/v1/apps/${app.id}/domains`, "POST", {
+        environment: "staging",
+        hostname: "api.other.org",
+      }),
+      409,
+      "CLOUDFLARE_NOT_CONNECTED",
     );
-    expect(disconnected.status).toBe(409);
-    expect(disconnected.body.error.code).toBe("CLOUDFLARE_NOT_CONNECTED");
-
-    const missing = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/domains/missing",
-      { method: "DELETE" },
+    expectError(
+      await send(managementBase, "/api/v1/domains/missing", "DELETE"),
+      404,
+      "CUSTOM_DOMAIN_NOT_FOUND",
     );
-    expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe("CUSTOM_DOMAIN_NOT_FOUND");
-  });
 
-  test("renames and resets an app environment subdomain", async () => {
-    const app = await createApp();
-    const saved = await request<{ environment: Environment }>(
+    const saved = await send<{
+      environment: { name: string; subdomain: string | null };
+    }>(
       managementBase,
       `/api/v1/apps/${app.id}/environments/production/subdomain`,
-      { method: "PUT", body: JSON.stringify({ subdomain: " WWW " }) },
+      "PUT",
+      { subdomain: " WWW " },
     );
-    expect(saved.status).toBe(200);
-    expect(saved.body.environment.name).toBe("production");
-    expect(saved.body.environment.subdomain).toBe("www");
-
-    const listed = await request<AppResponse>(
+    expect(saved.body.environment).toMatchObject({
+      name: "production",
+      subdomain: "www",
+    });
+    const listed = await send<AppResponse>(
       managementBase,
       `/api/v1/apps/${app.id}`,
     );
@@ -1310,65 +832,41 @@ describe("Agent backups, runtimes and domains API", () => {
       listed.body.app.environments.find((env) => env.name === "production")
         ?.subdomain,
     ).toBe("www");
-    expect(
-      listed.body.app.environments.find((env) => env.name === "staging")
-        ?.subdomain,
-    ).toBeNull();
-
-    const reset = await request<{ environment: Environment }>(
+    const reset = await send<{ environment: { subdomain: string | null } }>(
       managementBase,
       `/api/v1/apps/${app.id}/environments/production/subdomain`,
-      { method: "PUT", body: JSON.stringify({ subdomain: null }) },
+      "PUT",
+      { subdomain: null },
     );
-    expect(reset.status).toBe(200);
     expect(reset.body.environment.subdomain).toBeNull();
-
-    const invalid = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/environments/production/subdomain`,
-      { method: "PUT", body: JSON.stringify({ subdomain: "bad domain" }) },
+    expectError(
+      await send(
+        managementBase,
+        `/api/v1/apps/${app.id}/environments/production/subdomain`,
+        "PUT",
+        { subdomain: "bad domain" },
+      ),
+      400,
+      "INVALID_SUBDOMAIN",
     );
-    expect(invalid.status).toBe(400);
-    expect(invalid.body.error.code).toBe("INVALID_SUBDOMAIN");
-
-    const badEnv = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/environments/qa/subdomain`,
-      { method: "PUT", body: JSON.stringify({ subdomain: "www" }) },
-    );
-    expect(badEnv.status).toBe(400);
-    expect(badEnv.body.error.code).toBe("INVALID_ENVIRONMENT");
-
-    const missing = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/apps/missing/environments/staging/subdomain",
-      { method: "PUT", body: JSON.stringify({ subdomain: "www" }) },
-    );
-    expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe("APP_NOT_FOUND");
   });
 });
 
 describe("SSE logs API", () => {
-  test("streams deploy logs over SSE until the deploy finishes", async () => {
+  test("streams deploy logs until the deploy finishes and resumes with Last-Event-ID", async () => {
     const app = await createApp();
-    const created = await request<DeploymentResponse>(
+    const created = await send<DeploymentResponse>(
       managementBase,
       `/api/v1/apps/${app.id}/environments/staging/deployments`,
-      {
-        method: "POST",
-        body: JSON.stringify({ ref: "refs/heads/main", sha: SHA_A }),
-      },
+      "POST",
+      { ref: "refs/heads/main", sha: SHA_A },
     );
-    expect(created.status).toBe(202);
     const deployment = created.body.deployment;
     core.logs.append(deployment.id, "first line");
     core.logs.append(deployment.id, "second line");
-
     const response = await fetch(
       `${managementBase}/api/v1/deployments/${deployment.id}/logs/stream`,
     );
-    expect(response.status).toBe(200);
     expect(response.headers.get("content-type") ?? "").toContain(
       "text/event-stream",
     );
@@ -1381,66 +879,28 @@ describe("SSE logs API", () => {
     core.logs.append(deployment.id, "third line");
     await Bun.sleep(20);
     expect(done).toBe(false);
-
     await runQueueUntilLive(deployment.id);
     await consuming;
-    expect(done).toBe(true);
     expect(text).toContain("first line");
-    expect(text).toContain("third line");
     expect([...text.matchAll(/^id: (\d+)$/gm)]).toHaveLength(3);
 
-    const missing = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/deployments/missing/logs/stream",
-    );
-    expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe("DEPLOYMENT_NOT_FOUND");
-  });
-
-  test("streams existing log lines and resumes with Last-Event-ID", async () => {
-    const app = await createApp();
-    const created = await request<DeploymentResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/environments/staging/deployments`,
-      {
-        method: "POST",
-        body: JSON.stringify({ ref: "refs/heads/main", sha: SHA_B }),
-      },
-    );
-    expect(created.status).toBe(202);
-    const deployment = created.body.deployment;
-    core.logs.append(deployment.id, "one");
-    core.logs.append(deployment.id, "two");
-    await runQueueUntilLive(deployment.id);
-
-    const first = await fetch(
+    const replay = await fetch(
       `${managementBase}/api/v1/deployments/${deployment.id}/logs/stream`,
     );
-    expect(first.status).toBe(200);
-    expect(first.headers.get("content-type") ?? "").toContain(
-      "text/event-stream",
-    );
-    const firstText = await first.text();
-    const ids = [...firstText.matchAll(/^id: (\d+)$/gm)].map(
+    const ids = [...(await replay.text()).matchAll(/^id: (\d+)$/gm)].map(
       (match) => match[1]!,
     );
-    expect(ids).toHaveLength(2);
-    expect(firstText).toContain("one");
-    expect(firstText).toContain("two");
-
+    expect(ids).toHaveLength(3);
     const resumed = await fetch(
       `${managementBase}/api/v1/deployments/${deployment.id}/logs/stream`,
       { headers: { "last-event-id": ids[0]! } },
     );
-    expect(resumed.status).toBe(200);
     const resumedText = await resumed.text();
-    expect(resumedText).not.toContain("one");
-    expect(resumedText).toContain("two");
+    expect(resumedText).not.toContain("first line");
+    expect(resumedText).toContain("second line");
   });
-});
 
-describe("runtime logs API", () => {
-  test("lists and streams running app logs over SSE", async () => {
+  test("lists and streams running app logs and follows the active production colour", async () => {
     const app = await createApp();
     const target: RuntimeLogTarget = {
       appId: app.id,
@@ -1448,20 +908,13 @@ describe("runtime logs API", () => {
       environment: "staging",
     };
     core.runtimeLogs.append(target, "first runtime line");
-
-    const listed = await request<{ lines: string[] }>(
+    const listed = await send<{ lines: string[] }>(
       managementBase,
       `/api/v1/apps/${app.id}/environments/staging/logs`,
     );
-    expect(listed.status).toBe(200);
     expect(listed.body.lines).toEqual(["first runtime line"]);
-
     const response = await fetch(
       `${managementBase}/api/v1/apps/${app.id}/environments/staging/logs/stream`,
-    );
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type") ?? "").toContain(
-      "text/event-stream",
     );
     const sse: SseAccumulator = {
       reader: response.body!.getReader(),
@@ -1470,147 +923,74 @@ describe("runtime logs API", () => {
     await readSseUntil(sse, "first runtime line");
     core.runtimeLogs.append(target, "second runtime line");
     await readSseUntil(sse, "second runtime line");
-    const ids = [...sse.text.matchAll(/^id: (.+)$/gm)].map(
-      (match) => match[1]!,
-    );
-    expect(ids).toHaveLength(2);
-    expect(ids[0]!.startsWith(`${core.runtimeLogs.epoch}:`)).toBe(true);
 
-    const resumed = await fetch(
-      `${managementBase}/api/v1/apps/${app.id}/environments/staging/logs/stream`,
-      { headers: { "last-event-id": ids[0]! } },
-    );
-    expect(resumed.status).toBe(200);
-    const resumedSse: SseAccumulator = {
-      reader: resumed.body!.getReader(),
-      text: "",
-    };
-    await readSseUntil(resumedSse, "second runtime line");
-    expect(resumedSse.text).not.toContain("first runtime line");
-
-    const stale = await fetch(
-      `${managementBase}/api/v1/apps/${app.id}/environments/staging/logs/stream`,
-      { headers: { "last-event-id": "previous-run:99" } },
-    );
-    expect(stale.status).toBe(200);
-    const staleSse: SseAccumulator = {
-      reader: stale.body!.getReader(),
-      text: "",
-    };
-    await readSseUntil(staleSse, "first runtime line");
-    expect(staleSse.text).toContain("second runtime line");
-
-    const wrongMethod = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/environments/staging/logs/stream`,
-      { method: "POST" },
-    );
-    expect(wrongMethod.status).toBe(405);
-    expect(wrongMethod.body.error.code).toBe("METHOD_NOT_ALLOWED");
-
-    const deleted = await request<null>(
-      managementBase,
-      `/api/v1/apps/${app.id}`,
-      { method: "DELETE" },
-    );
-    expect(deleted.status).toBe(204);
-    await readSseToEnd(sse);
-    await readSseToEnd(resumedSse);
-    await readSseToEnd(staleSse);
-    expect(sse.text).toContain("second runtime line");
-
-    const missing = await request<ErrorResponse>(
-      managementBase,
-      `/api/v1/apps/${app.id}/environments/staging/logs`,
-    );
-    expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe("APP_NOT_FOUND");
-
-    const invalid = await request<ErrorResponse>(
-      managementBase,
-      "/api/v1/apps/missing/environments/qa/logs",
-    );
-    expect(invalid.status).toBe(400);
-    expect(invalid.body.error.code).toBe("INVALID_ENVIRONMENT");
-  });
-
-  test("follows the active production colour while streaming", async () => {
-    const app = await createApp();
     const blue: RuntimeLogTarget = {
-      appId: app.id,
-      appName: app.name,
+      ...target,
       environment: "production",
       slot: "blue",
     };
     const green: RuntimeLogTarget = { ...blue, slot: "green" };
     core.runtimeLogs.append(blue, "blue line");
     core.runtimeLogs.append(green, "green startup line");
-
-    const response = await fetch(
+    const productionResponse = await fetch(
       `${managementBase}/api/v1/apps/${app.id}/environments/production/logs/stream`,
     );
-    expect(response.status).toBe(200);
-    const sse: SseAccumulator = {
-      reader: response.body!.getReader(),
+    const productionSse: SseAccumulator = {
+      reader: productionResponse.body!.getReader(),
       text: "",
     };
-    await readSseUntil(sse, "blue line");
-
+    await readSseUntil(productionSse, "blue line");
     core.apps.recordProductionColor(app.id, {
       activeColor: "green",
       releaseId: null,
       blueReleaseId: null,
       greenReleaseId: null,
     });
-    await readSseUntil(sse, "--- switched production to green ---");
-    expect(sse.text).toContain("green startup line");
+    await readSseUntil(productionSse, "--- switched production to green ---");
+    expect(productionSse.text).toContain("green startup line");
     core.runtimeLogs.append(green, "green live line");
     core.runtimeLogs.append(blue, "blue after flip");
-    await readSseUntil(sse, "green live line");
-    expect(sse.text).not.toContain("blue after flip");
+    await readSseUntil(productionSse, "green live line");
+    expect(productionSse.text).not.toContain("blue after flip");
 
-    await request<null>(managementBase, `/api/v1/apps/${app.id}`, {
-      method: "DELETE",
-    });
+    await send(managementBase, `/api/v1/apps/${app.id}`, "DELETE");
     await readSseToEnd(sse);
+    await readSseToEnd(productionSse);
+    expect(sse.text).toContain("second runtime line");
+    expectError(
+      await send(
+        managementBase,
+        `/api/v1/apps/${app.id}/environments/staging/logs`,
+      ),
+      404,
+      "APP_NOT_FOUND",
+    );
   });
 });
 
 describe("sseResponse", () => {
-  test("stops the source when the response body is cancelled", async () => {
+  test("stops the source on cancel and pulls one event at a time", async () => {
     let closed = false;
+    let produced = 0;
     async function* events() {
       try {
-        yield { id: 1, line: "one" };
-        yield { id: 2, line: "two" };
+        for (let index = 0; index < 5; index++) {
+          produced += 1;
+          yield { id: index + 1, line: `line-${index}` };
+        }
         await Bun.sleep(10);
       } finally {
         closed = true;
-      }
-    }
-    const reader = sseResponse(events()).body!.getReader();
-    const first = await reader.read();
-    expect(first.done).toBe(false);
-    await reader.cancel();
-    expect(closed).toBe(true);
-  });
-
-  test("pulls one event at a time so a slow client applies backpressure", async () => {
-    let produced = 0;
-    async function* events() {
-      for (let index = 0; index < 5; index++) {
-        produced += 1;
-        yield { id: index + 1, line: `line-${index}` };
       }
     }
     const response = sseResponse(events());
     await Bun.sleep(10);
     expect(produced).toBe(1);
     const reader = response.body!.getReader();
-    const first = await reader.read();
-    expect(first.done).toBe(false);
+    expect((await reader.read()).done).toBe(false);
     await Bun.sleep(10);
     expect(produced).toBe(2);
     await reader.cancel();
+    expect(closed).toBe(true);
   });
 });

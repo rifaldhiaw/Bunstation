@@ -21,10 +21,9 @@ describe("LocalCloudflared", () => {
     writeFileSync(script, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
     chmodSync(script, 0o755);
 
-    const logs: string[] = [];
     const runner = new LocalCloudflared({
       path: script,
-      log: (line) => logs.push(line),
+      log: () => {},
     });
     try {
       runner.start("test-token");
@@ -38,7 +37,7 @@ describe("LocalCloudflared", () => {
 
     const missing = new LocalCloudflared({
       path: join(dir, "does-not-exist"),
-      log: (line) => logs.push(line),
+      log: () => {},
     });
     missing.start("test-token");
     await waitFor(() => !missing.running);

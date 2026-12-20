@@ -27,17 +27,19 @@ describe("DeployTokenService", () => {
 
   test("creates, verifies and lists a staging token", () => {
     const created = tokens.create(appId, { label: "  CI  " });
-
     expect(created.token.startsWith(`${created.deployToken.id}.`)).toBe(true);
-    expect(created.deployToken.appId).toBe(appId);
-    expect(created.deployToken.label).toBe("CI");
-    expect(created.deployToken.refPrefix).toBe("refs/heads/main");
-    expect(created.deployToken.revokedAt).toBeNull();
+    expect(created.deployToken).toMatchObject({
+      appId,
+      label: "CI",
+      refPrefix: "refs/heads/main",
+      revokedAt: null,
+    });
 
     const verified = tokens.verify(created.token);
-    expect(verified.id).toBe(created.deployToken.id);
-    expect(verified.refPrefix).toBe("refs/heads/main");
-
+    expect(verified).toMatchObject({
+      id: created.deployToken.id,
+      refPrefix: "refs/heads/main",
+    });
     const list = tokens.list(appId);
     expect(list).toHaveLength(1);
     expect(list[0]?.id).toBe(created.deployToken.id);
@@ -46,13 +48,13 @@ describe("DeployTokenService", () => {
   });
 
   test("accepts explicit ref prefixes and rejects bad input", () => {
-    const anyRefs = tokens.create(appId, { refPrefix: "refs/" });
-    expect(anyRefs.deployToken.refPrefix).toBe("refs/");
-
-    const feature = tokens.create(appId, {
-      refPrefix: "refs/heads/feature/",
-    });
-    expect(feature.deployToken.refPrefix).toBe("refs/heads/feature/");
+    expect(
+      tokens.create(appId, { refPrefix: "refs/" }).deployToken.refPrefix,
+    ).toBe("refs/");
+    expect(
+      tokens.create(appId, { refPrefix: "refs/heads/feature/" }).deployToken
+        .refPrefix,
+    ).toBe("refs/heads/feature/");
 
     expectHttpError(
       () => tokens.create(appId, { refPrefix: "main" }),
@@ -86,17 +88,15 @@ describe("DeployTokenService", () => {
     const revoked = tokens.revoke(created.deployToken.id);
     expect(revoked.revokedAt).not.toBeNull();
     expectHttpError(() => tokens.verify(created.token), 401, "INVALID_TOKEN");
-
-    const revokedAgain = tokens.revoke(created.deployToken.id);
-    expect(revokedAgain.revokedAt).toBe(revoked.revokedAt);
+    expect(tokens.revoke(created.deployToken.id).revokedAt).toBe(
+      revoked.revokedAt,
+    );
     expectHttpError(() => tokens.revoke("missing"), 404, "TOKEN_NOT_FOUND");
   });
 
   test("authorize checks the app and ref prefix", () => {
     const staging = tokens.create(appId, {}).deployToken;
-    const anyRefs = tokens.create(appId, {
-      refPrefix: "refs/",
-    }).deployToken;
+    const anyRefs = tokens.create(appId, { refPrefix: "refs/" }).deployToken;
 
     expect(() =>
       tokens.authorize(staging, appId, "refs/heads/main"),
@@ -111,7 +111,6 @@ describe("DeployTokenService", () => {
       403,
       "TOKEN_SCOPE_MISMATCH",
     );
-
     expect(() =>
       tokens.authorize(anyRefs, appId, "refs/heads/feature"),
     ).not.toThrow();

@@ -60,7 +60,9 @@ describe("RuntimeLogService", () => {
       "four",
     ]);
     expect(
-      logs.listEntries(staging, { after: entries[1]!.id }).map((e) => e.line),
+      logs
+        .listEntries(staging, { after: entries[1]!.id })
+        .map((entry) => entry.line),
     ).toEqual(["three", "four"]);
 
     const production = { ...staging, environment: "production" as const };
@@ -81,7 +83,6 @@ describe("RuntimeLogService", () => {
     logs.reset(staging);
     expect(logs.list(staging)).toEqual([]);
     expect(logs.list(production)).toEqual(["production line"]);
-    logs.reset(staging);
     logs.append(staging, "new line");
     expect(seen).toEqual(["new line"]);
     expect(logs.list(staging)).toEqual(["new line"]);
@@ -104,17 +105,15 @@ describe("RuntimeLogService", () => {
     logs.append(staging, "stale line");
 
     const seen: string[] = [];
-    const first = logs.subscribe(staging, (entry) => {
-      seen.push(entry.line);
-    });
+    const first = logs.subscribe(staging, (entry) => seen.push(entry.line));
     expect(started).toEqual([staging]);
     expect(logs.list(staging)).toEqual([]);
     source.emit?.("journal line");
     expect(seen).toEqual(["journal line"]);
 
-    const second = logs.subscribe(staging, (entry) => {
-      seen.push(`second:${entry.line}`);
-    });
+    const second = logs.subscribe(staging, (entry) =>
+      seen.push(`second:${entry.line}`),
+    );
     expect(started).toHaveLength(1);
     source.emit?.("next line");
     expect(seen).toEqual(["journal line", "next line", "second:next line"]);
