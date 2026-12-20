@@ -9,7 +9,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "@bunstation/shared";
-import { DirectorySourceFetcher, GitHubSourceFetcher } from "../src/source.ts";
+import {
+  DirectorySourceFetcher,
+  GitHubSourceFetcher,
+} from "../src/deploy/source.ts";
 
 const SHA = "a".repeat(40);
 const tempDirs: string[] = [];

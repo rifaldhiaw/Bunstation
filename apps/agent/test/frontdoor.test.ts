@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { colorPort, FrontDoor } from "../src/frontdoor.ts";
+import { colorPort, FrontDoor } from "../src/deploy/frontdoor.ts";
 
 const servers: Array<{
   stop(closeActiveConnections?: boolean): Promise<void>;

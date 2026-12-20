@@ -10,12 +10,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
-import { DeployQueue } from "../src/deploy-queue.ts";
-import { ReleaseService } from "../src/releases.ts";
-import type { SystemCommand } from "../src/command-runner.ts";
-import { rebuildAppsOnRuntime, RuntimesService } from "../src/runtimes.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import { DeployQueue } from "../src/services/deploy-queue.ts";
+import { ReleaseService } from "../src/services/releases.ts";
+import type { SystemCommand } from "../src/lib/command-runner.ts";
+import {
+  rebuildAppsOnRuntime,
+  RuntimesService,
+} from "../src/services/runtimes.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

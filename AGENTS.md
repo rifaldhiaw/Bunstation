@@ -7,14 +7,21 @@ All v1 items are built; there is no open tracker.
 ## Repo map
 
 - `apps/agent/src/`: Bun agent. Read `index.ts` (wiring/env) and `server.ts`
-  (`createCore`/servers) first. Services: `apps`, `pipeline`, `deploy-queue`,
-  `deploy-tokens`, `env-vars`, `snapshots`, `backups`, `schedules`,
-  `notifications`, `cloudflare`, `github`, `runtimes`, `storage`, `frontdoor`,
-  `supervisor`, `systemd`, `builder`, `source`, `secrets`, `rpc`.
+  (`createCore`/servers) first. `rpc.ts` holds the oRPC/OpenAPI handlers.
+  `lib/` has shared helpers (`config`, `db`, `errors`, `http`, `ids`, `paths`,
+  `secrets`, `stream`, `validation`, `command-runner`). `services/` has the
+  DB-backed services (`apps`, `env-vars`, `deploy-tokens`, `releases`, `logs`,
+  `runtimes`, `snapshots`, `backups`, `schedules`, `notifications`, `storage`,
+  `deploy-queue`). `deploy/` has the pipeline/runtime (`pipeline`, `builder`,
+  `build-config`, `frontdoor`, `source`, `supervisor`, `systemd`).
+  `integrations/` has `cloudflare`, `cloudflared`, `github`.
 - `apps/agent/test/`: `bun:test` suites with fake fetch/run/scheduler/systemd;
   fixtures in `fixtures/`.
-- `apps/ui/src/`: React 19 dashboard, no framework/CSS deps, self-hosted fonts;
-  `api.ts` is the only network layer; `DESIGN.md` is the visual direction.
+- `apps/ui/src/`: React 19 dashboard, no framework/CSS deps, self-hosted fonts.
+  `lib/api.ts` is the only network layer; `views/` are the routed screens;
+  `sections/` are the app detail sections; `setup/` is the first-run guide,
+  new-app dialog and connect forms; `components/` holds shared UI;
+  `DESIGN.md` is the visual direction.
 - `packages/api/src/index.ts`: oRPC v2 contract (management + deploy APIs).
   `packages/shared/src/types.ts`: shared JSON types.
 - `bin/bunstation`, `scripts/bunstation-cli.ts`: local CLI (SSH tunnel + JSON
@@ -50,13 +57,13 @@ Run all before committing. Tests take ~10 s (real `bun compile` in
   metadata, `OpenAPIHandler` under `/api/v1`, preserving REST paths, statuses,
   JSON error envelope `{ "error": { "code", "message" } }` and 405s. Only
   `POST /github` (raw-body HMAC) is hand-written in `server.ts`. Validation
-  stays in services (`validation.ts`, `errors.ts`), not schemas. 204 routes use
-  `.output(orpcType<void>())` and handlers return `undefined`.
+  stays in services (`lib/validation.ts`, `lib/errors.ts`), not schemas. 204
+  routes use `.output(orpcType<void>())` and handlers return `undefined`.
 - **Errors:** services throw `HttpError(status, code, message)` or
   `badRequest`/`notFound`/`conflict`; register new codes in
   `API_ERROR_STATUSES` (`rpc.ts`).
 - **Control DB:** `bun:sqlite`, `PRAGMA foreign_keys = ON`, WAL on files,
-  `busy_timeout`. `db.ts` is schema truth. New tables: `CREATE TABLE IF NOT
+  `busy_timeout`. `lib/db.ts` is schema truth. New tables: `CREATE TABLE IF NOT
 EXISTS` in `SCHEMA`. New columns: `ensureColumn(db, table, column,
 definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   Changing a CHECK constraint needs an explicit migration (see
@@ -74,13 +81,13 @@ app.aot` → manifest + release row → activate → health check → rollback �
   One active deploy per app-env; newer queued supersedes; `recoverInterrupted`
   fails interrupted deploys.
 - **Staging vs production:** staging restarts in place on its port. Production is
-  blue-green: `FrontDoor` (`frontdoor.ts`) listens on the environment port and
-  proxies to the active colour port; deploy/promote/rollback/env change starts
-  the idle colour, waits for health, flips, records `activeColor` + colour
-  release ids, stops the old colour; failed health stops the new colour and keeps
-  the old serving. `restoreFrontDoors()` in `createCore` resumes listeners for
-  running production releases. Take a pre-production snapshot before a production
-  switch (fail the switch if snapshot fails).
+  blue-green: `FrontDoor` (`deploy/frontdoor.ts`) listens on the environment
+  port and proxies to the active colour port; deploy/promote/rollback/env change
+  starts the idle colour, waits for health, flips, records `activeColor` +
+  colour release ids, stops the old colour; failed health stops the new colour
+  and keeps the old serving. `restoreFrontDoors()` in `createCore` resumes
+  listeners for running production releases. Take a pre-production snapshot
+  before a production switch (fail the switch if snapshot fails).
 - **Supervisors/units:** `LocalSupervisor` (dev child processes) and
   `SystemdSupervisor` (VPS). Staging/default unit
   `bunstation-app-<app>-<env>.service` + `apps/<app>/env/<env>.env`; production
@@ -170,21 +177,22 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   injected deps; routes stay thin. No new dependencies unless asked; `@orpc/*`
   stays pinned at `2.0.0-beta.55`; no Zod/Valibot.
 - UI: React function components + hooks, plain CSS in `apps/ui/src/styles.css`,
-  no UI/CSS dependencies. All network calls in `apps/ui/src/api.ts`. Use existing
-  views/classes (`loading-note`, `empty-note`, `ErrorBanner`, `form-error`,
-  `env-saved`); add station views in `App.tsx`/`TopBar.tsx`. Follow
+  no UI/CSS dependencies. All network calls in `apps/ui/src/lib/api.ts`. Use
+  existing views/classes (`loading-note`, `empty-note`, `ErrorBanner`,
+  `form-error`, `env-saved`); add station views in
+  `apps/ui/src/App.tsx`/`apps/ui/src/components/TopBar.tsx`. Follow
   `apps/ui/DESIGN.md` (paper/ink/tangerine, one bold env pair, quiet tables;
   dark only logs/revealed tokens).
 - Adding an API procedure: interfaces in `packages/api/src/index.ts` + procedure
   with `openapi` metadata/success status → handler + `API_ERROR_STATUSES` in
-  `rpc.ts` → `apps/ui/src/api.ts` method → service test + `rpc.test.ts`
+  `rpc.ts` → `apps/ui/src/lib/api.ts` method → service test + `rpc.test.ts`
   typed-client check (`http.test.ts` if status/405/shape matters).
 - Adding a service: construct in `createCore` (`server.ts`), expose on
   `AgentCore`, pass options/env from `index.ts`, inject fakes in tests. Keep
   `createCore` sync and side-effect-light (front doors restored once).
-- Use `newId()`/`nowIso()` (`ids.ts`), `appPaths()` for paths, `SecretBox` for
-  secrets, `HttpError` helpers for failures. Never hand-edit `dist/`,
-  `node_modules/`, `.data*`, `.tools/` or spike outputs.
+- Use `newId()`/`nowIso()` (`lib/ids.ts`), `appPaths()` (`lib/paths.ts`),
+  `SecretBox` (`lib/secrets.ts`) for secrets, `HttpError` helpers for failures.
+  Never hand-edit `dist/`, `node_modules/`, `.data*`, `.tools/` or spike outputs.
 - Git: don't commit, branch, push or open PRs unless asked. When asked, keep
   focused commits using `feat: ...`/`fix: ...`/`docs: ...`/`dev: ...`, no
   signatures or tool attributions.

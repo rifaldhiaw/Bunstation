@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { HttpError } from "../src/errors.ts";
+import { HttpError } from "../src/lib/errors.ts";
 
 export function expectHttpError(
   fn: () => unknown,

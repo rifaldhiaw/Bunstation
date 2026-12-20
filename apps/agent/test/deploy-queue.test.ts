@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import type { Deployment } from "@bunstation/shared";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
 import {
   DeployQueue,
   type DeployContext,
   type DeployRunner,
   type DeployRunResult,
-} from "../src/deploy-queue.ts";
+} from "../src/services/deploy-queue.ts";
 import { expectHttpError, waitFor } from "./helpers.ts";
 
 const SHA_A = "a".repeat(40);

@@ -9,17 +9,17 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
 import {
   DEFAULT_CLEANUP_CRON,
   DEFAULT_SNAPSHOT_CRON,
   parseCronSetting,
   Schedules,
   type CronJob,
-} from "../src/schedules.ts";
-import { SnapshotsService } from "../src/snapshots.ts";
-import { appPaths } from "../src/paths.ts";
+} from "../src/services/schedules.ts";
+import { SnapshotsService } from "../src/services/snapshots.ts";
+import { appPaths } from "../src/lib/paths.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

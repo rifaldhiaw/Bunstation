@@ -1,0 +1,854 @@
+import type { Database } from "bun:sqlite";
+import {
+  existsSync,
+  mkdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+import {
+  formatBytes,
+  type App,
+  type AppWithEnvironments,
+  type ColorSlot,
+  type Deployment,
+  type Environment,
+  type EnvironmentName,
+  type Release,
+  type SnapshotInfo,
+  type SnapshotRestoreResult,
+} from "@bunstation/shared";
+import type { AppService } from "../services/apps.ts";
+import type { Builder } from "./builder.ts";
+import { resolveEntry } from "./build-config.ts";
+import { runCommand } from "../lib/command-runner.ts";
+import type {
+  DeployContext,
+  DeployRunResult,
+  DeployRunner,
+} from "../services/deploy-queue.ts";
+import type { EnvVarsService } from "../services/env-vars.ts";
+import { errorMessage } from "../lib/errors.ts";
+import { colorPort, FrontDoor } from "./frontdoor.ts";
+import { newId, nowIso } from "../lib/ids.ts";
+import { appPaths, type AppPaths } from "../lib/paths.ts";
+import type { ReleaseService } from "../services/releases.ts";
+import type { RuntimesService } from "../services/runtimes.ts";
+import type { SnapshotsService } from "../services/snapshots.ts";
+import type { SourceFetcher } from "./source.ts";
+import type { RunSpec, Supervisor } from "./supervisor.ts";
+
+export interface DeployPipelineDeps {
+  db: Database;
+  apps: AppService;
+  releases: ReleaseService;
+  envs?: EnvVarsService;
+  snapshots: SnapshotsService;
+}
+
+export interface DeployPipelineOptions {
+  dataDir: string;
+  bunPath: string;
+  sourceFetcher: SourceFetcher;
+  supervisor: Supervisor;
+  healthTimeoutMs?: number;
+  healthPollMs?: number;
+  commandTimeoutMs?: number;
+  releaseRetention?: number;
+  frontDoor?: FrontDoor;
+  runtimes?: RuntimesService;
+  builder?: Builder;
+}
+
+export class DeployPipeline implements DeployRunner {
+  private readonly healthTimeoutMs: number;
+  private readonly healthPollMs: number;
+  private readonly commandTimeoutMs: number;
+  private readonly releaseRetention: number;
+  private readonly frontDoor: FrontDoor;
+
+  constructor(
+    private readonly deps: DeployPipelineDeps,
+    private readonly options: DeployPipelineOptions,
+  ) {
+    this.healthTimeoutMs = options.healthTimeoutMs ?? 15000;
+    this.healthPollMs = options.healthPollMs ?? 200;
+    this.commandTimeoutMs = options.commandTimeoutMs ?? 300000;
+    this.releaseRetention = options.releaseRetention ?? 5;
+    this.frontDoor = options.frontDoor ?? new FrontDoor();
+    if (!Number.isInteger(this.releaseRetention) || this.releaseRetention < 1) {
+      throw new Error(
+        `Release retention must be a positive integer: ${this.releaseRetention}`,
+      );
+    }
+  }
+
+  async run(
+    deployment: Deployment,
+    context: DeployContext,
+  ): Promise<DeployRunResult> {
+    const log = context.log;
+    const app = this.deps.apps.findById(deployment.appId);
+    if (!app) throw new Error(`App not found: ${deployment.appId}`);
+    const environment = this.deps.apps.findEnvironment(
+      app.id,
+      deployment.environment,
+    );
+    if (!environment) {
+      throw new Error(
+        `Environment not found: ${app.name}/${deployment.environment}`,
+      );
+    }
+
+    const paths = appPaths(this.options.dataDir, app.name);
+    log(
+      `deploy ${deployment.id}: ${app.name}/${environment.name} ${deployment.ref} @ ${deployment.sha.slice(0, 7)}`,
+    );
+
+    if (deployment.releaseId !== null) {
+      const release = this.deps.releases.get(deployment.releaseId);
+      if (!release) {
+        throw new Error(`Release not found: ${deployment.releaseId}`);
+      }
+      if (release.appId !== app.id) {
+        throw new Error(`Release ${release.id} belongs to another app`);
+      }
+      log(
+        `using existing release ${release.id} without a build (${deployment.trigger})`,
+      );
+      await this.activate(app, environment, release, paths, context);
+      this.pruneReleases(app.id, paths, log);
+      log(
+        `deploy ${deployment.id} is live on 127.0.0.1:${environment.port}${app.healthPath}`,
+      );
+      return { releaseId: release.id };
+    }
+
+    mkdirSync(paths.buildsDir, { recursive: true });
+    const workspace = join(paths.buildsDir, deployment.id);
+    rmSync(workspace, { recursive: true, force: true });
+    mkdirSync(workspace, { recursive: true });
+    const buildRuntime = this.options.runtimes?.defaultRuntime() ?? {
+      version: process.versions.bun ?? "unknown",
+      bunPath: this.options.bunPath,
+    };
+    log(`building with Bun ${buildRuntime.version} (${buildRuntime.bunPath})`);
+    if (this.options.builder) {
+      this.options.builder.prepareWorkspace(workspace, log);
+    }
+
+    try {
+      const sourceRoot = await this.options.sourceFetcher.fetch({
+        app,
+        ref: deployment.ref,
+        sha: deployment.sha,
+        workDir: workspace,
+        log,
+        signal: context.signal,
+      });
+      checkAborted(context.signal);
+
+      const buildRoot = resolveBuildRoot(sourceRoot, app.rootDirectory);
+      const entry = resolveEntry(buildRoot, app.entry);
+      log(
+        `build root: ${relative(workspace, buildRoot) || "."}; entry: ${entry}`,
+      );
+
+      await this.installDependencies(
+        buildRoot,
+        workspace,
+        context,
+        buildRuntime.bunPath,
+      );
+      checkAborted(context.signal);
+
+      const releaseId = newId();
+      const releaseDir = join(paths.releasesDir, releaseId);
+      mkdirSync(releaseDir, { recursive: true });
+      const artifactPath = join(releaseDir, "app.aot");
+      this.options.builder?.prepareReleaseDir(releaseDir, log);
+
+      log("running bun compile --no-compile-runtime");
+      const buildStarted = performance.now();
+      let compileCode: number;
+      try {
+        const result = await runCommand(
+          this.wrapBuildCommand([
+            buildRuntime.bunPath,
+            "compile",
+            "--no-compile-runtime",
+            entry,
+            "--outfile",
+            artifactPath,
+          ]),
+          {
+            cwd: buildRoot,
+            env: this.buildEnv(workspace),
+            signal: context.signal,
+            timeoutMs: this.commandTimeoutMs,
+            log,
+          },
+        );
+        compileCode = result.code;
+      } catch (error) {
+        rmSync(releaseDir, { recursive: true, force: true });
+        throw error;
+      }
+      const buildMs = Math.round(performance.now() - buildStarted);
+
+      if (compileCode !== 0) {
+        rmSync(releaseDir, { recursive: true, force: true });
+        throw new Error(`bun compile failed with exit code ${compileCode}`);
+      }
+      if (!existsSync(artifactPath)) {
+        rmSync(releaseDir, { recursive: true, force: true });
+        throw new Error("bun compile exited 0 but wrote no artifact");
+      }
+      this.options.builder?.finishReleaseDir(releaseDir, log);
+
+      const artifactBytes = statSync(artifactPath).size;
+      const bunVersion = buildRuntime.version;
+      const createdAt = nowIso();
+      writeFileSync(
+        join(releaseDir, "manifest.json"),
+        `${JSON.stringify(
+          {
+            id: releaseId,
+            app: app.name,
+            appId: app.id,
+            environment: environment.name,
+            ref: deployment.ref,
+            sha: deployment.sha,
+            bunVersion,
+            entry,
+            artifact: "app.aot",
+            artifactBytes,
+            buildMs,
+            createdAt,
+          },
+          null,
+          2,
+        )}\n`,
+      );
+
+      const release = this.deps.releases.create({
+        id: releaseId,
+        appId: app.id,
+        gitSha: deployment.sha,
+        gitRef: deployment.ref,
+        bunVersion,
+        artifactPath,
+        artifactBytes,
+      });
+      log(
+        `release ${release.id} built: ${formatBytes(artifactBytes)} in ${buildMs} ms`,
+      );
+
+      try {
+        await this.activate(app, environment, release, paths, context);
+      } catch (error) {
+        this.removeRelease(release, paths, log);
+        throw error;
+      }
+      this.pruneReleases(app.id, paths, log);
+      log(
+        `deploy ${deployment.id} is live on 127.0.0.1:${environment.port}${app.healthPath}`,
+      );
+      return { releaseId: release.id };
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  }
+
+  async applyEnvChange(
+    appId: string,
+    environment: EnvironmentName,
+  ): Promise<boolean> {
+    const app = this.deps.apps.findById(appId);
+    if (!app) throw new Error(`App not found: ${appId}`);
+    const env = this.deps.apps.findEnvironment(appId, environment);
+    if (!env) throw new Error(`Environment not found: ${environment}`);
+    if (env.releaseId === null) return false;
+    const release = this.deps.releases.get(env.releaseId);
+    if (!release) throw new Error(`Release not found: ${env.releaseId}`);
+
+    const paths = appPaths(this.options.dataDir, app.name);
+    const log = (line: string): void => {
+      console.log(`[env ${app.name}/${environment}] ${line}`);
+    };
+    const signal = new AbortController().signal;
+    if (environment === "production") {
+      await this.flipProduction(app, env, release, paths, { log, signal });
+      return true;
+    }
+    await this.options.supervisor.start(
+      this.runSpec(app, env, release, paths),
+      { log, signal },
+    );
+    await waitForHealth({
+      port: env.port,
+      path: app.healthPath,
+      timeoutMs: this.healthTimeoutMs,
+      pollMs: this.healthPollMs,
+      signal,
+    });
+    log(
+      `restarted release ${release.id} with updated env on 127.0.0.1:${env.port}${app.healthPath}`,
+    );
+    return true;
+  }
+
+  async restoreSnapshot(
+    appId: string,
+    snapshotId: string,
+  ): Promise<SnapshotRestoreResult> {
+    const app = this.deps.apps.get(appId);
+    const snapshots = this.deps.snapshots;
+    const snapshot = snapshots.get(app.id, snapshotId);
+    const paths = appPaths(this.options.dataDir, app.name);
+    const log = (line: string): void => {
+      console.log(`[restore ${app.name}] ${line}`);
+    };
+    log(`restoring snapshot ${snapshot.id} (${describeSnapshot(snapshot)})`);
+
+    let preRestoreSnapshot: SnapshotInfo | null = null;
+    try {
+      preRestoreSnapshot = snapshots.create(app.id, {
+        reason: "pre-restore",
+        keep: [snapshot.id],
+      });
+      log(`saved current data as snapshot ${preRestoreSnapshot.id}`);
+    } catch (error) {
+      log(`could not snapshot current data first: ${errorMessage(error)}`);
+    }
+
+    const running: Array<{ environment: Environment; release: Release }> = [];
+    for (const environment of app.environments) {
+      if (environment.releaseId === null) continue;
+      const release = this.deps.releases.get(environment.releaseId);
+      if (!release) {
+        log(
+          `release ${environment.releaseId} for ${environment.name} not found; skipping it`,
+        );
+        continue;
+      }
+      running.push({ environment, release });
+    }
+
+    for (const { environment } of running) {
+      const slot =
+        environment.name === "production" ? environment.activeColor : undefined;
+      await this.options.supervisor.stop(app.id, environment.name, slot);
+      log(`stopped ${environment.name}`);
+    }
+
+    let restoreError: string | null = null;
+    try {
+      snapshots.restoreData(snapshot);
+      log(`replaced SQLite files with snapshot ${snapshot.id}`);
+    } catch (error) {
+      restoreError = errorMessage(error);
+      log(`restore failed: ${restoreError}`);
+    }
+
+    const restarted: EnvironmentName[] = [];
+    const failures: string[] = [];
+    const signal = new AbortController().signal;
+    for (const { environment, release } of running) {
+      const slot =
+        environment.name === "production" ? environment.activeColor : undefined;
+      const port =
+        environment.name === "production"
+          ? colorPort(environment.port, environment.activeColor)
+          : environment.port;
+      try {
+        await this.options.supervisor.start(
+          this.runSpec(app, environment, release, paths, { port, slot }),
+          { log, signal },
+        );
+        await waitForHealth({
+          port,
+          path: app.healthPath,
+          timeoutMs: this.healthTimeoutMs,
+          pollMs: this.healthPollMs,
+          signal,
+        });
+        if (environment.name === "production") {
+          this.frontDoor.route({
+            appId: app.id,
+            appName: app.name,
+            environment: "production",
+            port: environment.port,
+            targetPort: port,
+          });
+        }
+        restarted.push(environment.name);
+        log(`started ${environment.name} on release ${release.id}`);
+      } catch (error) {
+        const message = errorMessage(error);
+        log(`starting ${environment.name} failed: ${message}`);
+        failures.push(`${environment.name}: ${message}`);
+        await this.options.supervisor
+          .stop(app.id, environment.name, slot)
+          .catch(() => {});
+      }
+    }
+
+    if (restoreError !== null) {
+      throw new Error(
+        `Restore of snapshot ${snapshot.id} failed: ${restoreError}`,
+      );
+    }
+    if (failures.length > 0) {
+      const undo =
+        preRestoreSnapshot === null
+          ? ""
+          : ` The data before the restore is saved as snapshot ${preRestoreSnapshot.id}.`;
+      throw new Error(
+        `Data restored, but restarting failed (${failures.join("; ")}).${undo}`,
+      );
+    }
+    return { snapshot, preRestoreSnapshot, restarted };
+  }
+
+  private async flipProduction(
+    app: App,
+    environment: Environment,
+    release: Release,
+    paths: AppPaths,
+    context: { log: (line: string) => void; signal: AbortSignal },
+  ): Promise<void> {
+    context.log("snapshotting SQLite data before switching production");
+    let snapshot: SnapshotInfo;
+    try {
+      snapshot = this.deps.snapshots.create(app.id, {
+        reason: "pre-production",
+      });
+    } catch (error) {
+      context.log(`snapshot failed: ${errorMessage(error)}`);
+      throw error;
+    }
+    context.log(`snapshot ${snapshot.id} taken: ${describeSnapshot(snapshot)}`);
+
+    const previousColor = environment.activeColor;
+    const previousReleaseId = environment.releaseId;
+    const targetColor: ColorSlot = previousColor === "blue" ? "green" : "blue";
+    const targetPort = colorPort(environment.port, targetColor);
+    context.log(
+      previousReleaseId !== null
+        ? `blue-green: starting release ${release.id} on ${targetColor} (127.0.0.1:${targetPort}) while ${previousColor} keeps serving`
+        : `blue-green: starting release ${release.id} on ${targetColor} (127.0.0.1:${targetPort})`,
+    );
+
+    try {
+      await this.options.supervisor.start(
+        this.runSpec(app, environment, release, paths, {
+          port: targetPort,
+          slot: targetColor,
+        }),
+        { log: context.log, signal: context.signal },
+      );
+      await waitForHealth({
+        port: targetPort,
+        path: app.healthPath,
+        timeoutMs: this.healthTimeoutMs,
+        pollMs: this.healthPollMs,
+        signal: context.signal,
+      });
+    } catch (error) {
+      context.log(`activation failed: ${errorMessage(error)}`);
+      await this.options.supervisor
+        .stop(app.id, environment.name, targetColor)
+        .catch((stopError: unknown) => {
+          context.log(
+            `failed to stop release ${release.id} on ${targetColor}: ${errorMessage(stopError)}`,
+          );
+        });
+      if (previousReleaseId !== null) {
+        this.frontDoor.route({
+          appId: app.id,
+          appName: app.name,
+          environment: "production",
+          port: environment.port,
+          targetPort: colorPort(environment.port, previousColor),
+        });
+        context.log(
+          `kept release ${previousReleaseId} on ${previousColor} (127.0.0.1:${environment.port})`,
+        );
+      } else {
+        await this.frontDoor
+          .close(app.id, "production")
+          .catch((closeError: unknown) => {
+            context.log(
+              `failed to close front door: ${errorMessage(closeError)}`,
+            );
+          });
+      }
+      throw error;
+    }
+
+    this.frontDoor.route({
+      appId: app.id,
+      appName: app.name,
+      environment: "production",
+      port: environment.port,
+      targetPort,
+    });
+    this.deps.apps.recordProductionColor(app.id, {
+      activeColor: targetColor,
+      releaseId: release.id,
+      blueReleaseId: targetColor === "blue" ? release.id : null,
+      greenReleaseId: targetColor === "green" ? release.id : null,
+    });
+    if (previousReleaseId !== null) {
+      await this.options.supervisor
+        .stop(app.id, environment.name, previousColor)
+        .catch((stopError: unknown) => {
+          context.log(
+            `failed to stop ${previousColor}: ${errorMessage(stopError)}`,
+          );
+        });
+      context.log(
+        `blue-green: flipped production to ${targetColor} (127.0.0.1:${environment.port} -> 127.0.0.1:${targetPort}); stopped ${previousColor}`,
+      );
+    } else {
+      context.log(
+        `blue-green: flipped production to ${targetColor} (127.0.0.1:${environment.port} -> 127.0.0.1:${targetPort})`,
+      );
+    }
+  }
+
+  private removeRelease(
+    release: Release,
+    paths: AppPaths,
+    log: (line: string) => void,
+  ): void {
+    try {
+      this.deps.releases.delete(release.id);
+      rmSync(join(paths.releasesDir, release.id), {
+        recursive: true,
+        force: true,
+      });
+      log(`removed release ${release.id} after failed activation`);
+    } catch (error) {
+      log(`failed to remove release ${release.id}: ${errorMessage(error)}`);
+    }
+  }
+
+  private pruneReleases(
+    appId: string,
+    paths: AppPaths,
+    log: (line: string) => void,
+  ): void {
+    try {
+      const pruned = this.deps.releases.prune(appId, {
+        retain: this.releaseRetention,
+      });
+      for (const release of pruned) {
+        rmSync(join(paths.releasesDir, release.id), {
+          recursive: true,
+          force: true,
+        });
+      }
+      if (pruned.length > 0) {
+        log(
+          `pruned ${pruned.length} old release${
+            pruned.length === 1 ? "" : "s"
+          } (keeping the last ${this.releaseRetention}): ${pruned
+            .map((release) => release.id)
+            .join(", ")}`,
+        );
+      }
+    } catch (error) {
+      log(`failed to prune old releases: ${errorMessage(error)}`);
+    }
+  }
+
+  private runSpec(
+    app: App,
+    environment: Environment,
+    release: Release,
+    paths: AppPaths,
+    overrides: { port?: number; slot?: ColorSlot } = {},
+  ): RunSpec {
+    return {
+      app,
+      environment,
+      release,
+      port: overrides.port ?? environment.port,
+      dataDir: paths.dataDir,
+      envDir: paths.envDir,
+      bunPath:
+        this.options.runtimes?.bunPathForVersion(release.bunVersion) ??
+        this.options.bunPath,
+      extraEnv: this.extraEnvFor(app.id, environment.name),
+      slot: overrides.slot,
+    };
+  }
+
+  restoreFrontDoors(): void {
+    for (const app of this.deps.apps.list()) {
+      const environment = app.environments.find(
+        (item) => item.name === "production",
+      );
+      if (!environment || environment.releaseId === null) continue;
+      try {
+        this.frontDoor.route({
+          appId: app.id,
+          appName: app.name,
+          environment: "production",
+          port: environment.port,
+          targetPort: colorPort(environment.port, environment.activeColor),
+        });
+      } catch (error) {
+        console.error(
+          `[frontdoor] failed to restore ${app.name}/production: ${errorMessage(error)}`,
+        );
+      }
+    }
+  }
+
+  async afterAppDeleted(app: AppWithEnvironments): Promise<void> {
+    await this.frontDoor.closeApp(app.id);
+  }
+
+  async shutdown(): Promise<void> {
+    await this.frontDoor.closeAll();
+  }
+
+  private extraEnvFor(
+    appId: string,
+    environment: EnvironmentName,
+  ): Record<string, string> {
+    return this.deps.envs?.valuesFor(appId, environment) ?? {};
+  }
+
+  private async installDependencies(
+    buildRoot: string,
+    workspace: string,
+    context: DeployContext,
+    bunPath: string,
+  ): Promise<void> {
+    if (!existsSync(join(buildRoot, "package.json"))) {
+      context.log("no package.json; skipping bun install");
+      return;
+    }
+
+    const frozen = existsSync(join(buildRoot, "bun.lock"));
+    if (!frozen) {
+      context.log(
+        "bun.lock not found; running bun install without --frozen-lockfile",
+      );
+    }
+    context.log(`running bun install${frozen ? " --frozen-lockfile" : ""}`);
+
+    const result = await runCommand(
+      this.wrapBuildCommand([
+        bunPath,
+        "install",
+        ...(frozen ? ["--frozen-lockfile"] : []),
+      ]),
+      {
+        cwd: buildRoot,
+        env: this.buildEnv(workspace),
+        signal: context.signal,
+        timeoutMs: this.commandTimeoutMs,
+        log: context.log,
+      },
+    );
+    if (result.code !== 0) {
+      throw new Error(`bun install failed with exit code ${result.code}`);
+    }
+  }
+
+  private async activate(
+    app: App,
+    environment: Environment,
+    release: Release,
+    paths: AppPaths,
+    context: DeployContext,
+  ): Promise<void> {
+    if (environment.name === "production") {
+      await this.flipProduction(app, environment, release, paths, context);
+      return;
+    }
+    const previous =
+      environment.releaseId === null
+        ? null
+        : this.deps.releases.get(environment.releaseId);
+    const specFor = (candidate: Release): RunSpec =>
+      this.runSpec(app, environment, candidate, paths);
+
+    try {
+      await this.options.supervisor.start(specFor(release), {
+        log: context.log,
+        signal: context.signal,
+      });
+      await waitForHealth({
+        port: environment.port,
+        path: app.healthPath,
+        timeoutMs: this.healthTimeoutMs,
+        pollMs: this.healthPollMs,
+        signal: context.signal,
+      });
+    } catch (error) {
+      context.log(`activation failed: ${errorMessage(error)}`);
+      await this.options.supervisor
+        .stop(app.id, environment.name)
+        .catch((stopError: unknown) => {
+          context.log(
+            `failed to stop release ${release.id}: ${errorMessage(stopError)}`,
+          );
+        });
+
+      if (previous === null) {
+        context.log("no previous release to roll back to");
+        throw error;
+      }
+
+      context.log(`rolling back to release ${previous.id}`);
+      try {
+        await this.options.supervisor.start(specFor(previous), {
+          log: context.log,
+          signal: context.signal,
+        });
+        await waitForHealth({
+          port: environment.port,
+          path: app.healthPath,
+          timeoutMs: this.healthTimeoutMs,
+          pollMs: this.healthPollMs,
+          signal: context.signal,
+        });
+        context.log(`rolled back to release ${previous.id}`);
+      } catch (rollbackError) {
+        context.log(`rollback failed: ${errorMessage(rollbackError)}`);
+      }
+      throw error;
+    }
+  }
+
+  private wrapBuildCommand(command: string[]): string[] {
+    return this.options.builder?.wrap(command) ?? command;
+  }
+
+  private buildEnv(workspace: string): Record<string, string> {
+    const env: Record<string, string> = {
+      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+      HOME: process.env.HOME ?? workspace,
+      NODE_ENV: "production",
+    };
+    if (process.env.TMPDIR !== undefined) env.TMPDIR = process.env.TMPDIR;
+    if (process.env.BUN_INSTALL_CACHE_DIR !== undefined) {
+      env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR;
+    }
+    return { ...env, ...(this.options.builder?.env() ?? {}) };
+  }
+}
+
+function resolveBuildRoot(
+  sourceRoot: string,
+  rootDirectory: string | null,
+): string {
+  const root = resolve(sourceRoot);
+  if (!isDirectory(root)) {
+    throw new Error(`Source root is not a directory: ${sourceRoot}`);
+  }
+  if (rootDirectory === null) return root;
+
+  const candidate = resolve(root, rootDirectory);
+  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+  if (candidate !== root && !candidate.startsWith(prefix)) {
+    throw new Error(`rootDirectory '${rootDirectory}' escapes the source root`);
+  }
+  if (!isDirectory(candidate)) {
+    throw new Error(
+      `rootDirectory '${rootDirectory}' was not found in the repository`,
+    );
+  }
+  return candidate;
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return existsSync(path) && statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+interface HealthOptions {
+  port: number;
+  path: string;
+  timeoutMs: number;
+  pollMs: number;
+  signal: AbortSignal;
+}
+
+async function waitForHealth(options: HealthOptions): Promise<void> {
+  const url = `http://127.0.0.1:${options.port}${options.path}`;
+  const deadline = Date.now() + options.timeoutMs;
+  let lastStatus: number | null = null;
+  let lastError: string | null = null;
+
+  while (Date.now() < deadline) {
+    if (options.signal.aborted) throw new Error("Deploy aborted");
+    const remaining = deadline - Date.now();
+    try {
+      const response = await fetchWithTimeout(
+        url,
+        Math.min(1000, Math.max(1, remaining)),
+        options.signal,
+      );
+      lastStatus = response.status;
+      if (response.status >= 200 && response.status < 300) return;
+      await response.body?.cancel();
+    } catch (error) {
+      if (options.signal.aborted) {
+        throw new Error("Deploy aborted", { cause: error });
+      }
+      lastError = errorMessage(error);
+    }
+
+    const waitMs = Math.min(options.pollMs, Math.max(0, deadline - Date.now()));
+    if (waitMs > 0) await Bun.sleep(waitMs);
+  }
+
+  const detail =
+    lastStatus !== null
+      ? ` (last status ${lastStatus})`
+      : lastError !== null
+        ? `: ${lastError}`
+        : "";
+  throw new Error(
+    `Health check ${url} failed after ${options.timeoutMs} ms${detail}`,
+  );
+}
+
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs: number,
+  parentSignal: AbortSignal,
+): Promise<Response> {
+  if (parentSignal.aborted) throw new Error("Aborted");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+  const onAbort = (): void => controller.abort();
+  parentSignal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    parentSignal.removeEventListener("abort", onAbort);
+  }
+}
+
+function checkAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw new Error("Deploy aborted");
+}
+
+function describeSnapshot(snapshot: SnapshotInfo): string {
+  if (snapshot.files.length === 0) return "no SQLite databases in DATA_DIR";
+  const count = snapshot.files.length;
+  return `${count} SQLite file${count === 1 ? "" : "s"}, ${formatBytes(snapshot.totalBytes)}`;
+}

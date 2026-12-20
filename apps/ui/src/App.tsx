@@ -4,19 +4,19 @@ import type {
   CloudflareStatus,
   GitHubStatus,
 } from "@bunstation/shared";
-import { api, type Meta } from "./api.ts";
-import { ActivityView } from "./ActivityView.tsx";
-import { AppView } from "./AppView.tsx";
-import { AppsView } from "./AppsView.tsx";
-import { ErrorBanner } from "./Banner.tsx";
-import { CloudflareView } from "./CloudflareView.tsx";
-import { errorMessage } from "./format.ts";
-import { GitHubView } from "./GitHubView.tsx";
-import { StationMark } from "./icons.tsx";
-import { NewAppDialog } from "./NewAppDialog.tsx";
-import { APPS_HASH, appHash, sectionOf, useRoute } from "./route.ts";
-import { RuntimeView } from "./RuntimeView.tsx";
-import { TopBar } from "./TopBar.tsx";
+import { api, type Meta } from "./lib/api.ts";
+import { ActivityView } from "./views/ActivityView.tsx";
+import { AppView } from "./views/AppView.tsx";
+import { AppsView } from "./views/AppsView.tsx";
+import { ErrorBanner } from "./components/Banner.tsx";
+import { CloudflareView } from "./views/CloudflareView.tsx";
+import { errorMessage } from "./lib/format.ts";
+import { GitHubView } from "./views/GitHubView.tsx";
+import { StationMark } from "./components/icons.tsx";
+import { NewAppDialog } from "./setup/NewAppDialog.tsx";
+import { APPS_HASH, appHash, sectionOf, useRoute } from "./lib/route.ts";
+import { RuntimeView } from "./views/RuntimeView.tsx";
+import { TopBar } from "./components/TopBar.tsx";
 
 export function App() {
   const { route, navigate, replace } = useRoute();

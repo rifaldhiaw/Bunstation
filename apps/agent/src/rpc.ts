@@ -19,18 +19,18 @@ import type {
   StandardHandlerInterceptor,
   StandardHandlerRoutingInterceptor,
 } from "@orpc/server/standard";
-import type { AgentConfig } from "./config.ts";
-import { errorMessage, HttpError, notFound } from "./errors.ts";
-import { requireBearer } from "./http.ts";
-import type { LogEntry } from "./logs.ts";
+import type { AgentConfig } from "./lib/config.ts";
+import { errorMessage, HttpError, notFound } from "./lib/errors.ts";
+import { requireBearer } from "./lib/http.ts";
+import type { LogEntry } from "./services/logs.ts";
 import type { AgentCore } from "./server.ts";
 import {
   asRecord,
   getString,
   parseEnvironment,
   parseRefAndSha,
-} from "./validation.ts";
-import { AGENT_NAME, AGENT_VERSION } from "./version.ts";
+} from "./lib/validation.ts";
+import { AGENT_NAME, AGENT_VERSION } from "./lib/version.ts";
 
 export const API_PREFIX = "/api/v1";
 

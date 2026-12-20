@@ -8,39 +8,48 @@ import {
   type SnapshotRestoreResult,
 } from "@bunstation/shared";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { AppService } from "./apps.ts";
-import { BackupsService, type BackupsServiceOptions } from "./backups.ts";
+import { AppService } from "./services/apps.ts";
+import {
+  BackupsService,
+  type BackupsServiceOptions,
+} from "./services/backups.ts";
 import {
   CloudflareService,
   type CloudflareServiceOptions,
-} from "./cloudflare.ts";
-import type { AgentConfig } from "./config.ts";
-import { DeployQueue, type DeployRunner } from "./deploy-queue.ts";
-import { DeployTokenService } from "./deploy-tokens.ts";
-import { EnvVarsService } from "./env-vars.ts";
-import { HttpError } from "./errors.ts";
-import { GitHubService, type GitHubServiceOptions } from "./github.ts";
+} from "./integrations/cloudflare.ts";
+import type { AgentConfig } from "./lib/config.ts";
+import { DeployQueue, type DeployRunner } from "./services/deploy-queue.ts";
+import { DeployTokenService } from "./services/deploy-tokens.ts";
+import { EnvVarsService } from "./services/env-vars.ts";
+import { HttpError } from "./lib/errors.ts";
+import {
+  GitHubService,
+  type GitHubServiceOptions,
+} from "./integrations/github.ts";
 import {
   NotificationsService,
   type NotificationsServiceOptions,
-} from "./notifications.ts";
-import { Router, jsonResponse } from "./http.ts";
-import { LogService } from "./logs.ts";
-import { ReleaseService } from "./releases.ts";
+} from "./services/notifications.ts";
+import { Router, jsonResponse } from "./lib/http.ts";
+import { LogService } from "./services/logs.ts";
+import { ReleaseService } from "./services/releases.ts";
 import {
   rebuildAppsOnRuntime,
   RuntimesService,
   type RuntimesServiceOptions,
-} from "./runtimes.ts";
+} from "./services/runtimes.ts";
 import {
   API_PREFIX,
   buildDeployApiHandler,
   buildManagementApiHandler,
 } from "./rpc.ts";
-import { SecretBox } from "./secrets.ts";
-import { SnapshotsService } from "./snapshots.ts";
-import { StorageService, type StorageServiceOptions } from "./storage.ts";
-import { asRecord, getString, isRecord } from "./validation.ts";
+import { SecretBox } from "./lib/secrets.ts";
+import { SnapshotsService } from "./services/snapshots.ts";
+import {
+  StorageService,
+  type StorageServiceOptions,
+} from "./services/storage.ts";
+import { asRecord, getString, isRecord } from "./lib/validation.ts";
 import uiIndex from "../../ui/src/index.html";
 
 export interface AgentCore {

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { Deployment } from "@bunstation/shared";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
-import { DeployQueue } from "../src/deploy-queue.ts";
-import { NotificationsService } from "../src/notifications.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import { DeployQueue } from "../src/services/deploy-queue.ts";
+import { NotificationsService } from "../src/services/notifications.ts";
 import { waitFor } from "./helpers.ts";
 
 interface SentCall {

@@ -10,11 +10,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppService } from "../src/apps.ts";
-import { BackupsService } from "../src/backups.ts";
-import { openDatabase } from "../src/db.ts";
-import { Schedules, type CronJob } from "../src/schedules.ts";
-import { SnapshotsService } from "../src/snapshots.ts";
+import { AppService } from "../src/services/apps.ts";
+import { BackupsService } from "../src/services/backups.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import { Schedules, type CronJob } from "../src/services/schedules.ts";
+import { SnapshotsService } from "../src/services/snapshots.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

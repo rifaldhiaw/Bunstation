@@ -3,10 +3,10 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
-import { AppService } from "../src/apps.ts";
-import { CloudflareService } from "../src/cloudflare.ts";
-import { openDatabase } from "../src/db.ts";
-import { SecretBox } from "../src/secrets.ts";
+import { AppService } from "../src/services/apps.ts";
+import { CloudflareService } from "../src/integrations/cloudflare.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import { SecretBox } from "../src/lib/secrets.ts";
 
 interface FakeDnsRecord {
   id: string;

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
-import { DeployQueue } from "../src/deploy-queue.ts";
-import { LogService } from "../src/logs.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import { DeployQueue } from "../src/services/deploy-queue.ts";
+import { LogService } from "../src/services/logs.ts";
 
 describe("LogService", () => {
   let db: Database;

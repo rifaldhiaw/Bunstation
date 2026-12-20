@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import type { Deployment } from "@bunstation/shared";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
 import {
   createCore,
   createServers,

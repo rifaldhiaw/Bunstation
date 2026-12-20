@@ -9,11 +9,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
-import { appPaths } from "../src/paths.ts";
-import { SnapshotsService } from "../src/snapshots.ts";
-import { StorageService, type StorageClient } from "../src/storage.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import { appPaths } from "../src/lib/paths.ts";
+import { SnapshotsService } from "../src/services/snapshots.ts";
+import { StorageService, type StorageClient } from "../src/services/storage.ts";
 import { expectHttpError } from "./helpers.ts";
 
 function createDatabase(path: string, rows: string[]): Database {

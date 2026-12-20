@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
-import { ReleaseService } from "../src/releases.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import { ReleaseService } from "../src/services/releases.ts";
 
 function shaFor(index: number): string {
   return String(index).padStart(40, "0");

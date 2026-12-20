@@ -9,15 +9,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AppWithEnvironments } from "@bunstation/shared";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
-import type { RunSpec } from "../src/supervisor.ts";
-import type { SystemCommandResult } from "../src/command-runner.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import type { RunSpec } from "../src/deploy/supervisor.ts";
+import type { SystemCommandResult } from "../src/lib/command-runner.ts";
 import {
   appUserName,
   SystemdCloudflared,
   SystemdSupervisor,
-} from "../src/systemd.ts";
+} from "../src/deploy/systemd.ts";
 
 class FakeSystem {
   readonly calls: string[][] = [];

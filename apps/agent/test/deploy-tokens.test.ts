@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
-import { DeployTokenService } from "../src/deploy-tokens.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import { DeployTokenService } from "../src/services/deploy-tokens.ts";
 import { expectHttpError } from "./helpers.ts";
 
 describe("DeployTokenService", () => {

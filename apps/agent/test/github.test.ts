@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
-import { GitHubService } from "../src/github.ts";
-import { SecretBox } from "../src/secrets.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import { GitHubService } from "../src/integrations/github.ts";
+import { SecretBox } from "../src/lib/secrets.ts";
 import { FakeGitHubApi } from "./fake-github.ts";
 
 let db: Database;

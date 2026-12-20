@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { openDatabase } from "../src/db.ts";
+import { openDatabase } from "../src/lib/db.ts";
 import { createCore, createServers } from "../src/server.ts";
 
 async function withServers(

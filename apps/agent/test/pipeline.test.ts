@@ -3,22 +3,22 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import type { AppWithEnvironments } from "@bunstation/shared";
-import { AppService } from "../src/apps.ts";
-import { openDatabase } from "../src/db.ts";
-import { DeployQueue } from "../src/deploy-queue.ts";
-import { EnvVarsService } from "../src/env-vars.ts";
-import { DeployPipeline } from "../src/pipeline.ts";
-import { ReleaseService } from "../src/releases.ts";
-import type { Builder } from "../src/builder.ts";
-import type { RuntimesService } from "../src/runtimes.ts";
-import { SecretBox } from "../src/secrets.ts";
-import { SnapshotsService } from "../src/snapshots.ts";
+import { AppService } from "../src/services/apps.ts";
+import { openDatabase } from "../src/lib/db.ts";
+import { DeployQueue } from "../src/services/deploy-queue.ts";
+import { EnvVarsService } from "../src/services/env-vars.ts";
+import { DeployPipeline } from "../src/deploy/pipeline.ts";
+import { ReleaseService } from "../src/services/releases.ts";
+import type { Builder } from "../src/deploy/builder.ts";
+import type { RuntimesService } from "../src/services/runtimes.ts";
+import { SecretBox } from "../src/lib/secrets.ts";
+import { SnapshotsService } from "../src/services/snapshots.ts";
 import {
   DirectorySourceFetcher,
   type SourceFetchInput,
   type SourceFetcher,
-} from "../src/source.ts";
-import { LocalSupervisor } from "../src/supervisor.ts";
+} from "../src/deploy/source.ts";
+import { LocalSupervisor } from "../src/deploy/supervisor.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures");
 const VALID_SHA = "a".repeat(40);

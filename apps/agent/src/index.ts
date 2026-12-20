@@ -1,26 +1,26 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { builderHomeDefault, SystemdBuilder } from "./builder.ts";
-import type { CloudflareServiceOptions } from "./cloudflare.ts";
-import { loadConfig } from "./config.ts";
-import { openDatabase } from "./db.ts";
-import { DeployPipeline } from "./pipeline.ts";
+import { builderHomeDefault, SystemdBuilder } from "./deploy/builder.ts";
+import type { CloudflareServiceOptions } from "./integrations/cloudflare.ts";
+import { loadConfig } from "./lib/config.ts";
+import { openDatabase } from "./lib/db.ts";
+import { DeployPipeline } from "./deploy/pipeline.ts";
 import {
   DEFAULT_AGENT_BACKUP_CRON,
   DEFAULT_CLEANUP_CRON,
   DEFAULT_SNAPSHOT_CRON,
   parseCronSetting,
   Schedules,
-} from "./schedules.ts";
-import { SecretBox } from "./secrets.ts";
+} from "./services/schedules.ts";
+import { SecretBox } from "./lib/secrets.ts";
 import { createCore, createServers, type AgentServers } from "./server.ts";
 import {
   DirectorySourceFetcher,
   GitHubSourceFetcher,
   type SourceFetcher,
-} from "./source.ts";
-import { LocalSupervisor, type Supervisor } from "./supervisor.ts";
-import { SystemdCloudflared, SystemdSupervisor } from "./systemd.ts";
+} from "./deploy/source.ts";
+import { LocalSupervisor, type Supervisor } from "./deploy/supervisor.ts";
+import { SystemdCloudflared, SystemdSupervisor } from "./deploy/systemd.ts";
 
 const config = loadConfig();
 const db = openDatabase(config.dbPath);

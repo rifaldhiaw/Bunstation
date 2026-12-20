@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SystemdBuilder } from "../src/builder.ts";
-import type { SystemCommandResult } from "../src/command-runner.ts";
+import { SystemdBuilder } from "../src/deploy/builder.ts";
+import type { SystemCommandResult } from "../src/lib/command-runner.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

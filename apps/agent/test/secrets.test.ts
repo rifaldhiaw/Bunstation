@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SecretBox } from "../src/secrets.ts";
+import { SecretBox } from "../src/lib/secrets.ts";
 
 const dirs: string[] = [];
 

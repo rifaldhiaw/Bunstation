@@ -15,7 +15,7 @@ import type { EnvVar } from "@bunstation/shared";
 import { createORPCClient, ORPCError } from "@orpc/client";
 import type { JsonifiedClient } from "@orpc/openapi";
 import { OpenAPILink } from "@orpc/openapi/fetch";
-import { openDatabase } from "../src/db.ts";
+import { openDatabase } from "../src/lib/db.ts";
 import {
   createCore,
   createServers,
@@ -555,7 +555,7 @@ describe("oRPC API", () => {
       return originalFetch(input, init);
     }) as typeof fetch;
     try {
-      const ui = await import("../../ui/src/api.ts");
+      const ui = await import("../../ui/src/lib/api.ts");
       const meta = await ui.api.meta();
       expect(meta.dataDir).toBe(":memory:");
       expect((await ui.api.apps()).apps.length).toBeGreaterThan(0);
