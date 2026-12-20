@@ -15,6 +15,7 @@ export interface App {
   repoUrl: string;
   rootDirectory: string | null;
   entry: string | null;
+  outputDirectory: string | null;
   healthPath: string;
   stagingBranch: string;
   createdAt: string;
@@ -303,6 +304,7 @@ export interface CreateAppInput {
   repoUrl: string;
   rootDirectory?: string | null;
   entry?: string | null;
+  outputDirectory?: string | null;
   healthPath?: string;
   stagingBranch?: string;
 }

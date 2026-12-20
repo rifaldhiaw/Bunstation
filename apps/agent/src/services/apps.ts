@@ -15,8 +15,8 @@ import { asRecord, getString } from "../lib/validation.ts";
 
 const APP_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
-const APP_COLUMNS = `id, name, repo_url, root_directory, entry, health_path,
-  staging_branch, created_at`;
+const APP_COLUMNS = `id, name, repo_url, root_directory, entry, output_directory,
+  health_path, staging_branch, created_at`;
 const ENVIRONMENT_COLUMNS = `id, app_id, name, port, subdomain, release_id,
   active_color, blue_release_id, green_release_id, created_at, updated_at`;
 
@@ -26,6 +26,7 @@ interface AppRow {
   repo_url: string;
   root_directory: string | null;
   entry: string | null;
+  output_directory: string | null;
   health_path: string;
   staging_branch: string;
   created_at: string;
@@ -111,6 +112,11 @@ export class AppService {
       "entry",
       "INVALID_ENTRY",
     );
+    const outputDirectory = normalizeRelativePath(
+      getString(record, "outputDirectory"),
+      "outputDirectory",
+      "INVALID_OUTPUT_DIRECTORY",
+    );
 
     const healthPath = getString(record, "healthPath")?.trim() || "/";
     if (
@@ -152,6 +158,7 @@ export class AppService {
       repoUrl,
       rootDirectory,
       entry,
+      outputDirectory,
       healthPath,
       stagingBranch,
       createdAt: now,
@@ -174,8 +181,9 @@ export class AppService {
       this.db
         .query(
           `INSERT INTO apps
-            (id, name, repo_url, root_directory, entry, health_path, staging_branch, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, name, repo_url, root_directory, entry, output_directory,
+             health_path, staging_branch, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           app.id,
@@ -183,6 +191,7 @@ export class AppService {
           app.repoUrl,
           app.rootDirectory,
           app.entry,
+          app.outputDirectory,
           app.healthPath,
           app.stagingBranch,
           app.createdAt,
@@ -353,6 +362,7 @@ function mapApp(row: AppRow): App {
     repoUrl: row.repo_url,
     rootDirectory: row.root_directory,
     entry: row.entry,
+    outputDirectory: row.output_directory,
     healthPath: row.health_path,
     stagingBranch: row.staging_branch,
     createdAt: row.created_at,

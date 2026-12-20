@@ -18,7 +18,8 @@ const DEFAULT_ENTRIES = [
 export function resolveEntry(
   buildRoot: string,
   configuredEntry: string | null,
-): string {
+  outputDirectory: string | null = null,
+): string | null {
   const root = resolve(buildRoot);
 
   if (configuredEntry !== null) {
@@ -32,6 +33,11 @@ export function resolveEntry(
     return normalize(relative(root, resolved));
   }
 
+  // An output directory without an explicit entry is a static build served by
+  // the built-in static server compiled at deploy time; package files such as
+  // a Vite index.html are build inputs, not Bun entries.
+  if (outputDirectory !== null) return null;
+
   const fromPackage = entryFromPackageJson(root);
   if (fromPackage !== null) return fromPackage;
 
@@ -40,7 +46,7 @@ export function resolveEntry(
   }
 
   throw new Error(
-    `No entry point found (tried package.json bin/module/main, then ${DEFAULT_ENTRIES.join(", ")}). Set "entry" on the app.`,
+    `No entry point found (tried package.json bin/module/main, then ${DEFAULT_ENTRIES.join(", ")}). Set "entry" or "outputDirectory" on the app.`,
   );
 }
 

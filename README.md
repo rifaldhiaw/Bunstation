@@ -7,9 +7,12 @@ no Docker, SQLite by default.
 ## Features
 
 - **Deploy pipeline:** GitHub source archive (zipball API with a token, codeload
-  for public repos) or local directory → `bun install` →
-  `bun compile --no-compile-runtime` (type errors fail the build) → release →
-  health check → rollback; logs stored and streamed live over SSE. Staging is
+  for public repos) or local directory → `bun install` → `bun run build` (when
+  the package has a build script) → `bun compile --no-compile-runtime` (type
+  errors fail the build) → release → health check → rollback; logs stored and
+  streamed live over SSE. A Vite or React Router SPA deploys as a static site:
+  set its build output folder (`dist`, `build/client`) and Bunstation serves it
+  with a built-in static server. Staging is
   restart-based. Production is blue-green behind an in-agent front door (units and
   ports `-blue`/`-green`, health-checked before the flip); promotion reuses a
   staging-live release without rebuilding, rollback picks an older prod-live one.

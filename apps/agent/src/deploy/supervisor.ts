@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type {
   App,
   AppWithEnvironments,
@@ -140,6 +141,9 @@ export function buildAppEnv(spec: RunSpec): Record<string, string> {
   if (process.env.TMPDIR !== undefined) env.TMPDIR = process.env.TMPDIR;
   if (process.env.BUN_INSTALL_CACHE_DIR !== undefined) {
     env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR;
+  }
+  if (spec.app.outputDirectory !== null) {
+    env.PUBLIC_DIR = join(dirname(spec.release.artifactPath), "public");
   }
   return env;
 }

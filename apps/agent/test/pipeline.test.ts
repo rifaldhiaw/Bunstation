@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, dirname } from "node:path";
 import type { AppWithEnvironments } from "@bunstation/shared";
 import { AppService } from "../src/services/apps.ts";
@@ -8,6 +14,7 @@ import { openDatabase } from "../src/lib/db.ts";
 import { DeployQueue } from "../src/services/deploy-queue.ts";
 import { EnvVarsService } from "../src/services/env-vars.ts";
 import { DeployPipeline } from "../src/deploy/pipeline.ts";
+import { LogService } from "../src/services/logs.ts";
 import { ReleaseService } from "../src/services/releases.ts";
 import type { Builder } from "../src/deploy/builder.ts";
 import type { RuntimesService } from "../src/services/runtimes.ts";
@@ -26,6 +33,7 @@ const BROKEN_SHA = "b".repeat(40);
 const TYPE_ERROR_SHA = "c".repeat(40);
 const SQLITE_SHA = "d".repeat(40);
 const PROD_BROKEN_SHA = "e".repeat(40);
+const STATIC_SHA = "f".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -38,7 +46,9 @@ class ByShaSourceFetcher implements SourceFetcher {
             ? join(FIXTURES, "sqlite")
             : input.sha === PROD_BROKEN_SHA
               ? join(FIXTURES, "broken-prod")
-              : join(FIXTURES, "hello");
+              : input.sha === STATIC_SHA
+                ? join(FIXTURES, "static-site")
+                : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -48,6 +58,7 @@ interface Harness {
   apps: AppService;
   releases: ReleaseService;
   envs: EnvVarsService;
+  logs: LogService;
   snapshots: SnapshotsService;
   supervisor: LocalSupervisor;
   pipeline: DeployPipeline;
@@ -64,6 +75,7 @@ function createHarness(
     releaseRetention?: number;
     runtimes?: RuntimesService;
     builder?: Builder;
+    outputDirectory?: string | null;
   } = {},
 ): Harness {
   const dataDir = mkdtempSync(join(process.cwd(), ".data-test-"));
@@ -74,6 +86,7 @@ function createHarness(
   });
   const releases = new ReleaseService(db);
   const envs = new EnvVarsService(db, apps, SecretBox.ephemeral());
+  const logs = new LogService(db);
   const snapshots = new SnapshotsService(db, apps, dataDir, {
     retention: options.snapshotRetention,
   });
@@ -82,6 +95,7 @@ function createHarness(
     name: "hello",
     repoUrl: "https://github.com/acme/hello",
     healthPath: "/",
+    outputDirectory: options.outputDirectory ?? null,
   });
   const pipeline = new DeployPipeline(
     { db, apps, releases, envs, snapshots },
@@ -98,12 +112,15 @@ function createHarness(
       builder: options.builder,
     },
   );
-  const queue = new DeployQueue(db, pipeline);
+  const queue = new DeployQueue(db, pipeline, {
+    onLog: (deploymentId, line) => logs.append(deploymentId, line),
+  });
   return {
     db,
     apps,
     releases,
     envs,
+    logs,
     snapshots,
     supervisor,
     pipeline,
@@ -1348,6 +1365,97 @@ describe("DeployPipeline", () => {
 
       const payload = await fetchApp(staging.port);
       expect(payload.releaseId).toBe(fourth);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("builds a package build script and serves the output directory as a static site", async () => {
+    const harness = createHarness(new ByShaSourceFetcher(), {
+      outputDirectory: "dist",
+    });
+    try {
+      const deployment = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: STATIC_SHA,
+        trigger: "api",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live?.status).toBe("live");
+      const releaseId = live?.releaseId;
+      if (!releaseId) throw new Error("Expected a release");
+      const release = harness.releases.get(releaseId);
+      if (!release) throw new Error("Expected a release row");
+      const releaseDir = dirname(release.artifactPath);
+      expect(existsSync(join(releaseDir, "public", "index.html"))).toBe(true);
+      expect(existsSync(join(releaseDir, "public", "assets", "app.js"))).toBe(
+        true,
+      );
+      const manifest = JSON.parse(
+        readFileSync(join(releaseDir, "manifest.json"), "utf8"),
+      ) as { entry: string | null; outputDirectory: string | null };
+      expect(manifest.entry).toBeNull();
+      expect(manifest.outputDirectory).toBe("dist");
+
+      const environment = harness.apps.findEnvironment(
+        harness.app.id,
+        "staging",
+      );
+      if (!environment) throw new Error("Expected an environment");
+      const base = `http://127.0.0.1:${environment.port}`;
+      const index = await fetch(`${base}/`);
+      expect(index.status).toBe(200);
+      expect(index.headers.get("content-type")).toContain("text/html");
+      expect(await index.text()).toContain("static site fixture");
+
+      const spa = await fetch(`${base}/tryout/hasil/1`);
+      expect(spa.status).toBe(200);
+      expect(await spa.text()).toContain("static site fixture");
+
+      const asset = await fetch(`${base}/assets/app.js`);
+      expect(asset.status).toBe(200);
+      expect(asset.headers.get("content-type")).toContain("javascript");
+      expect(await asset.text()).toContain("bunstation static fixture");
+
+      const missing = await fetch(`${base}/assets/missing.js`);
+      expect(missing.status).toBe(404);
+      await missing.body?.cancel();
+
+      const post = await fetch(`${base}/`, { method: "POST" });
+      expect(post.status).toBe(405);
+      await post.body?.cancel();
+
+      const logs = harness.logs.list(deployment.id).join("\n");
+      expect(logs).toContain("running bun run build");
+      expect(logs).toContain("copied build output dist to public/");
+      expect(logs).toContain("entry: built-in static server");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("fails a deploy when the build output directory is missing", async () => {
+    const harness = createHarness(new ByShaSourceFetcher(), {
+      outputDirectory: "nope",
+    });
+    try {
+      const deployment = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: STATIC_SHA,
+        trigger: "api",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const failed = harness.queue.getDeployment(deployment.id);
+      expect(failed?.status).toBe("failed");
+      expect(failed?.error).toContain(
+        "Build output directory 'nope' was not found after the build",
+      );
+      expect(harness.releases.listByApp(harness.app.id)).toHaveLength(0);
     } finally {
       await disposeHarness(harness);
     }

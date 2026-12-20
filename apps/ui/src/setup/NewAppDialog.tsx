@@ -17,6 +17,7 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
   const [repoUrl, setRepoUrl] = useState("");
   const [rootDirectory, setRootDirectory] = useState("");
   const [entry, setEntry] = useState("");
+  const [outputDirectory, setOutputDirectory] = useState("");
   const [healthPath, setHealthPath] = useState("/");
   const [stagingBranch, setStagingBranch] = useState("main");
   const [error, setError] = useState<string | null>(null);
@@ -28,6 +29,7 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
     setRepoUrl("");
     setRootDirectory("");
     setEntry("");
+    setOutputDirectory("");
     setHealthPath("/");
     setStagingBranch("main");
     setError(null);
@@ -50,6 +52,9 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
       input.rootDirectory = rootDirectory.trim();
     }
     if (entry.trim() !== "") input.entry = entry.trim();
+    if (outputDirectory.trim() !== "") {
+      input.outputDirectory = outputDirectory.trim();
+    }
     if (healthPath.trim() !== "") input.healthPath = healthPath.trim();
     if (stagingBranch.trim() !== "") {
       input.stagingBranch = stagingBranch.trim();
@@ -150,6 +155,23 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
               />
               <span className="field__hint">
                 Optional. Empty detects package.json or a common entry.
+              </span>
+            </label>
+
+            <label className="field">
+              <span className="field__label">Build output</span>
+              <input
+                className="field__input"
+                value={outputDirectory}
+                onChange={(event) => setOutputDirectory(event.target.value)}
+                placeholder="dist"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <span className="field__hint">
+                Optional. Folder the build writes (dist, build/client); without
+                an entry file it is served as a static site.
               </span>
             </label>
 

@@ -83,13 +83,26 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   and removes `apps/<app>/` (releases, snapshots, data, env); uploaded S3
   snapshot copies stay. App name `hooks` is reserved.
 - **Deploy pipeline:** source fetch (GitHub archive: the zipball REST API with
-  a token, codeload for public repos, or a local directory) → `bun install` (skipped without `package.json`, frozen when
-  `bun.lock` exists) → `bun compile --no-compile-runtime <entry> --outfile
-app.aot` → manifest + release row → activate → health check → rollback →
-  prune releases. Logs stored (last 2000) and streamed over SSE
+  a token, codeload for public repos, or a local directory) → `bun install`
+  (skipped without `package.json`, frozen when `bun.lock` exists) → `bun run
+build` (when `package.json` has `scripts.build`) → `bun compile
+--no-compile-runtime <entry> --outfile app.aot` → manifest + release row →
+  activate → health check → rollback → prune releases. Logs stored (last 2000)
+  and streamed over SSE
   (`deployments/:id/logs/stream`, `Last-Event-ID` resume, ends on terminal).
   One active deploy per app-env; newer queued supersedes; `recoverInterrupted`
   fails interrupted deploys.
+- **Apps and build output:** `apps/<app>/` holds releases, snapshots, data and
+  env. An app may set `outputDirectory` (e.g. `dist`, `build/client`): after
+  the build that folder is copied to `releases/<id>/public`, passed to the app
+  as `PUBLIC_DIR`, and the release dir stays read-only to the app. Without an
+  explicit `entry`, an app with `outputDirectory` is served by a built-in
+  static server (written into the workspace, compiled into `app.aot`, falls
+  back to `index.html` for paths without a file extension); with `entry`, the
+  app's own Bun server runs and may serve `PUBLIC_DIR` itself. Entry detection
+  without `outputDirectory`: package.json `module`/`main`/`bin`, then
+  `src/index.ts|tsx`, `src/server.ts|tsx`, `server.ts|tsx`, `index.ts|tsx`,
+  `src/index.html`, `index.html`.
 - **Staging vs production:** each environment runs with its own `DATA_DIR`
   (`envDataDir` in `lib/paths.ts`: production `apps/<app>/data/production`,
   staging `apps/<app>/data/staging`). Staging restarts in place on its port. Production is

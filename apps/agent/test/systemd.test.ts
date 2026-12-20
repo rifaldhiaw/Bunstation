@@ -62,7 +62,10 @@ afterEach(() => {
   }
 });
 
-function createRunSpec(dir: string): {
+function createRunSpec(
+  dir: string,
+  extra: Record<string, unknown> = {},
+): {
   spec: RunSpec;
   app: AppWithEnvironments;
 } {
@@ -71,6 +74,7 @@ function createRunSpec(dir: string): {
   const app = apps.create({
     name: "api",
     repoUrl: "https://github.com/acme/api",
+    ...extra,
   });
   const environment = app.environments.find((env) => env.name === "staging")!;
   db.close();
@@ -225,6 +229,29 @@ describe("SystemdSupervisor", () => {
       "--now",
       "bunstation-app-api-production-green.service",
     ]);
+  });
+
+  test("passes PUBLIC_DIR when the app sets an output directory", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bunstation-systemd-"));
+    dirs.push(dir);
+    const fake = new FakeSystem();
+    const supervisor = new SystemdSupervisor({
+      unitDir: join(dir, "systemd"),
+      dataDir: dir,
+      run: fake.run,
+    });
+    const { spec } = createRunSpec(dir, { outputDirectory: "dist" });
+
+    await supervisor.start(spec, {
+      log: () => {},
+      signal: new AbortController().signal,
+    });
+
+    const envFile = join(dir, "apps", "api", "env", "staging.env");
+    const env = readFileSync(envFile, "utf8");
+    expect(env).toContain(
+      `PUBLIC_DIR=${join(dir, "releases", "release-1", "public")}`,
+    );
   });
 
   test("writes -blue and -green units and env files for production slots", async () => {

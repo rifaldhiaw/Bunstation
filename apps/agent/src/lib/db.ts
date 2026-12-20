@@ -9,6 +9,7 @@ const SCHEMA: string[] = [
     repo_url TEXT NOT NULL,
     root_directory TEXT,
     entry TEXT,
+    output_directory TEXT,
     health_path TEXT NOT NULL,
     staging_branch TEXT NOT NULL,
     created_at TEXT NOT NULL
@@ -157,6 +158,7 @@ export function openDatabase(path: string): Database {
 
   ensureColumn(db, "cloudflare", "mode", "TEXT NOT NULL DEFAULT 'api'");
   dropLegacyAppColumns(db);
+  ensureColumn(db, "apps", "output_directory", "TEXT");
   ensureColumn(
     db,
     "environments",

@@ -1,7 +1,10 @@
 import type { Database } from "bun:sqlite";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -37,7 +40,9 @@ import type { ReleaseService } from "../services/releases.ts";
 import type { RuntimesService } from "../services/runtimes.ts";
 import type { SnapshotsService } from "../services/snapshots.ts";
 import type { SourceFetcher } from "./source.ts";
+import { STATIC_SERVER_SOURCE } from "./static-server.ts";
 import type { RunSpec, Supervisor } from "./supervisor.ts";
+import { isRecord } from "../lib/validation.ts";
 
 export interface DeployPipelineDeps {
   db: Database;
@@ -150,12 +155,22 @@ export class DeployPipeline implements DeployRunner {
       checkAborted(context.signal);
 
       const buildRoot = resolveBuildRoot(sourceRoot, app.rootDirectory);
-      const entry = resolveEntry(buildRoot, app.entry);
+      const entry = resolveEntry(buildRoot, app.entry, app.outputDirectory);
       log(
-        `build root: ${relative(workspace, buildRoot) || "."}; entry: ${entry}`,
+        `build root: ${relative(workspace, buildRoot) || "."}; entry: ${
+          entry ?? "built-in static server"
+        }`,
       );
 
       await this.installDependencies(
+        buildRoot,
+        workspace,
+        context,
+        buildRuntime.bunPath,
+      );
+      checkAborted(context.signal);
+
+      await this.runBuildScript(
         buildRoot,
         workspace,
         context,
@@ -169,6 +184,12 @@ export class DeployPipeline implements DeployRunner {
       const artifactPath = join(releaseDir, "app.aot");
       this.builder.prepareReleaseDir(releaseDir, log);
 
+      let compileEntry = entry;
+      if (compileEntry === null) {
+        compileEntry = join(workspace, "bunstation-static-server.ts");
+        writeFileSync(compileEntry, STATIC_SERVER_SOURCE);
+      }
+
       log("running bun compile --no-compile-runtime");
       const buildStarted = performance.now();
       let compileCode: number;
@@ -178,7 +199,7 @@ export class DeployPipeline implements DeployRunner {
             buildRuntime.bunPath,
             "compile",
             "--no-compile-runtime",
-            entry,
+            compileEntry,
             "--outfile",
             artifactPath,
           ]),
@@ -205,6 +226,14 @@ export class DeployPipeline implements DeployRunner {
         rmSync(releaseDir, { recursive: true, force: true });
         throw new Error("bun compile exited 0 but wrote no artifact");
       }
+      try {
+        if (app.outputDirectory !== null) {
+          this.copyOutput(buildRoot, releaseDir, app.outputDirectory, log);
+        }
+      } catch (error) {
+        rmSync(releaseDir, { recursive: true, force: true });
+        throw error;
+      }
       this.builder.finishReleaseDir(releaseDir, log);
 
       const artifactBytes = statSync(artifactPath).size;
@@ -222,6 +251,7 @@ export class DeployPipeline implements DeployRunner {
             sha: deployment.sha,
             bunVersion,
             entry,
+            outputDirectory: app.outputDirectory,
             artifact: "app.aot",
             artifactBytes,
             buildMs,
@@ -676,6 +706,56 @@ export class DeployPipeline implements DeployRunner {
     }
   }
 
+  private async runBuildScript(
+    buildRoot: string,
+    workspace: string,
+    context: DeployContext,
+    bunPath: string,
+  ): Promise<void> {
+    if (!hasBuildScript(buildRoot)) {
+      context.log("no build script; skipping bun run build");
+      return;
+    }
+    context.log("running bun run build");
+    const result = await runCommand(
+      this.builder.wrap([bunPath, "run", "build"]),
+      {
+        cwd: buildRoot,
+        env: this.buildEnv(workspace),
+        signal: context.signal,
+        timeoutMs: this.commandTimeoutMs,
+        log: context.log,
+      },
+    );
+    if (result.code !== 0) {
+      throw new Error(`bun run build failed with exit code ${result.code}`);
+    }
+  }
+
+  private copyOutput(
+    buildRoot: string,
+    releaseDir: string,
+    outputDirectory: string,
+    log: (line: string) => void,
+  ): void {
+    const source = resolve(buildRoot, outputDirectory);
+    const prefix = buildRoot.endsWith(sep) ? buildRoot : `${buildRoot}${sep}`;
+    if (!source.startsWith(prefix)) {
+      throw new Error(
+        `outputDirectory '${outputDirectory}' escapes the build root`,
+      );
+    }
+    if (!isDirectory(source)) {
+      throw new Error(
+        `Build output directory '${outputDirectory}' was not found after the build`,
+      );
+    }
+    cpSync(source, join(releaseDir, "public"), { recursive: true });
+    log(
+      `copied build output ${outputDirectory} to public/ (${formatBytes(directoryBytes(source))})`,
+    );
+  }
+
   private async activate(
     app: App,
     environment: Environment,
@@ -767,6 +847,33 @@ export class DeployPipeline implements DeployRunner {
     }
     return { ...env, ...this.builder.env() };
   }
+}
+
+function hasBuildScript(buildRoot: string): boolean {
+  const packagePath = join(buildRoot, "package.json");
+  if (!existsSync(packagePath)) return false;
+  try {
+    const parsed = JSON.parse(readFileSync(packagePath, "utf8")) as unknown;
+    if (!isRecord(parsed)) return false;
+    const scripts = parsed.scripts;
+    return (
+      isRecord(scripts) &&
+      typeof scripts.build === "string" &&
+      scripts.build.trim() !== ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+function directoryBytes(dir: string): number {
+  let total = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) total += directoryBytes(path);
+    else if (entry.isFile()) total += statSync(path).size;
+  }
+  return total;
 }
 
 function resolveBuildRoot(

@@ -358,7 +358,7 @@ export function AppView({
                 </p>
               </div>
             </div>
-            <dl className="facts grid-cols-4 gap-16 card p-16 px-20 pb-18 lt-1020:grid-cols-2 lt-520:grid-cols-1 lt-520:gap-12">
+            <dl className="facts grid-cols-5 gap-16 card p-16 px-20 pb-18 lt-1020:grid-cols-2 lt-520:grid-cols-1 lt-520:gap-12">
               <SpecItem
                 label="Root"
                 value={app.rootDirectory ?? "Repository root"}
@@ -366,8 +366,18 @@ export function AppView({
               />
               <SpecItem
                 label="Entry"
-                value={app.entry ?? "Auto-detected"}
+                value={
+                  app.entry ??
+                  (app.outputDirectory !== null
+                    ? "Built-in static server"
+                    : "Auto-detected")
+                }
                 mono={app.entry !== null}
+              />
+              <SpecItem
+                label="Build output"
+                value={app.outputDirectory ?? "None"}
+                mono={app.outputDirectory !== null}
               />
               <SpecItem label="Health path" value={app.healthPath} mono />
               <SpecItem label="Staging branch" value={app.stagingBranch} mono />

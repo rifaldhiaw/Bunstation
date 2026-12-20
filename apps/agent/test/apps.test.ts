@@ -62,6 +62,7 @@ describe("AppService", () => {
     expect(app.repoUrl).toBe("https://github.com/acme/web");
     expect(app.rootDirectory).toBeNull();
     expect(app.entry).toBeNull();
+    expect(app.outputDirectory).toBeNull();
     expect(app.healthPath).toBe("/");
     expect(app.stagingBranch).toBe("main");
   });
@@ -72,6 +73,7 @@ describe("AppService", () => {
       ...baseInput,
       name: "two",
       entry: "src/main.ts",
+      outputDirectory: "./dist/",
       healthPath: "/health",
     });
 
@@ -82,6 +84,7 @@ describe("AppService", () => {
     expect(ports.every((port) => port >= 20000 && port <= 29999)).toBe(true);
     expect(second.environments.map((env) => env.port)).toEqual([20002, 20003]);
     expect(second.entry).toBe("src/main.ts");
+    expect(second.outputDirectory).toBe("dist");
     expect(second.healthPath).toBe("/health");
 
     const tight = new AppService(db, {
@@ -162,6 +165,16 @@ describe("AppService", () => {
       () => apps.create({ ...baseInput, entry: "../server.ts" }),
       400,
       "INVALID_ENTRY",
+    );
+    expectHttpError(
+      () => apps.create({ ...baseInput, outputDirectory: "/dist" }),
+      400,
+      "INVALID_OUTPUT_DIRECTORY",
+    );
+    expectHttpError(
+      () => apps.create({ ...baseInput, outputDirectory: "dist/../api" }),
+      400,
+      "INVALID_OUTPUT_DIRECTORY",
     );
     expectHttpError(
       () => apps.create({ ...baseInput, healthPath: "health" }),
