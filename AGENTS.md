@@ -87,9 +87,11 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   a token, codeload for public repos, or a local directory) → `bun install`
   (skipped without `package.json`, frozen when `bun.lock` exists) → `bun run
 build` (when `package.json` has `scripts.build`) → `bun compile
---no-compile-runtime <entry> --outfile app.aot` → manifest + release row →
-  activate → health check → rollback → prune releases. Logs stored (last 2000)
-  and streamed over SSE
+--no-compile-runtime <entry> --outfile app.aot` (a `public/` dir without
+  `outputDirectory`, plus any file the compiler warns is read via
+  `import.meta.dir`, is embedded with `--asset`, retrying once with the warned
+  files) → manifest + release row → activate → health check → rollback → prune
+  releases. Logs stored (last 2000) and streamed over SSE
   (`deployments/:id/logs/stream`, `Last-Event-ID` resume, ends on terminal).
   One active deploy per app-env; newer queued supersedes; `recoverInterrupted`
   fails interrupted deploys.

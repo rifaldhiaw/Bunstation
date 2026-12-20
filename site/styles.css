@@ -1130,6 +1130,23 @@ dd code,
   border-top-style: dashed;
 }
 
+.ledger__limit {
+  max-width: 72ch;
+  margin-top: 32px;
+  padding: 16px 18px 16px 20px;
+  border-left: 3px solid var(--signal);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--white);
+  color: var(--ink-2);
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+.ledger__limit strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
 .ledger__more {
   max-width: 72ch;
   margin-top: 32px;

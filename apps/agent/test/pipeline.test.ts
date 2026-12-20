@@ -38,6 +38,7 @@ const TYPE_ERROR_SHA = "c".repeat(40);
 const SQLITE_SHA = "d".repeat(40);
 const PROD_BROKEN_SHA = "e".repeat(40);
 const STATIC_SHA = "f".repeat(40);
+const ASSETS_SHA = "1".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -52,7 +53,9 @@ class ByShaSourceFetcher implements SourceFetcher {
               ? join(FIXTURES, "broken-prod")
               : input.sha === STATIC_SHA
                 ? join(FIXTURES, "static-site")
-                : join(FIXTURES, "hello");
+                : input.sha === ASSETS_SHA
+                  ? join(FIXTURES, "assets")
+                  : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -331,6 +334,45 @@ describe("DeployPipeline", () => {
         "wrap:compile",
         "finish-release",
       ]);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("embeds files the app reads from its own tree", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const deployment = harness.queue.enqueue({
+        appId: harness.apps.findByName("hello")!.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: ASSETS_SHA,
+        trigger: "api",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live).toMatchObject({ status: "live", error: null });
+
+      const environment = harness.apps.findEnvironment(
+        harness.apps.findByName("hello")!.id,
+        "staging",
+      )!;
+      const greeting = await fetch(
+        `http://127.0.0.1:${environment.port}/greeting`,
+      );
+      expect(greeting.status).toBe(200);
+      expect(await greeting.text()).toBe("halo dari public\n");
+      const note = await fetch(`http://127.0.0.1:${environment.port}/note`);
+      expect(note.status).toBe(200);
+      expect(await note.text()).toBe("catatan\n");
+
+      const logs = harness.logs.list(deployment.id);
+      expect(
+        logs.some((line) => line.includes("embedding app assets: public")),
+      ).toBe(true);
+      expect(logs.some((line) => line.includes("data-files/note.txt"))).toBe(
+        true,
+      );
     } finally {
       await disposeHarness(harness);
     }

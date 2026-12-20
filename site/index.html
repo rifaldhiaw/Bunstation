@@ -555,6 +555,15 @@ open http://127.0.0.1:7777/</code></pre>
               </ul>
             </div>
           </div>
+          <p class="ledger__limit">
+            <strong>Known limit:</strong> inside the compiled
+            <code>app.aot</code>, a <code>Bun.serve</code> route with
+            <code>{ dir }</code> can't read the embedded folder (Bun 1.5). Serve
+            each file with a <code>Bun.file</code> route or read from
+            <code>PUBLIC_DIR</code>. Your <code>public/</code> folder and the
+            files the build warns the app reads are embedded in the release for
+            you.
+          </p>
           <p class="ledger__more">
             This list is the changelog. Every change lands in the repo first, in
             the open:

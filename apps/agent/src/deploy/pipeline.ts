@@ -197,25 +197,22 @@ export class DeployPipeline implements DeployRunner {
       log("running bun compile --no-compile-runtime");
       const buildStarted = performance.now();
       let compileCode: number;
+      const assets =
+        app.outputDirectory === null && isDirectory(join(buildRoot, "public"))
+          ? ["public"]
+          : [];
+      if (assets.length > 0) log(`embedding app assets: ${assets.join(", ")}`);
       try {
-        const result = await runCommand(
-          this.builder.wrap([
-            buildRuntime.bunPath,
-            "compile",
-            "--no-compile-runtime",
-            compileEntry,
-            "--outfile",
-            artifactPath,
-          ]),
-          {
-            cwd: buildRoot,
-            env: this.buildEnv(workspace),
-            signal: context.signal,
-            timeoutMs: this.commandTimeoutMs,
-            log,
-          },
-        );
-        compileCode = result.code;
+        compileCode = await this.compileArtifact({
+          buildRoot,
+          workspace,
+          context,
+          bunPath: buildRuntime.bunPath,
+          compileEntry,
+          artifactPath,
+          assets,
+          log,
+        });
       } catch (error) {
         rmSync(releaseDir, { recursive: true, force: true });
         throw error;
@@ -892,6 +889,54 @@ export class DeployPipeline implements DeployRunner {
     }
   }
 
+  private async compileArtifact(options: {
+    buildRoot: string;
+    workspace: string;
+    context: DeployContext;
+    bunPath: string;
+    compileEntry: string;
+    artifactPath: string;
+    assets: string[];
+    log: (line: string) => void;
+  }): Promise<number> {
+    let assets = options.assets;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const warned = new Set<string>();
+      const result = await runCommand(
+        this.builder.wrap([
+          options.bunPath,
+          "compile",
+          "--no-compile-runtime",
+          ...assets.flatMap((asset) => ["--asset", asset]),
+          options.compileEntry,
+          "--outfile",
+          options.artifactPath,
+        ]),
+        {
+          cwd: options.buildRoot,
+          env: this.buildEnv(options.workspace),
+          signal: options.context.signal,
+          timeoutMs: this.commandTimeoutMs,
+          log: (line) => {
+            options.log(line);
+            for (const asset of assetWarningPaths(line)) warned.add(asset);
+          },
+        },
+      );
+      if (result.code !== 0) return result.code;
+      const extra = [...warned].filter(
+        (asset) =>
+          !assets.includes(asset) &&
+          isInsideDirectory(options.buildRoot, asset) &&
+          existsSync(join(options.buildRoot, asset)),
+      );
+      if (extra.length === 0) return 0;
+      assets = [...assets, ...extra];
+      options.log(`embedding app assets: ${assets.join(", ")}`);
+    }
+    return 0;
+  }
+
   private buildEnv(workspace: string): Record<string, string> {
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
@@ -1032,6 +1077,27 @@ async function fetchWithTimeout(
 
 function checkAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new Error("Deploy aborted");
+}
+
+// `bun compile` warns "This reads ..., but the executable has no file at that
+// path. Embed it with --asset <path>" for files an app reads from its own tree
+// (import.meta.dir in a compiled program is /$bunfs). Embed them so `bun run
+// start` and the compiled release see the same files.
+function assetWarningPaths(line: string): string[] {
+  const paths: string[] = [];
+  for (const match of line.matchAll(
+    /Embed (?:it |the folder )?with --asset (\S+)/g,
+  )) {
+    const path = match[1];
+    if (path !== undefined) paths.push(path.replace(/[,;]+$/, ""));
+  }
+  return paths;
+}
+
+function isInsideDirectory(root: string, candidate: string): boolean {
+  const base = resolve(root);
+  const prefix = base.endsWith(sep) ? base : `${base}${sep}`;
+  return resolve(base, candidate).startsWith(prefix);
 }
 
 function describeSnapshot(snapshot: SnapshotInfo): string {

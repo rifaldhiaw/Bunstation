@@ -180,6 +180,14 @@ release and waits for its health path, so your app migrates itself at startup
 before it starts listening: the health check only passes once the schema is
 ready, and a migration that throws keeps the old production colour serving.
 
+Apps run as a compiled `app.aot`. The pipeline embeds the app's `public/`
+directory (when it has no `outputDirectory`) and every file `bun compile` warns
+the app reads from its own tree, so `Bun.file(path.join(import.meta.dir,
+"../public/..."))` works as it does under `bun run start`. A `Bun.serve` route
+with `{ dir }` does not work on the embedded folder: serve individual files with
+`Bun.file` routes, or point at `PUBLIC_DIR` (set when the app has an
+`outputDirectory`).
+
 Production is blue-green: the old colour keeps serving the same database while
 the new colour starts and migrates, and rollback runs an older release against
 the current schema. Migrations must be expand/contract:
