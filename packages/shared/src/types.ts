@@ -264,10 +264,11 @@ export interface SystemDiskHealth {
   percent: number;
 }
 
-export interface AppStorageInfo {
+export interface AppUsageInfo {
   appId: string;
   appName: string;
   bytes: number;
+  memoryBytes: number;
 }
 
 export interface SystemHealthSample {
@@ -276,7 +277,7 @@ export interface SystemHealthSample {
   cpu: SystemCpuHealth;
   memory: SystemMemoryHealth;
   disk: SystemDiskHealth;
-  apps: AppStorageInfo[];
+  apps: AppUsageInfo[];
 }
 
 export interface SystemHealthPoint {

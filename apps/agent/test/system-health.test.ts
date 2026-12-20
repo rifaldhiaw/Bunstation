@@ -59,6 +59,7 @@ describe("SystemHealthService", () => {
     let clock = new Date("2026-03-01T10:00:00.000Z");
     const health = new SystemHealthService(apps, dir, {
       collect: () => current,
+      measureMemory: (app) => (app.name === "api" ? 12_000 : 4_000),
       now: () => clock,
       historyLimit: 2,
     });
@@ -78,8 +79,8 @@ describe("SystemHealthService", () => {
       disk: { path: dir, usedBytes: 6_000, percent: 66.7 },
     });
     expect(first.sample.apps).toEqual([
-      { appId: web.id, appName: "web", bytes: 500 },
-      { appId: api.id, appName: "api", bytes: 105 },
+      { appId: web.id, appName: "web", bytes: 500, memoryBytes: 4_000 },
+      { appId: api.id, appName: "api", bytes: 105, memoryBytes: 12_000 },
     ]);
     expect(first.history).toHaveLength(1);
 

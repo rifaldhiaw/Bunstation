@@ -8,11 +8,13 @@ import {
 import { cpus, freemem, loadavg, totalmem, uptime } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type {
-  AppStorageInfo,
+  App,
+  AppUsageInfo,
   SystemHealthPoint,
   SystemHealthSample,
   SystemHealthStatus,
 } from "@bunstation/shared";
+import { cgroupAppMemory, DEFAULT_CGROUP_ROOT } from "../deploy/systemd.ts";
 import type { AppService } from "./apps.ts";
 
 export interface CpuCounters {
@@ -32,6 +34,7 @@ export interface HostMetrics {
 export interface SystemHealthServiceOptions {
   collect?: () => HostMetrics;
   measureApp?: (appDir: string) => number;
+  measureMemory?: (app: Pick<App, "id" | "name">) => number;
   now?: () => Date;
   historyLimit?: number;
 }
@@ -42,6 +45,7 @@ export class SystemHealthService {
   private readonly dataDir: string;
   private readonly collect: () => HostMetrics;
   private readonly measureApp: (appDir: string) => number;
+  private readonly measureMemory: (app: Pick<App, "id" | "name">) => number;
   private readonly now: () => Date;
   private readonly historyLimit: number;
   private previousCpu: CpuCounters;
@@ -55,6 +59,9 @@ export class SystemHealthService {
     this.dataDir = resolve(dataDir);
     this.collect = options.collect ?? (() => readHostMetrics(this.dataDir));
     this.measureApp = options.measureApp ?? directoryBytes;
+    this.measureMemory =
+      options.measureMemory ??
+      ((app) => cgroupAppMemory(DEFAULT_CGROUP_ROOT, app.name));
     this.now = options.now ?? (() => new Date());
     this.historyLimit = options.historyLimit ?? DEFAULT_HISTORY_LIMIT;
     if (!Number.isInteger(this.historyLimit) || this.historyLimit < 1) {
@@ -85,12 +92,13 @@ export class SystemHealthService {
       raw.disk.usedBytes + raw.disk.availableBytes,
     );
 
-    const apps: AppStorageInfo[] = this.apps
+    const apps: AppUsageInfo[] = this.apps
       .list()
       .map((app) => ({
         appId: app.id,
         appName: app.name,
         bytes: this.measureApp(join(this.dataDir, "apps", app.name)),
+        memoryBytes: Math.max(0, this.measureMemory(app)),
       }))
       .sort(
         (left, right) =>

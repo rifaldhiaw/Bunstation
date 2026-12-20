@@ -119,8 +119,9 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   the build that folder is copied to `releases/<id>/public`, passed to the app
   as `PUBLIC_DIR`, and the release dir stays read-only to the app. Server apps
   run from `releases/<id>/app` with the shared Bun runtime (`appCommand` in
-  `supervisor.ts`: `bun [--config=<release>/app/bunfig.toml] <entry>`, legacy
-  `.aot` releases with `--aot-program-file`), as the unprivileged app user,
+  `supervisor.ts`: `bun --smol [--config=<release>/app/bunfig.toml] <entry>`,
+  legacy `.aot` releases with `--aot-program-file`; `--smol` keeps each app's
+  memory floor low), as the unprivileged app user,
   cwd `DATA_DIR`; `PUBLIC_DIR` is `releases/<id>/public` or
   `releases/<id>/app/.output/public` when present. Without an explicit `entry`,
   a build that writes `.output/server/index.mjs|js` (Nitro) runs that entry; an
@@ -222,10 +223,13 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   or the chat test message.
 - **VPS health:** `SystemHealthService` (`services/system-health.ts`) samples
   CPU (`/proc/stat` deltas, `os.cpus()` fallback), memory (`/proc/meminfo`
-  MemAvailable, `os` fallback), `statfs` on `DATA_DIR` and the bytes under
-  each `apps/<app>/`. `GET /system/health` returns the latest sample plus an
-  in-memory ring buffer of the last 100 points (no DB writes, no timers); the
-  dashboard polls every 3 s while the Health view is open.
+  MemAvailable, `os` fallback), `statfs` on `DATA_DIR`, the bytes under each
+  `apps/<app>/` and each app's memory (`measureMemory`: cgroup
+  `memory.current` of the app's units on systemd via `cgroupAppMemory`,
+  child-process RSS locally). `GET /system/health` returns the latest sample
+  (apps with `bytes` + `memoryBytes`) plus an in-memory ring buffer of the
+  last 100 points (no DB writes, no timers); the dashboard polls every 3 s
+  while the Health view is open.
 - **Secrets:** `SecretBox` AES-256-GCM (`secrets.key`, 0600) encrypts Cloudflare
   API/tunnel tokens, GitHub token/secret and app env values. Deploy tokens are
   random, stored only as SHA-256 hashes, shown once. Never log/return raw secrets.

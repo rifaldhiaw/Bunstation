@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import type {
   App,
   AppWithEnvironments,
@@ -32,7 +32,9 @@ export function appCommand(spec: RunSpec): string[] {
   if (spec.release.artifactPath.endsWith(".aot")) {
     return [spec.bunPath, "--aot-program-file", spec.release.artifactPath];
   }
-  const command = [spec.bunPath];
+  // --smol trades some speed for a lower memory floor: prototypes on a small
+  // VPS fit more processes than a normal JIT heap would allow.
+  const command = [spec.bunPath, "--smol"];
   if (spec.bunfigPath !== null) {
     command.push(`--config=${spec.bunfigPath}`);
   }
@@ -59,15 +61,25 @@ export interface Supervisor {
     target: RuntimeLogTarget,
     onLine: (line: string) => void,
   ): () => void;
+  measureMemory?(app: Pick<App, "id" | "name">): number;
 }
 
 type ChildProcess = ReturnType<typeof Bun.spawn>;
+
+export interface LocalSupervisorOptions {
+  processMemory?: (pids: number[]) => number;
+}
 
 export class LocalSupervisor implements Supervisor {
   private readonly processes = new Map<
     string,
     { proc: ChildProcess; releaseId: string }
   >();
+  private readonly processMemory: (pids: number[]) => number;
+
+  constructor(options: LocalSupervisorOptions = {}) {
+    this.processMemory = options.processMemory ?? readPidsMemory;
+  }
 
   async start(spec: RunSpec, context: SupervisorContext): Promise<void> {
     await this.stop(spec.app, spec.environment.name, spec.slot);
@@ -137,6 +149,47 @@ export class LocalSupervisor implements Supervisor {
       await this.stop(app, environment.name, "blue");
       await this.stop(app, environment.name, "green");
     }
+  }
+
+  measureMemory(app: Pick<App, "id" | "name">): number {
+    const pids: number[] = [];
+    for (const [key, entry] of this.processes) {
+      if (key.startsWith(`${app.id}:`)) pids.push(entry.proc.pid);
+    }
+    if (pids.length === 0) return 0;
+    return this.processMemory(pids);
+  }
+}
+
+function readPidsMemory(pids: number[]): number {
+  if (pids.length === 0) return 0;
+  if (process.platform === "linux") {
+    let total = 0;
+    for (const pid of pids) {
+      try {
+        const status = readFileSync(`/proc/${pid}/status`, "utf8");
+        const match = /^VmRSS:\s+(\d+)\s+kB$/m.exec(status);
+        if (match?.[1] !== undefined) total += Number(match[1]) * 1024;
+      } catch {
+        // process exited while sampling
+      }
+    }
+    return total;
+  }
+  try {
+    const result = Bun.spawnSync(["ps", "-o", "rss=", "-p", pids.join(",")], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (result.exitCode !== 0) return 0;
+    let total = 0;
+    for (const line of result.stdout.toString().split("\n")) {
+      const kb = Number(line.trim());
+      if (Number.isFinite(kb) && kb > 0) total += kb * 1024;
+    }
+    return total;
+  } catch {
+    return 0;
   }
 }
 

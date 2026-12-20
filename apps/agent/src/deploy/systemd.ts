@@ -40,6 +40,7 @@ export type JournalFollower = (
 export interface SystemdSupervisorOptions {
   unitDir?: string;
   dataDir?: string;
+  cgroupRoot?: string;
   run?: SystemCommand;
   followJournal?: JournalFollower;
 }
@@ -47,12 +48,14 @@ export interface SystemdSupervisorOptions {
 export class SystemdSupervisor implements Supervisor {
   private readonly unitDir: string;
   private readonly dataDir: string;
+  private readonly cgroupRoot: string;
   private readonly run: SystemCommand;
   private readonly followJournal: JournalFollower;
 
   constructor(options: SystemdSupervisorOptions = {}) {
     this.unitDir = options.unitDir ?? "/etc/systemd/system";
     this.dataDir = options.dataDir ?? "/var/lib/bunstation";
+    this.cgroupRoot = options.cgroupRoot ?? DEFAULT_CGROUP_ROOT;
     this.run = options.run ?? runSystemCommand;
     this.followJournal = options.followJournal ?? followJournalctl;
   }
@@ -117,6 +120,10 @@ export class SystemdSupervisor implements Supervisor {
 
   async stopAll(): Promise<void> {
     // systemd owns the app units; leave them running when the agent restarts.
+  }
+
+  measureMemory(app: Pick<App, "id" | "name">): number {
+    return cgroupAppMemory(this.cgroupRoot, app.name);
   }
 
   async cleanupApp(app: AppWithEnvironments): Promise<void> {
@@ -272,6 +279,8 @@ export function appUserName(appName: string): string {
   return `app-${appName.slice(0, 19)}-${hash}`;
 }
 
+export const DEFAULT_CGROUP_ROOT = "/sys/fs/cgroup/system.slice";
+
 export function appUnitName(
   appName: string,
   environment: EnvironmentName,
@@ -279,6 +288,26 @@ export function appUnitName(
 ): string {
   const suffix = slot === undefined ? "" : `-${slot}`;
   return `bunstation-app-${appName}-${environment}${suffix}.service`;
+}
+
+/** Sums the cgroup v2 memory.current of an app's running units. */
+export function cgroupAppMemory(cgroupRoot: string, appName: string): number {
+  let total = 0;
+  for (const unit of [
+    appUnitName(appName, "staging"),
+    appUnitName(appName, "production", "blue"),
+    appUnitName(appName, "production", "green"),
+  ]) {
+    try {
+      const value = Number(
+        readFileSync(join(cgroupRoot, unit, "memory.current"), "utf8").trim(),
+      );
+      if (Number.isFinite(value) && value > 0) total += value;
+    } catch {
+      // unit not running, or cgroup v1
+    }
+  }
+  return total;
 }
 
 export function journalCommand(unitName: string): string[] {

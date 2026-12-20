@@ -144,6 +144,9 @@ const core = createCore(
         : {
             follow: (target, onLine) => followLogs(target, onLine),
           },
+    systemHealth: {
+      measureMemory: (app) => supervisor.measureMemory?.(app) ?? 0,
+    },
     onLog: (deploymentId, line) => {
       console.log(`[deploy ${deploymentId}] ${line}`);
     },

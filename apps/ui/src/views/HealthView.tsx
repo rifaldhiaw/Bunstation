@@ -121,11 +121,12 @@ export function HealthView() {
             <div className="section-head">
               <div>
                 <h2 id="app-storage-title" className="section-title">
-                  Storage by app
+                  Memory and storage by app
                 </h2>
                 <p className="section-note">
-                  What Bunstation keeps for each app in the data directory:
-                  releases, snapshots, builds and env files.
+                  Memory the app's processes use now, and what Bunstation keeps
+                  for it in the data directory: releases, snapshots, builds and
+                  env files.
                 </p>
               </div>
             </div>
@@ -142,8 +143,13 @@ export function HealthView() {
                     <a className="link-button" href={appHash(app.appId)}>
                       {app.appName}
                     </a>
-                    <span className="mono nowrap text-125 text-ink">
-                      {formatBytes(app.bytes)}
+                    <span className="flex items-center gap-12">
+                      <span className="mono nowrap text-125 text-ink">
+                        {formatBytes(app.memoryBytes)} RAM
+                      </span>
+                      <span className="mono nowrap text-125 text-ink-2">
+                        {formatBytes(app.bytes)} disk
+                      </span>
                     </span>
                   </div>
                 ))}

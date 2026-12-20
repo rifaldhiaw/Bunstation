@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,6 +66,11 @@ function makeDir(prefix = "bunstation-systemd-"): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   dirs.push(dir);
   return dir;
+}
+
+function writeMemory(unitDir: string, bytes: number): void {
+  mkdirSync(unitDir, { recursive: true });
+  writeFileSync(join(unitDir, "memory.current"), `${bytes}\n`);
 }
 
 function createRunSpec(
@@ -127,7 +134,7 @@ describe("SystemdSupervisor", () => {
       "User=app-api",
       `WorkingDirectory=${spec.dataDir}`,
       `EnvironmentFile=${envFile}`,
-      `ExecStart=/opt/bun/versions/1.5.0/bun ${spec.release.artifactPath}`,
+      `ExecStart=/opt/bun/versions/1.5.0/bun --smol ${spec.release.artifactPath}`,
       `ReadWritePaths=${spec.dataDir}`,
       "ProtectSystem=strict",
     ]) {
@@ -270,7 +277,7 @@ describe("SystemdSupervisor", () => {
         "utf8",
       ),
     ).toContain(
-      `ExecStart=/opt/bun/versions/1.5.0/bun --config=${bunfigPath} ${spec.release.artifactPath}`,
+      `ExecStart=/opt/bun/versions/1.5.0/bun --smol --config=${bunfigPath} ${spec.release.artifactPath}`,
     );
 
     const aotPath = join(dir, "releases", "release-1", "app.aot");
@@ -290,6 +297,33 @@ describe("SystemdSupervisor", () => {
     ).toContain(
       `ExecStart=/opt/bun/versions/1.5.0/bun --aot-program-file ${aotPath}`,
     );
+  });
+
+  test("measures an app's memory from its unit cgroups", () => {
+    const dir = makeDir();
+    const cgroupRoot = join(dir, "cgroup");
+    const supervisor = new SystemdSupervisor({
+      unitDir: join(dir, "systemd"),
+      dataDir: dir,
+      cgroupRoot,
+      run: new FakeSystem().run,
+    });
+    expect(supervisor.measureMemory({ id: "a", name: "api" })).toBe(0);
+
+    writeMemory(join(cgroupRoot, "bunstation-app-api-staging.service"), 5_000);
+    writeMemory(
+      join(cgroupRoot, "bunstation-app-api-production-blue.service"),
+      7_000,
+    );
+    writeMemory(
+      join(cgroupRoot, "bunstation-app-api-production-green.service"),
+      3_000,
+    );
+    writeMemory(
+      join(cgroupRoot, "bunstation-app-other-production-green.service"),
+      9_000,
+    );
+    expect(supervisor.measureMemory({ id: "a", name: "api" })).toBe(15_000);
   });
 
   test("follows unit logs through journalctl and builds the follow command", () => {

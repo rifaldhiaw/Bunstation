@@ -24,7 +24,8 @@ no Docker, SQLite by default.
 - **Dashboard:** React 19 app embedded in the agent (`127.0.0.1:7777`, SSH tunnel
   only): deploy/promote/rollback, live deploy and running app logs, env vars,
   deploy tokens, SQLite snapshots (restore, drill, S3-compatible upload), custom
-  domains, Cloudflare/GitHub connections, Bun runtime installs/rebuilds,
+  domains, Cloudflare/GitHub connections, Bun runtime installs/rebuilds, VPS
+  health (CPU, memory, disk, and per-app RAM and storage),
   failed-deploy webhooks and agent DB/env backups.
 - **Cloudflare Tunnel and GitHub:** API mode manages one zone (generated
   hostnames, `hooks.<zone>`, plus custom domains in any zone of the account);
@@ -185,11 +186,11 @@ release and waits for its health path, so your app migrates itself at startup
 before it starts listening: the health check only passes once the schema is
 ready, and a migration that throws keeps the old production colour serving.
 
-Bun server apps run from the release with the shared Bun runtime: the pipeline
-moves the built tree (with production dependencies only) into
-`releases/<id>/app` and runs its entry with `bun`, passing the app's
-`bunfig.toml` (`--config`) so `[serve.static]` plugins such as Tailwind match
-`bun run dev`. `import.meta.dir` is the real release directory, so files beside
+Bun server apps run from the release with the shared Bun runtime (started with
+`--smol` to keep each app's memory floor low): the pipeline moves the built
+tree (with production dependencies only) into `releases/<id>/app` and runs its
+entry with `bun`, passing the app's `bunfig.toml` (`--config`) so
+`[serve.static]` plugins such as Tailwind match `bun run dev`. `import.meta.dir` is the real release directory, so files beside
 your code and `Bun.serve` routes with `{ dir }` work as they do under
 `bun run start`. Without an explicit entry, a build that writes
 `.output/server/index.mjs` (Nitro) runs that server; otherwise an
