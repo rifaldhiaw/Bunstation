@@ -32,7 +32,7 @@ import type { EnvVarsService } from "../services/env-vars.ts";
 import { errorMessage } from "../lib/errors.ts";
 import { colorPort, FrontDoor } from "./frontdoor.ts";
 import { newId, nowIso } from "../lib/ids.ts";
-import { appPaths, type AppPaths } from "../lib/paths.ts";
+import { appPaths, envDataDir, type AppPaths } from "../lib/paths.ts";
 import type { ReleaseService } from "../services/releases.ts";
 import type { RuntimesService } from "../services/runtimes.ts";
 import type { SnapshotsService } from "../services/snapshots.ts";
@@ -577,7 +577,7 @@ export class DeployPipeline implements DeployRunner {
       environment,
       release,
       port: overrides.port ?? environment.port,
-      dataDir: paths.dataDir,
+      dataDir: envDataDir(paths, environment.name),
       envDir: paths.envDir,
       bunPath:
         this.options.runtimes?.bunPathForVersion(release.bunVersion) ??
