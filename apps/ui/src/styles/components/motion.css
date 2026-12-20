@@ -1,0 +1,19 @@
+/* Reduced motion overrides (imported last among components) */
+
+@media (prefers-reduced-motion: reduce) {
+  .lamp[data-tone="building"] {
+    animation: none;
+  }
+
+  .btn,
+  .app-tab,
+  .app-row,
+  .topbar__link,
+  .topbar__new,
+  .tabbar__link,
+  .setup-step__toggle,
+  .setup-step__chevron,
+  .meter__fill {
+    transition: none;
+  }
+}

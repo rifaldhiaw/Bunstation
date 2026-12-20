@@ -157,10 +157,22 @@ column; dialogs fit the viewport.
 
 ## Styling system
 
-The dashboard CSS in `src/styles.css` has three layers: tokens/base resets,
-reusable components, and an atomic utility layer at the end (so utilities win
-over component defaults). Utilities are Tailwind-lite and hand-written, no
-dependencies:
+The dashboard CSS in `src/styles/` is split by layer, imported in cascade
+order from `src/styles/main.css`:
+
+- **tokens** (`tokens.css`): custom properties only.
+- **base** (`fonts.css`, `base.css`): self-hosted fonts, reset and element
+  defaults.
+- **layout** (`layout.css`): page frame and container.
+- **components** (`components/*.css`): reusable components, each file keeping
+  its own responsive rules; `components/motion.css` holds the reduced-motion
+  overrides.
+- **utilities** (`utilities.css`): atomic Tailwind-lite utilities plus their
+  responsive variants at the bottom.
+
+The layer order (`tokens, base, layout, components, utilities`) does the
+overriding, so utilities win over component defaults and no `!important` is
+needed. Utilities are hand-written, no dependencies:
 
 - **Spacing:** suffix is pixels, `p-18`, `px-20`, `mt-26`, `gap-14`,
   `gap-x-24`, `gap-y-10`, `mt-auto`.
@@ -170,8 +182,8 @@ dependencies:
 - **Type and colour:** `text-12`/`text-135`, `font-medium`/`font-semibold`,
   `text-ink`, `text-ink-2`, `text-ink-3`, `mono`, `nowrap`, `wrap-anywhere`.
 - **Responsive:** `lt-<px>:` variants (`lt-900:grid-cols-1`,
-  `lt-520:grid-cols-1`) defined in the media queries at the bottom; desktop is
-  the default, as before.
+  `lt-520:grid-cols-1`) defined in the responsive block at the bottom of
+  `utilities.css`; desktop is the default, as before.
 - **Components:** buttons, fields, cards (`card`, `list-card`, `list-row`),
   fact grids (`facts`, `facts-plate`), notices (`notice`, `notice--warn`),
   action rows (`actions`), tables, dialogs, tabs, lamps, environment strips
@@ -179,8 +191,9 @@ dependencies:
 
 A new view should compose those utilities and components in TSX and add no
 new CSS. Add a component class only when a pattern is reused across views or
-needs states (`hover`, `focus`, `data-*`) that utilities cannot express; add a
-new utility to the scale in `styles.css` rather than a one-off rule.
+needs states (`hover`, `focus`, `data-*`) that utilities cannot express; add
+a new utility to the scale in `utilities.css` rather than a one-off rule, and
+a new component in its own `components/*.css` file imported from `main.css`.
 
 ## Motion, focus and voice
 

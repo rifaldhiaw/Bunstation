@@ -1,0 +1,25 @@
+/* Layout: page frame and container */
+
+.app-shell {
+  min-height: 100vh;
+}
+
+.main {
+  width: 100%;
+  min-width: 0;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 28px var(--gutter) 72px;
+}
+
+@media (max-width: 900px) {
+  .main {
+    padding: 20px var(--gutter) 56px;
+  }
+}
+
+@media (max-width: 720px) {
+  .main {
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+}

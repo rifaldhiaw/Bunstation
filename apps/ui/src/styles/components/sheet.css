@@ -1,0 +1,105 @@
+/* Sheet headings, sections and notes */
+
+.view-head {
+  margin-bottom: 22px;
+}
+
+.view-sub {
+  max-width: 64ch;
+  margin-top: 10px;
+  color: var(--ink-2);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.page-title {
+  overflow-wrap: anywhere;
+  font-family: var(--font-display);
+  font-size: clamp(2.4rem, 4vw, 3.4rem);
+  font-weight: 760;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+}
+
+.card-title {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 680;
+  line-height: 1.1;
+  letter-spacing: -0.015em;
+}
+
+.sheet-section {
+  margin-top: 36px;
+}
+
+.section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.section-title {
+  font-family: var(--font-display);
+  font-size: 1.6rem;
+  font-weight: 720;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.section-note {
+  max-width: 72ch;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.body-note {
+  max-width: 68ch;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.body-note strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.hint {
+  max-width: 68ch;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.section-note .mono,
+.body-note .mono,
+.hint .mono,
+.field__hint .mono,
+.dialog-note .mono,
+.notice .mono,
+.setup-consequences .mono {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(18, 19, 15, 0.06);
+  color: var(--ink);
+  font-size: 0.86em;
+}
+
+.loading-note,
+.empty-note {
+  max-width: 66ch;
+  padding: 14px 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+@media (max-width: 900px) {
+  .page-title {
+    font-size: 2.4rem;
+  }
+}

@@ -1,0 +1,51 @@
+/*
+  Bunstation dashboard styles.
+
+  Split by layer, imported in cascade order in main.css:
+  - tokens.css      design tokens (custom properties) only
+  - fonts.css       self-hosted @font-face declarations
+  - base.css        reset and element defaults
+  - layout.css      page frame, container and section layout
+  - components/     reusable components, each with its own responsive rules
+  - utilities.css   atomic utilities (override components) and lt-* variants
+
+  New views should compose components and utilities in TSX instead of adding
+  view-specific CSS:
+  - Spacing utilities use pixels: p-18, mt-26, gap-14, gap-x-24.
+  - Layout/text utilities: flex, flex-col, grid, grid-cols-2, items-center,
+    justify-between, max-w-820, text-12, text-ink-2, mono, nowrap.
+  - Responsive variants use lt-<breakpoint>: (lt-900:grid-cols-1) and live at
+    the bottom of utilities.css.
+  - Add a component class only for a pattern reused across views, or for
+    states utilities cannot express (hover, focus, data-*).
+
+  Layer order does the overriding: utilities beat components, components beat
+  layout and base, so no !important is needed.
+*/
+
+@layer tokens, base, layout, components, utilities;
+
+@import "./tokens.css" layer(tokens);
+@import "./fonts.css" layer(base);
+@import "./base.css" layer(base);
+@import "./layout.css" layer(layout);
+@import "./components/buttons.css" layer(components);
+@import "./components/station-mark.css" layer(components);
+@import "./components/nav.css" layer(components);
+@import "./components/sheet.css" layer(components);
+@import "./components/surfaces.css" layer(components);
+@import "./components/forms.css" layer(components);
+@import "./components/error-banner.css" layer(components);
+@import "./components/environments.css" layer(components);
+@import "./components/status.css" layer(components);
+@import "./components/health.css" layer(components);
+@import "./components/env-vars.css" layer(components);
+@import "./components/links.css" layer(components);
+@import "./components/tables.css" layer(components);
+@import "./components/deploy-tokens.css" layer(components);
+@import "./components/dialogs.css" layer(components);
+@import "./components/setup.css" layer(components);
+@import "./components/apps.css" layer(components);
+@import "./components/boot.css" layer(components);
+@import "./components/motion.css" layer(components);
+@import "./utilities.css" layer(utilities);

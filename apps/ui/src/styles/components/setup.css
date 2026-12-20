@@ -1,0 +1,140 @@
+/* Setup guide */
+
+.setup-step {
+  border-bottom: 1px solid var(--line);
+}
+
+.setup-step:last-child {
+  border-bottom: 0;
+}
+
+.setup-step__toggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: start;
+  width: 100%;
+  padding: 18px 20px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.setup-step__toggle:hover {
+  background: rgba(18, 19, 15, 0.025);
+}
+
+.setup-step__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 720;
+  line-height: 1;
+}
+
+.setup-step[data-state="active"] .setup-step__mark {
+  border-color: var(--signal);
+  background: var(--signal);
+  color: var(--ink);
+}
+
+.setup-step[data-state="done"] .setup-step__mark {
+  border-color: var(--live);
+  background: var(--live-soft);
+  color: var(--live);
+}
+
+.setup-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.setup-chip[data-tone="active"] {
+  border-color: rgba(255, 90, 42, 0.45);
+  background: var(--signal-soft);
+  color: var(--signal-deep);
+}
+
+.setup-chip[data-tone="done"] {
+  border-color: rgba(26, 127, 82, 0.35);
+  background: var(--live-soft);
+  color: var(--live);
+}
+
+.setup-step__chevron {
+  flex: none;
+  margin-top: 8px;
+  color: var(--ink-3);
+  transition: transform 140ms ease;
+}
+
+.setup-step[data-open="true"] .setup-step__chevron {
+  transform: rotate(180deg);
+}
+
+.setup-step__body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 20px 20px 64px;
+}
+
+.setup-step__body[hidden] {
+  display: none;
+}
+
+.setup-consequences {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-consequences li {
+  position: relative;
+  padding-left: 16px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.setup-consequences li::before {
+  position: absolute;
+  top: 0.65em;
+  left: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--line-2);
+  content: "";
+}
+
+@media (max-width: 720px) {
+  .setup-step__toggle {
+    gap: 12px;
+    padding: 16px;
+  }
+
+  .setup-step__body {
+    padding: 0 16px 18px;
+  }
+}

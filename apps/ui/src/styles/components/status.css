@@ -1,0 +1,91 @@
+/* Status lamps and labels */
+
+.lamp {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--never);
+  color: var(--never);
+}
+
+.lamp[data-tone="live"] {
+  background: var(--live);
+  color: var(--live);
+  box-shadow: 0 0 0 3px rgba(26, 127, 82, 0.16);
+}
+
+.lamp[data-tone="building"] {
+  background: var(--building);
+  color: var(--building);
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18);
+  animation: lamp-pulse 1.1s ease-in-out infinite;
+}
+
+.lamp[data-tone="queued"] {
+  background: var(--queued);
+  color: var(--queued);
+  box-shadow: 0 0 0 3px rgba(107, 114, 128, 0.16);
+}
+
+.lamp[data-tone="failed"] {
+  background: var(--failed);
+  color: var(--failed);
+  box-shadow: 0 0 0 3px rgba(195, 53, 43, 0.16);
+}
+
+.lamp[data-tone="superseded"] {
+  background: var(--superseded);
+  color: var(--superseded);
+  opacity: 0.75;
+}
+
+.lamp[data-tone="never"] {
+  border: 1.5px solid currentColor;
+  background: transparent;
+  box-shadow: none;
+}
+
+.status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.status-text {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.status-text[data-tone="live"] {
+  color: var(--live);
+}
+
+.status-text[data-tone="building"] {
+  color: var(--building-ink);
+}
+
+.status-text[data-tone="queued"] {
+  color: var(--queued);
+}
+
+.status-text[data-tone="failed"] {
+  color: var(--failed);
+}
+
+.status-text[data-tone="superseded"],
+.status-text[data-tone="never"] {
+  color: var(--superseded);
+}
+
+@keyframes lamp-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}

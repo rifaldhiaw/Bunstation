@@ -1,0 +1,13 @@
+/* Station mark */
+
+.station-mark__tile {
+  fill: var(--ink);
+}
+
+.station-mark__dome {
+  fill: var(--signal);
+}
+
+.station-mark__line {
+  fill: var(--paper);
+}

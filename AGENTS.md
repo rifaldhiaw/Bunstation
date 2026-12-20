@@ -202,9 +202,10 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   semicolons, 2-space, trailing commas). Services own validation/rules with
   injected deps; routes stay thin. No new dependencies unless asked; `@orpc/*`
   stays pinned at `2.0.0-beta.55`; no Zod/Valibot.
-- UI: React function components + hooks, plain CSS in `apps/ui/src/styles.css`,
+- UI: React function components + hooks, plain CSS under `apps/ui/src/styles/`
+  (layered: `tokens`, `fonts`/`base`, `layout`, `components/*`, `utilities`),
   no UI/CSS dependencies. Style with the Tailwind-lite utilities in
-  `styles.css` (`flex`, `grid-cols-2`, `gap-14`, `mt-16`, `text-12`,
+  `styles/utilities.css` (`flex`, `grid-cols-2`, `gap-14`, `mt-16`, `text-12`,
   `text-ink-2`, `lt-900:grid-cols-1`; spacing suffixes are px) plus shared
   components (`btn`, `field`, `card`, `list-card`, `facts`, `notice`,
   `table-wrap`, `dialog-*`). New views compose those in TSX; add CSS only for
