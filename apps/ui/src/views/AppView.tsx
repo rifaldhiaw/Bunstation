@@ -395,8 +395,8 @@ export function AppView({
                 </h2>
                 <p className="section-note">
                   This removes the app, its environments, deploys and tokens
-                  from the control DB. Release files, snapshots and app data
-                  under .data stay on disk.
+                  from the control DB, and deletes its releases, snapshots and
+                  app data under .data.
                 </p>
               </div>
             </div>
@@ -405,7 +405,8 @@ export function AppView({
                 <p className="card-title">Delete {app.name}</p>
                 <p className="body-note mt-4">
                   The app leaves the dashboard for good. Its release files,
-                  snapshots and data stay where they are on the VPS.
+                  snapshots and data are deleted from the VPS; snapshot copies
+                  uploaded to S3 stay.
                 </p>
               </div>
               <button
@@ -520,8 +521,8 @@ export function AppView({
             </h2>
             <p className="dialog-note">
               This removes the app, its environments, deploys and tokens from
-              the control DB. Release files, snapshots and app data under .data
-              stay on disk.
+              the control DB, and deletes its release files, snapshots and app
+              data under .data.
             </p>
           </header>
 

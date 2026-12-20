@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { EnvironmentName } from "@bunstation/shared";
 
 export interface AppPaths {
+  appDir: string;
   buildsDir: string;
   releasesDir: string;
   snapshotsDir: string;
@@ -13,6 +14,7 @@ export interface AppPaths {
 export function appPaths(dataDir: string, appName: string): AppPaths {
   const root = join(dataDir, "apps", appName);
   return {
+    appDir: root,
     buildsDir: join(root, "builds"),
     releasesDir: join(root, "releases"),
     snapshotsDir: join(root, "snapshots"),

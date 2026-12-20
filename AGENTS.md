@@ -70,8 +70,9 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   `migrateSnapshotReasons`). Multi-row updates use `db.transaction`.
 - **Apps and ports:** each app gets `staging` and `production` environments;
   loopback ports `20000–29999` (configurable; span < 10000, `portEnd <= 45535`).
-  Blue port = port + 10000, green = port + 20000. `apps.delete` cascades rows;
-  app name `hooks` is reserved.
+  Blue port = port + 10000, green = port + 20000. `apps.delete` cascades rows
+  and removes `apps/<app>/` (releases, snapshots, data, env); uploaded S3
+  snapshot copies stay. App name `hooks` is reserved.
 - **Deploy pipeline:** source fetch (GitHub codeload zip with optional token, or
   local directory) → `bun install` (skipped without `package.json`, frozen when
   `bun.lock` exists) → `bun compile --no-compile-runtime <entry> --outfile

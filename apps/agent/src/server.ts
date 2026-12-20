@@ -7,6 +7,7 @@ import {
   type EnvironmentName,
   type SnapshotRestoreResult,
 } from "@bunstation/shared";
+import { rmSync } from "node:fs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { AppService } from "./services/apps.ts";
 import {
@@ -53,6 +54,7 @@ import {
   SystemHealthService,
   type SystemHealthServiceOptions,
 } from "./services/system-health.ts";
+import { appPaths } from "./lib/paths.ts";
 import { asRecord, getString, isRecord } from "./lib/validation.ts";
 import uiIndex from "../../ui/src/index.html";
 
@@ -80,6 +82,7 @@ export interface AgentCore {
     appId: string,
     snapshotId: string,
   ) => Promise<SnapshotRestoreResult>;
+  removeAppFiles: (app: AppWithEnvironments) => Promise<void>;
   afterAppDeleted: (app: AppWithEnvironments) => Promise<void>;
   restoreFrontDoors: () => void;
 }
@@ -215,6 +218,12 @@ export function createCore(
         );
       }
       return runner.restoreSnapshot(appId, snapshotId);
+    },
+    removeAppFiles: async (app) => {
+      rmSync(appPaths(options.dataDir ?? ".data", app.name).appDir, {
+        recursive: true,
+        force: true,
+      });
     },
     afterAppDeleted: async (app) => {
       if (runner.afterAppDeleted) await runner.afterAppDeleted(app);

@@ -186,6 +186,14 @@ export function buildManagementApiHandler(
         await core.cloudflare.beforeAppDeleted(app);
         core.apps.delete(app.id);
         await core.cloudflare.afterAppDeleted(app);
+        try {
+          await core.removeAppFiles(app);
+        } catch (error) {
+          console.error(
+            `[agent] failed to delete files for app ${app.name}`,
+            error,
+          );
+        }
       }),
       versions: implementer.apps.versions.handler(({ input }) => {
         const app = core.apps.get(input.appId);

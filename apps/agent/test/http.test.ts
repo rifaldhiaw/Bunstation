@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type {
   AppEnv,
@@ -279,12 +285,18 @@ describe("management API", () => {
     expect(invalid.status).toBe(400);
     expect(invalid.body.error.code).toBe("INVALID_APP_NAME");
 
+    const appDir = join(snapshotDataDir, "apps", name);
+    mkdirSync(join(appDir, "data", "production"), { recursive: true });
+    writeFileSync(join(appDir, "data", "production", "app.db"), "kept");
+    mkdirSync(join(appDir, "snapshots", "old-snapshot"), { recursive: true });
+
     const deleted = await request<null>(
       managementBase,
       `/api/v1/apps/${app.id}`,
       { method: "DELETE" },
     );
     expect(deleted.status).toBe(204);
+    expect(existsSync(appDir)).toBe(false);
 
     const missing = await request<ErrorResponse>(
       managementBase,
