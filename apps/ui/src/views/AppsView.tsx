@@ -75,23 +75,25 @@ export function AppsView({
   const zoneName = cloudflare?.connected === true ? cloudflare.zoneName : null;
 
   return (
-    <div className="apps-view">
+    <div className="flex flex-col">
       <header className="view-head">
-        <h1 className="app-title">Apps</h1>
+        <h1 className="page-title">Apps</h1>
         <p className="view-sub">
           Every app on this station, with what is live on its preview and public
           sides. Open one to deploy, promote or change its settings.
         </p>
       </header>
 
-      <div className="app-list">
+      <div className="list-card">
         {sorted.map((app) => (
           <a key={app.id} className="app-row" href={appHash(app.id)}>
-            <span className="app-row__main">
-              <span className="app-row__name">{app.name}</span>
-              <span className="app-row__repo mono">{app.repoUrl}</span>
+            <span className="flex min-w-0 flex-col gap-4">
+              <span className="card-title">{app.name}</span>
+              <span className="wrap-anywhere mono text-12 text-ink-2">
+                {app.repoUrl}
+              </span>
             </span>
-            <span className="app-row__envs">
+            <span className="grid min-w-0 grid-cols-2 gap-x-18 gap-y-14 lt-520:grid-cols-1">
               {ENVIRONMENT_NAMES.map((name) => {
                 const environment = app.environments.find(
                   (item) => item.name === name,
@@ -121,18 +123,24 @@ export function AppsView({
             </p>
           </div>
         </div>
-        <dl className="station-plate">
-          <div>
-            <dt>Bun</dt>
-            <dd>{meta ? meta.bunVersion : "..."}</dd>
+        <dl className="card flex max-w-520 flex-col gap-6 p-14 px-16 text-125">
+          <div className="flex justify-between gap-12">
+            <dt className="font-medium text-ink-3">Bun</dt>
+            <dd className="mono wrap-anywhere text-115 text-ink-2 text-right">
+              {meta ? meta.bunVersion : "..."}
+            </dd>
           </div>
-          <div>
-            <dt>Control</dt>
-            <dd>{meta ? `127.0.0.1:${meta.managementPort}` : "..."}</dd>
+          <div className="flex justify-between gap-12">
+            <dt className="font-medium text-ink-3">Control</dt>
+            <dd className="mono wrap-anywhere text-115 text-ink-2 text-right">
+              {meta ? `127.0.0.1:${meta.managementPort}` : "..."}
+            </dd>
           </div>
-          <div>
-            <dt>Deploy API</dt>
-            <dd>{meta ? `127.0.0.1:${meta.deployPort}` : "..."}</dd>
+          <div className="flex justify-between gap-12">
+            <dt className="font-medium text-ink-3">Deploy API</dt>
+            <dd className="mono wrap-anywhere text-115 text-ink-2 text-right">
+              {meta ? `127.0.0.1:${meta.deployPort}` : "..."}
+            </dd>
           </div>
         </dl>
       </section>
@@ -171,9 +179,9 @@ function AppRowEnv({
         </span>
       </span>
       {hostname !== null ? (
-        <span className="app-row__env-host mono">{hostname}</span>
+        <span className="wrap-anywhere mono text-12">{hostname}</span>
       ) : null}
-      <span className="app-row__env-meta mono">
+      <span className="wrap-anywhere mono text-11 text-ink-3">
         {environment.releaseId !== null
           ? `release ${shortId(environment.releaseId)}`
           : "no release"}{" "}
@@ -198,7 +206,7 @@ function EmptyStation({
         this VPS. Push to main for staging, then promote it to production when
         staging looks right.
       </p>
-      <div className="empty-station__actions">
+      <div className="actions mt-2">
         <button type="button" className="btn btn--primary" onClick={onNewApp}>
           Add your first app
         </button>

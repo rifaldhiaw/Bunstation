@@ -96,10 +96,10 @@ export function SetupGuide({
       : { label: "Last step", tone: "idle" as const };
 
   return (
-    <div className="setup-view">
-      <header className="setup-head">
+    <div className="flex max-w-920 flex-col">
+      <header className="flex flex-wrap items-end justify-between gap-x-24 gap-y-14 mb-18 lt-720:items-start">
         <div>
-          <h1 className="app-title">Set up this station</h1>
+          <h1 className="page-title">Set up this station</h1>
           <p className="view-sub">
             Three things to do once, in order, ending with your first app.
             Bunstation is already installed; this guide disappears as soon as an
@@ -115,7 +115,7 @@ export function SetupGuide({
         </button>
       </header>
 
-      <div className="setup-base">
+      <div className="card flex flex-wrap items-center gap-x-18 gap-y-8 p-12 px-16 text-125">
         <span className="status-inline">
           <span className="lamp" data-tone="live" aria-hidden="true" />
           <span className="status-text" data-tone="live">
@@ -123,7 +123,7 @@ export function SetupGuide({
           </span>
         </span>
         {meta !== null ? (
-          <span className="setup-base__facts mono">
+          <span className="flex flex-wrap gap-x-14 gap-y-4 mono text-115 text-ink-3">
             <span>Bun {meta.bunVersion}</span>
             <span>Control 127.0.0.1:{meta.managementPort}</span>
             <span>Deploy API 127.0.0.1:{meta.deployPort}</span>
@@ -131,7 +131,7 @@ export function SetupGuide({
         ) : null}
       </div>
 
-      <div className="setup-steps">
+      <div className="list-card mt-16">
         <SetupStep
           id="cloudflare"
           number={1}
@@ -160,7 +160,7 @@ export function SetupGuide({
         >
           {cloudflareStatus !== null ? (
             <>
-              <dl className="setup-facts">
+              <dl className="facts grid-cols-3 gap-14 card bg-paper rounded-md p-14 px-16 lt-900:grid-cols-1 lt-900:gap-10">
                 <div>
                   <dt>Mode</dt>
                   <dd>
@@ -206,7 +206,7 @@ export function SetupGuide({
               </dl>
 
               {!cloudflareStatus.cloudflaredRunning ? (
-                <p className="setup-note setup-note--warn">
+                <p className="notice notice--warn">
                   cloudflared is not running
                   {cloudflareStatus.cloudflaredError
                     ? `: ${cloudflareStatus.cloudflaredError}`
@@ -216,13 +216,13 @@ export function SetupGuide({
                 </p>
               ) : null}
               {cloudflareStatus.lastSyncError ? (
-                <p className="setup-note setup-note--warn">
+                <p className="notice notice--warn">
                   Cloudflare sync: {cloudflareStatus.lastSyncError}
                 </p>
               ) : null}
 
               {cloudflareStatus.mode === "token" ? (
-                <p className="setup-note">
+                <p className="notice">
                   In token mode you add public hostnames on the tunnel in
                   Cloudflare and point them at each app environment's{" "}
                   <span className="mono">127.0.0.1:&lt;port&gt;</span>.
@@ -230,21 +230,21 @@ export function SetupGuide({
                   API token if you want push-to-deploy.
                 </p>
               ) : (
-                <p className="setup-note">
+                <p className="notice">
                   Bunstation keeps the tunnel, DNS records and{" "}
                   <span className="mono">hooks.&lt;zone&gt;</span> ingress in
                   sync. New apps get their hostnames as you add them.
                 </p>
               )}
 
-              <div className="setup-after setup-after--row">
-                <p>
+              <div className="flex flex-wrap items-center justify-between gap-x-16 gap-y-10">
+                <p className="body-note">
                   <strong>Next:</strong>{" "}
                   {nextStep === "github"
                     ? "connect GitHub so pushes to an app's staging branch build automatically."
                     : "add your first app."}
                 </p>
-                <div className="setup-actions">
+                <div className="actions">
                   <a className="btn btn--quiet btn--small" href="#/cloudflare">
                     Open Cloudflare
                   </a>
@@ -270,7 +270,7 @@ export function SetupGuide({
             </>
           ) : (
             <>
-              <p className="setup-lead">
+              <p className="body-note text-14">
                 Start here. Cloudflare gives Bunstation the public side: one
                 tunnel, DNS records for every app, and{" "}
                 <span className="mono">hooks.&lt;zone&gt;</span> where GitHub
@@ -281,8 +281,8 @@ export function SetupGuide({
                 embedded
                 onConnected={handleCloudflareConnected}
               />
-              <div className="setup-after setup-after--row">
-                <p>
+              <div className="flex flex-wrap items-center justify-between gap-x-16 gap-y-10">
+                <p className="body-note">
                   <strong>Next:</strong>{" "}
                   {githubStatus === null
                     ? "connect GitHub so pushes build staging."
@@ -324,7 +324,7 @@ export function SetupGuide({
         >
           {githubStatus !== null ? (
             <>
-              <dl className="setup-facts">
+              <dl className="facts grid-cols-3 gap-14 card bg-paper rounded-md p-14 px-16 lt-900:grid-cols-1 lt-900:gap-10">
                 <div>
                   <dt>Account</dt>
                   <dd className="mono">{githubLogin}</dd>
@@ -347,7 +347,7 @@ export function SetupGuide({
 
               {githubStatus.lastSyncError ? (
                 <>
-                  <p className="setup-note setup-note--warn">
+                  <p className="notice notice--warn">
                     Webhook sync is waiting: {githubStatus.lastSyncError}
                   </p>
                   {syncAction.error ? (
@@ -355,7 +355,7 @@ export function SetupGuide({
                       {syncAction.error}
                     </p>
                   ) : null}
-                  <div className="setup-actions">
+                  <div className="actions">
                     <button
                       type="button"
                       className="btn btn--quiet btn--small"
@@ -371,13 +371,13 @@ export function SetupGuide({
               ) : null}
 
               {cloudflareStatus === null ? (
-                <p className="setup-note setup-note--warn">
+                <p className="notice notice--warn">
                   Cloudflare is not connected yet, so GitHub has nowhere to
                   deliver pushes. Bunstation syncs webhooks as soon as
                   Cloudflare is connected.
                 </p>
               ) : cloudflareStatus.mode === "token" ? (
-                <p className="setup-note">
+                <p className="notice">
                   Cloudflare is in token mode, so Bunstation has no zone name
                   for <span className="mono">hooks.&lt;zone&gt;</span>. Webhooks
                   stay pending until Cloudflare is connected with Zone and API
@@ -386,7 +386,7 @@ export function SetupGuide({
                 </p>
               ) : null}
 
-              <p className="setup-hint">
+              <p className="hint">
                 Public repos build as they are. For private repos, also set{" "}
                 <span className="mono">BUNSTATION_GITHUB_TOKEN</span> in the
                 agent's environment (
@@ -395,8 +395,8 @@ export function SetupGuide({
                 only.
               </p>
 
-              <div className="setup-after setup-after--row">
-                <p>
+              <div className="flex flex-wrap items-center justify-between gap-x-16 gap-y-10">
+                <p className="body-note">
                   <strong>Next:</strong>{" "}
                   {nextStep === "cloudflare"
                     ? "connect Cloudflare so hooks.<zone> has a hostname; your GitHub token is already saved."
@@ -407,7 +407,7 @@ export function SetupGuide({
                         ? "add your first app. Pushing its staging branch builds staging; promote that release to production when it looks right."
                         : "add your first app. Automatic push webhooks start after Cloudflare is connected with a zone."}
                 </p>
-                <div className="setup-actions">
+                <div className="actions">
                   <a className="btn btn--quiet btn--small" href="#/github">
                     Open GitHub
                   </a>
@@ -423,7 +423,7 @@ export function SetupGuide({
             </>
           ) : (
             <>
-              <p className="setup-lead">
+              <p className="body-note text-14">
                 Connect GitHub after Cloudflare. Bunstation creates one push
                 webhook per app at{" "}
                 <span className="mono">
@@ -437,14 +437,14 @@ export function SetupGuide({
               </p>
 
               {cloudflareStatus === null ? (
-                <p className="setup-note setup-note--warn">
+                <p className="notice notice--warn">
                   Connect Cloudflare first so{" "}
                   <span className="mono">hooks.&lt;zone&gt;</span> has a home.
                   You can still paste a token now; webhooks sync once Cloudflare
                   is connected.
                 </p>
               ) : cloudflareStatus.mode === "token" ? (
-                <p className="setup-note setup-note--warn">
+                <p className="notice notice--warn">
                   Cloudflare is in token mode, which has no zone name for{" "}
                   <span className="mono">hooks.&lt;zone&gt;</span>. You can
                   connect GitHub now, but webhooks stay pending until Cloudflare
@@ -454,7 +454,7 @@ export function SetupGuide({
 
               <GitHubConnectForm embedded onConnected={handleGithubConnected} />
 
-              <p className="setup-hint">
+              <p className="hint">
                 Public repos build as they are. For private repos, also set{" "}
                 <span className="mono">BUNSTATION_GITHUB_TOKEN</span> in the
                 agent's environment (
@@ -463,8 +463,8 @@ export function SetupGuide({
                 only.
               </p>
 
-              <div className="setup-after setup-after--row">
-                <p>
+              <div className="flex flex-wrap items-center justify-between gap-x-16 gap-y-10">
+                <p className="body-note">
                   <strong>Next:</strong> add your first app.
                 </p>
                 <button
@@ -489,7 +489,7 @@ export function SetupGuide({
           open={openStep === "app"}
           onToggle={() => toggleStep("app")}
         >
-          <p className="setup-lead">
+          <p className="body-note text-14">
             Last step. Pick a GitHub repo and Bunstation creates both
             environments on free loopback ports. This guide is replaced by your
             app list once the app exists.
@@ -549,15 +549,15 @@ export function SetupGuide({
             </li>
           </ul>
 
-          <div className="setup-after">
-            <p>
+          <div className="flex flex-col gap-10">
+            <p className="body-note">
               <strong>After you add it:</strong> open the app, deploy a commit
               to staging (push to its staging branch, or use Deploy to staging
               on the page), read the build log, then promote that staging
               release to production. Production only flips after its health
               check passes.
             </p>
-            <div className="setup-actions">
+            <div className="actions">
               <button
                 type="button"
                 className="btn btn--primary"
@@ -568,7 +568,7 @@ export function SetupGuide({
             </div>
           </div>
 
-          <p className="setup-hint">
+          <p className="hint">
             You can change the root directory, entry file, health path and
             staging branch in the app's Settings later. Custom domains and
             deploy tokens live there too.
@@ -576,13 +576,13 @@ export function SetupGuide({
         </SetupStep>
       </div>
 
-      <p className="setup-foot">
+      <p className="body-note mt-14">
         Everything on this page happens once per station. After your first app,
         the Apps screen becomes your app list.
       </p>
 
       <section
-        className="sheet-section setup-extras"
+        className="sheet-section mt-26"
         aria-labelledby="setup-extras-title"
       >
         <div className="section-head">
@@ -595,11 +595,11 @@ export function SetupGuide({
             </p>
           </div>
         </div>
-        <div className="setup-extra-list">
-          <div className="setup-extra">
+        <div className="list-card">
+          <div className="list-row flex flex-wrap items-center justify-between gap-x-20 gap-y-12">
             <div>
-              <h3 className="setup-extra__title">Failed deploy alerts</h3>
-              <p className="setup-extra__body">
+              <h3 className="card-title">Failed deploy alerts</h3>
+              <p className="body-note mt-4">
                 Bunstation POSTs a JSON webhook when a deploy fails. Set the URL
                 under Activity.
               </p>
@@ -608,10 +608,10 @@ export function SetupGuide({
               Open Activity
             </a>
           </div>
-          <div className="setup-extra">
+          <div className="list-row flex flex-wrap items-center justify-between gap-x-20 gap-y-12">
             <div>
-              <h3 className="setup-extra__title">Another Bun runtime</h3>
-              <p className="setup-extra__body">
+              <h3 className="card-title">Another Bun runtime</h3>
+              <p className="body-note mt-4">
                 {meta !== null
                   ? `Bun ${meta.bunVersion} is installed and builds every new release. Install a different version under Runtime.`
                   : "Install a different Bun version under Runtime when you need one."}
@@ -715,11 +715,11 @@ function SetupStep({
         <span className="setup-step__mark" aria-hidden="true">
           {state === "done" ? <CheckIcon /> : number}
         </span>
-        <span className="setup-step__text">
-          <span className="setup-step__title-row">
+        <span className="flex min-w-0 flex-col gap-4">
+          <span className="flex flex-wrap items-center gap-x-10 gap-y-6">
             <span
               id={titleId}
-              className="setup-step__title"
+              className="card-title"
               role="heading"
               aria-level={2}
             >
@@ -729,8 +729,12 @@ function SetupStep({
               {chip.label}
             </span>
           </span>
-          <span className="setup-step__summary">{summary}</span>
-          {meta ? <span className="setup-step__meta">{meta}</span> : null}
+          <span className="body-note">{summary}</span>
+          {meta ? (
+            <span className="flex flex-wrap gap-x-12 gap-y-3 wrap-anywhere mono text-115 text-ink-3">
+              {meta}
+            </span>
+          ) : null}
         </span>
         <ChevronIcon className="setup-step__chevron" />
       </button>

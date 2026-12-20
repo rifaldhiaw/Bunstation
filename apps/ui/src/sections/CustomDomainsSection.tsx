@@ -254,7 +254,7 @@ export function CustomDomainsSection({
                   <tr key={domain.id}>
                     <td>
                       <a
-                        className="mono cell-strong"
+                        className="mono text-ink"
                         href={domain.url}
                         target="_blank"
                         rel="noreferrer"
@@ -264,12 +264,14 @@ export function CustomDomainsSection({
                     </td>
                     <td>{environmentTitle(domain.environment)}</td>
                     <td>
-                      <span className="mono cell-soft">{domain.zoneName}</span>
+                      <span className="mono text-ink-2">{domain.zoneName}</span>
                     </td>
                     <td className="cell-actions">
                       {confirming ? (
                         <span className="confirm-group">
-                          <span className="confirm-text">Remove this?</span>
+                          <span className="text-125 text-ink-2">
+                            Remove this?
+                          </span>
                           <button
                             type="button"
                             className="btn btn--danger btn--small"

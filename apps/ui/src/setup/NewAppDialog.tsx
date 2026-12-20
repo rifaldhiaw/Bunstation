@@ -83,7 +83,7 @@ export function NewAppDialog({ open, onClose, onCreated }: NewAppDialogProps) {
         </header>
 
         <div className="dialog-body">
-          <div className="dialog-grid">
+          <div className="grid grid-cols-2 gap-14 lt-640:grid-cols-1">
             <label className="field">
               <span className="field__label">App name</span>
               <input

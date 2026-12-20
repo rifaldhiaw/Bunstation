@@ -41,9 +41,9 @@ export function GitHubView({
 
   if (status === null) {
     return (
-      <div className="github-view">
+      <div className="flex flex-col">
         <header className="view-head">
-          <h1 className="app-title">GitHub</h1>
+          <h1 className="page-title">GitHub</h1>
         </header>
         <p className="loading-note">Checking GitHub...</p>
       </div>
@@ -52,9 +52,9 @@ export function GitHubView({
 
   if (!status.connected) {
     return (
-      <div className="github-view">
+      <div className="flex flex-col">
         <header className="view-head">
-          <h1 className="app-title">GitHub</h1>
+          <h1 className="page-title">GitHub</h1>
           <p className="view-sub">
             BunStation creates a push webhook for each app's repository and
             removes it when the app is deleted.
@@ -64,14 +64,14 @@ export function GitHubView({
         <GitHubConnectForm onConnected={onStatus} />
 
         {!cloudflareConnected ? (
-          <p className="cf-warning">
+          <p className="notice notice--warn mt-16">
             Connect Cloudflare first so GitHub can deliver pushes to{" "}
             <span className="mono">hooks.&lt;zone&gt;</span>. You can connect
             GitHub now and sync once Cloudflare is connected.
           </p>
         ) : null}
 
-        <p className="connect-footnote">
+        <p className="body-note mt-14">
           Connecting GitHub creates webhooks for every app already on the
           station, and each app you add later gets one automatically.
         </p>
@@ -80,9 +80,9 @@ export function GitHubView({
   }
 
   return (
-    <div className="github-view">
+    <div className="flex flex-col">
       <header className="view-head">
-        <h1 className="app-title">GitHub</h1>
+        <h1 className="page-title">GitHub</h1>
         <p className="view-sub">
           Push webhooks for <span className="mono">{status.login}</span>'s app
           repositories, kept in sync by BunStation.
@@ -99,7 +99,7 @@ export function GitHubView({
         <ErrorBanner message={actionError} />
       ) : null}
 
-      <dl className="cloudflare-plate">
+      <dl className="facts facts-plate grid-cols-4 gap-16 lt-1020:grid-cols-2 lt-520:grid-cols-1">
         <div>
           <dt>Account</dt>
           <dd className="mono">{status.login}</dd>
@@ -110,7 +110,7 @@ export function GitHubView({
             {status.webhookUrl ? (
               <span className="mono">{status.webhookUrl}</span>
             ) : (
-              <span className="cell-soft">Connect Cloudflare</span>
+              <span className="text-ink-2">Connect Cloudflare</span>
             )}
           </dd>
         </div>
@@ -125,13 +125,13 @@ export function GitHubView({
       </dl>
 
       {status.webhookUrl === null ? (
-        <p className="cf-warning">
+        <p className="notice notice--warn mt-16">
           Connect Cloudflare so GitHub can deliver pushes to{" "}
           <span className="mono">hooks.&lt;zone&gt;</span>; then sync webhooks.
         </p>
       ) : null}
 
-      <div className="cf-actions">
+      <div className="actions mt-16">
         <button
           type="button"
           className="btn btn--quiet"
@@ -191,10 +191,10 @@ export function GitHubView({
                       <span className="mono">{webhook.repo}</span>
                     </td>
                     <td>
-                      <span className="mono cell-soft">{webhook.hookId}</span>
+                      <span className="mono text-ink-2">{webhook.hookId}</span>
                     </td>
                     <td>
-                      <span className="mono cell-soft">{webhook.url}</span>
+                      <span className="mono text-ink-2">{webhook.url}</span>
                     </td>
                     <td className="cell-actions">
                       <CopyButton

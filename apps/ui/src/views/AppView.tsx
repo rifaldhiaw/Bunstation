@@ -180,11 +180,13 @@ export function AppView({
     ) ?? null;
 
   return (
-    <div className="app-view">
-      <header className="app-head">
+    <div className="flex flex-col">
+      <header className="flex items-start justify-between gap-20 lt-900:flex-col lt-900:gap-12">
         <div>
-          <h1 className="app-title">{app.name}</h1>
-          <p className="app-repo">{app.repoUrl}</p>
+          <h1 className="page-title">{app.name}</h1>
+          <p className="mt-8 mono wrap-anywhere text-125 text-ink-2">
+            {app.repoUrl}
+          </p>
         </div>
       </header>
 
@@ -212,8 +214,11 @@ export function AppView({
       ) : null}
 
       {tab === "overview" ? (
-        <div className="app-panel" role="region" aria-label="Overview">
-          <section className="env-section" aria-labelledby="env-section-title">
+        <div className="min-w-0" role="region" aria-label="Overview">
+          <section
+            className="env-section mt-26"
+            aria-labelledby="env-section-title"
+          >
             <div className="section-head">
               <div>
                 <h2 id="env-section-title" className="section-title">
@@ -326,8 +331,11 @@ export function AppView({
           </section>
         </div>
       ) : (
-        <div className="app-panel" role="region" aria-label="Settings">
-          <section className="sheet-section" aria-labelledby="settings-title">
+        <div className="min-w-0" role="region" aria-label="Settings">
+          <section
+            className="sheet-section mt-26"
+            aria-labelledby="settings-title"
+          >
             <div className="section-head">
               <div>
                 <h2 id="settings-title" className="section-title">
@@ -339,7 +347,7 @@ export function AppView({
                 </p>
               </div>
             </div>
-            <dl className="app-spec">
+            <dl className="facts grid-cols-4 gap-16 card p-16 px-20 pb-18 lt-1020:grid-cols-2 lt-520:grid-cols-1 lt-520:gap-12">
               <SpecItem
                 label="Root"
                 value={app.rootDirectory ?? "Repository root"}
@@ -392,10 +400,10 @@ export function AppView({
                 </p>
               </div>
             </div>
-            <div className="danger-card">
+            <div className="card flex flex-wrap items-center justify-between gap-x-24 gap-y-14 p-18 px-20">
               <div>
-                <p className="danger-card__title">Delete {app.name}</p>
-                <p className="danger-card__body">
+                <p className="card-title">Delete {app.name}</p>
+                <p className="body-note mt-4">
                   The app leaves the dashboard for good. Its release files,
                   snapshots and data stay where they are on the VPS.
                 </p>
@@ -572,9 +580,9 @@ function SpecItem({
   mono?: boolean;
 }) {
   return (
-    <div className="spec-item">
+    <div>
       <dt>{label}</dt>
-      <dd className={mono ? "mono" : "cell-soft"}>{value}</dd>
+      <dd className={mono ? "mono" : "text-ink-2"}>{value}</dd>
     </div>
   );
 }

@@ -73,18 +73,18 @@ export function DeployForm({
 
   return (
     <form
-      className="deploy-panel"
+      className="card p-18 px-20 pb-20 max-w-820 mt-16"
       onSubmit={(event) => void handleSubmit(event)}
       aria-label={`Deploy to ${title}`}
     >
-      <div className="deploy-panel__head">
-        <h3 className="deploy-panel__title">Deploy to {title}</h3>
-        <p className="deploy-panel__note">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-18 gap-y-8">
+        <h3 className="card-title">Deploy to {title}</h3>
+        <p className="text-13 text-ink-2">
           The ref and commit are recorded in the release manifest.
         </p>
       </div>
 
-      <div className="deploy-panel__fields">
+      <div className="grid grid-cols-2 gap-14 mt-14 lt-900:grid-cols-1">
         <label className="field">
           <span className="field__label">Git ref</span>
           <input
@@ -141,7 +141,7 @@ export function DeployForm({
         </p>
       ) : null}
 
-      <div className="deploy-panel__actions">
+      <div className="actions mt-16">
         <button type="submit" className="btn btn--primary" disabled={busy}>
           {busy ? "Starting deploy..." : `Deploy to ${title}`}
         </button>

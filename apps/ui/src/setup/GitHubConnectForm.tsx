@@ -33,12 +33,10 @@ export function GitHubConnectForm({
     <>
       {action.error ? <ErrorBanner message={action.error} /> : null}
       <form
-        className={
-          embedded ? "connect-panel connect-panel--embedded" : "connect-panel"
-        }
+        className={embedded ? "" : "card max-w-820 p-18 px-20 pb-20"}
         onSubmit={(event) => void handleConnect(event)}
       >
-        <div className="connect-panel__head">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-18 gap-y-8">
           <div>
             {embedded ? null : (
               <h2 className="section-title">Connect GitHub</h2>
@@ -53,7 +51,7 @@ export function GitHubConnectForm({
           </div>
         </div>
 
-        <div className="connect-panel__fields">
+        <div className="grid grid-cols-2 gap-14 mt-14 lt-900:grid-cols-1">
           <label className="field">
             <span className="field__label">GitHub token</span>
             <input
@@ -74,7 +72,7 @@ export function GitHubConnectForm({
           </label>
         </div>
 
-        <div className="connect-panel__actions">
+        <div className="actions mt-16">
           <button
             type="submit"
             className="btn btn--primary"

@@ -153,6 +153,33 @@ sides stack one per line and below 380px the wordmark hides to keep the
 bar room. Tables scroll inside their rounded card; forms go single
 column; dialogs fit the viewport.
 
+## Styling system
+
+The dashboard CSS in `src/styles.css` has three layers: tokens/base resets,
+reusable components, and an atomic utility layer at the end (so utilities win
+over component defaults). Utilities are Tailwind-lite and hand-written, no
+dependencies:
+
+- **Spacing:** suffix is pixels, `p-18`, `px-20`, `mt-26`, `gap-14`,
+  `gap-x-24`, `gap-y-10`, `mt-auto`.
+- **Layout:** `flex`, `inline-flex`, `flex-col`, `flex-wrap`, `grid`,
+  `grid-cols-2`, `items-center`, `justify-between`, `min-w-0`, `max-w-820`,
+  `w-full`, `hidden`.
+- **Type and colour:** `text-12`/`text-135`, `font-medium`/`font-semibold`,
+  `text-ink`, `text-ink-2`, `text-ink-3`, `mono`, `nowrap`, `wrap-anywhere`.
+- **Responsive:** `lt-<px>:` variants (`lt-900:grid-cols-1`,
+  `lt-520:grid-cols-1`) defined in the media queries at the bottom; desktop is
+  the default, as before.
+- **Components:** buttons, fields, cards (`card`, `list-card`, `list-row`),
+  fact grids (`facts`, `facts-plate`), notices (`notice`, `notice--warn`),
+  action rows (`actions`), tables, dialogs, tabs, lamps, environment strips
+  and the setup guide keep their own classes.
+
+A new view should compose those utilities and components in TSX and add no
+new CSS. Add a component class only when a pattern is reused across views or
+needs states (`hover`, `focus`, `data-*`) that utilities cannot express; add a
+new utility to the scale in `styles.css` rather than a one-off rule.
+
 ## Motion, focus and voice
 
 - The only repeating motion is the lamp pulse while a deploy is building

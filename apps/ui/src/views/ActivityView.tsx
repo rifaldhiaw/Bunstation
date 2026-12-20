@@ -116,9 +116,9 @@ export function ActivityView({ apps }: ActivityViewProps) {
   }
 
   return (
-    <div className="activity-view">
+    <div className="flex flex-col">
       <header className="view-head">
-        <h1 className="app-title">Activity</h1>
+        <h1 className="page-title">Activity</h1>
         <p className="view-sub">Every deploy across your apps, newest first.</p>
       </header>
 
@@ -131,7 +131,7 @@ export function ActivityView({ apps }: ActivityViewProps) {
       ) : deployments.length === 0 ? (
         <p className="empty-note">No deploys yet. Open an app and start one.</p>
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap mt-22">
           <table className="data-table">
             <thead>
               <tr>
@@ -171,10 +171,10 @@ export function ActivityView({ apps }: ActivityViewProps) {
                     <td>{environmentTitle(deployment.environment)}</td>
                     <td>
                       <span className="cell-stack">
-                        <span className="mono cell-strong">
-                          {deployment.ref}
+                        <span className="mono text-ink">{deployment.ref}</span>
+                        <span className="mono text-ink-2">
+                          {deployment.sha}
                         </span>
-                        <span className="mono cell-soft">{deployment.sha}</span>
                       </span>
                     </td>
                     <td>{triggerLabel(deployment.trigger)}</td>
@@ -190,7 +190,7 @@ export function ActivityView({ apps }: ActivityViewProps) {
       )}
 
       <section
-        className="sheet-section notify-section"
+        className="sheet-section mt-28 max-w-820"
         aria-labelledby="notify-title"
       >
         <div className="section-head">

@@ -177,10 +177,15 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   injected deps; routes stay thin. No new dependencies unless asked; `@orpc/*`
   stays pinned at `2.0.0-beta.55`; no Zod/Valibot.
 - UI: React function components + hooks, plain CSS in `apps/ui/src/styles.css`,
-  no UI/CSS dependencies. All network calls in `apps/ui/src/lib/api.ts`. Use
-  existing views/classes (`loading-note`, `empty-note`, `ErrorBanner`,
-  `form-error`, `env-saved`); add station views in
-  `apps/ui/src/App.tsx`/`apps/ui/src/components/TopBar.tsx`. Follow
+  no UI/CSS dependencies. Style with the Tailwind-lite utilities in
+  `styles.css` (`flex`, `grid-cols-2`, `gap-14`, `mt-16`, `text-12`,
+  `text-ink-2`, `lt-900:grid-cols-1`; spacing suffixes are px) plus shared
+  components (`btn`, `field`, `card`, `list-card`, `facts`, `notice`,
+  `table-wrap`, `dialog-*`). New views compose those in TSX; add CSS only for
+  a reusable component or a state utilities cannot express. All network calls
+  in `apps/ui/src/lib/api.ts`. Use existing views/classes (`loading-note`,
+  `empty-note`, `ErrorBanner`, `form-error`, `env-saved`); add station views
+  in `apps/ui/src/App.tsx`/`apps/ui/src/components/TopBar.tsx`. Follow
   `apps/ui/DESIGN.md` (paper/ink/tangerine, one bold env pair, quiet tables;
   dark only logs/revealed tokens).
 - Adding an API procedure: interfaces in `packages/api/src/index.ts` + procedure

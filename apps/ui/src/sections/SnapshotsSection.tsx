@@ -211,10 +211,10 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
                 <tr key={snapshot.id}>
                   <td>
                     <span className="cell-stack">
-                      <span className="mono cell-strong" title={snapshot.id}>
+                      <span className="mono text-ink" title={snapshot.id}>
                         {shortId(snapshot.id)}
                       </span>
-                      <span className="cell-soft">
+                      <span className="text-ink-2">
                         {snapshotReasonLabel(snapshot.reason)}
                       </span>
                     </span>
@@ -222,11 +222,11 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
                   <td className="nowrap">{formatTime(snapshot.createdAt)}</td>
                   <td>
                     {snapshot.files.length === 0 ? (
-                      <span className="cell-soft">No SQLite files</span>
+                      <span className="text-ink-2">No SQLite files</span>
                     ) : (
                       <span className="cell-stack">
                         {snapshot.files.map((file) => (
-                          <span key={file.path} className="mono cell-soft">
+                          <span key={file.path} className="mono text-ink-2">
                             {file.path}
                           </span>
                         ))}

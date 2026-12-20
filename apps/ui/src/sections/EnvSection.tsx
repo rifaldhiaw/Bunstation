@@ -176,7 +176,7 @@ export function EnvSection({ app }: EnvSectionProps) {
         ) : null
       ) : (
         <form
-          className="env-editor"
+          className="card p-18 px-20 pb-20"
           onSubmit={(event) => void handleSave(event)}
         >
           <div className="env-tabs" role="tablist" aria-label="Environment">
@@ -202,7 +202,7 @@ export function EnvSection({ app }: EnvSectionProps) {
               No env vars for {environmentTitle(environment)} yet.
             </p>
           ) : (
-            <div className="env-rows">
+            <div className="flex flex-col gap-8">
               {rows.map((row) => (
                 <div className="env-row" key={row.id}>
                   <input
@@ -244,7 +244,7 @@ export function EnvSection({ app }: EnvSectionProps) {
           )}
 
           {saveError ? (
-            <p className="form-error" role="alert">
+            <p className="form-error mt-12" role="alert">
               {saveError}
             </p>
           ) : null}
@@ -254,7 +254,7 @@ export function EnvSection({ app }: EnvSectionProps) {
             </p>
           ) : null}
 
-          <div className="env-actions">
+          <div className="actions mt-16">
             <button
               type="button"
               className="btn btn--quiet btn--small"

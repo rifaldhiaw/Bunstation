@@ -40,12 +40,10 @@ export function CloudflareConnectForm({
     <>
       {action.error ? <ErrorBanner message={action.error} /> : null}
       <form
-        className={
-          embedded ? "connect-panel connect-panel--embedded" : "connect-panel"
-        }
+        className={embedded ? "" : "card max-w-820 p-18 px-20 pb-20"}
         onSubmit={(event) => void handleConnect(event)}
       >
-        <div className="connect-panel__head">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-18 gap-y-8">
           <div>
             {embedded ? null : (
               <h2 className="section-title">
@@ -63,7 +61,7 @@ export function CloudflareConnectForm({
         </div>
 
         <div
-          className="env-tabs"
+          className="env-tabs mt-14"
           role="tablist"
           aria-label="Cloudflare connection mode"
         >
@@ -95,7 +93,7 @@ export function CloudflareConnectForm({
           </button>
         </div>
 
-        <div className="connect-panel__fields">
+        <div className="grid grid-cols-2 gap-14 mt-14 lt-900:grid-cols-1">
           {connectMode === "token" ? (
             <label className="field">
               <span className="field__label">Tunnel token</span>
@@ -159,7 +157,7 @@ export function CloudflareConnectForm({
           )}
         </div>
 
-        <div className="connect-panel__actions">
+        <div className="actions mt-16">
           <button
             type="submit"
             className="btn btn--primary"
@@ -173,7 +171,7 @@ export function CloudflareConnectForm({
           </button>
         </div>
 
-        <p className="connect-footnote">
+        <p className="body-note mt-14">
           In API mode hostnames stay one level under the zone so Cloudflare's
           Universal SSL covers them. In token mode you add public hostnames on
           the tunnel in Cloudflare, pointing at each app environment's{" "}

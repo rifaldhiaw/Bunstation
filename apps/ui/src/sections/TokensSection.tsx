@@ -145,19 +145,17 @@ export function TokensSection({
 
       {revealed ? (
         <div className="token-reveal">
-          <div className="token-reveal__head">
+          <div className="flex flex-wrap items-start justify-between gap-14">
             <div>
-              <h3 className="token-reveal__title">
-                Staging token for {app.name}
-              </h3>
-              <p className="token-reveal__note">
+              <h3 className="card-title">Staging token for {app.name}</h3>
+              <p className="mt-4 text-125 text-ink-2">
                 Shown once. Copy it now; the agent only keeps its hash.
               </p>
             </div>
             <CopyButton value={revealed.token} label="Copy token" autoFocus />
           </div>
           <code className="token-reveal__value">{revealed.token}</code>
-          <div className="token-reveal__foot">
+          <div className="flex justify-end mt-10">
             <button
               type="button"
               className="btn btn--quiet btn--small"
@@ -199,7 +197,7 @@ export function TokensSection({
                       {token.label !== "" ? (
                         token.label
                       ) : (
-                        <span className="cell-soft">No label</span>
+                        <span className="text-ink-2">No label</span>
                       )}
                     </td>
                     <td>
@@ -216,7 +214,7 @@ export function TokensSection({
                     <td className="cell-actions">
                       {revoked ? null : confirming ? (
                         <span className="confirm-group">
-                          <span className="confirm-text">
+                          <span className="text-125 text-ink-2">
                             Revoke this token?
                           </span>
                           <button

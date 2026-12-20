@@ -68,7 +68,7 @@ export function TopBar({
               aria-label="New app"
             >
               <PlusIcon />
-              <span className="topbar__new-label">New app</span>
+              <span>New app</span>
             </button>
           </nav>
         </div>

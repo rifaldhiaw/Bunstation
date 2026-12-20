@@ -73,13 +73,12 @@ export function VersionsSection({ versions, onAction }: VersionsSectionProps) {
                   <tr key={version.id}>
                     <td>
                       <span className="cell-stack">
-                        <span
-                          className="mono cell-strong"
-                          title={version.gitSha}
-                        >
+                        <span className="mono text-ink" title={version.gitSha}>
                           {shortSha(version.gitSha)}
                         </span>
-                        <span className="mono cell-soft">{version.gitRef}</span>
+                        <span className="mono text-ink-2">
+                          {version.gitRef}
+                        </span>
                       </span>
                     </td>
                     <td className="nowrap">{formatTime(version.createdAt)}</td>
@@ -97,7 +96,7 @@ export function VersionsSection({ versions, onAction }: VersionsSectionProps) {
                     </td>
                     <td className="cell-actions">
                       {version.productionCurrent ? (
-                        <span className="cell-soft">In production</span>
+                        <span className="text-ink-2">In production</span>
                       ) : action ? (
                         <button
                           type="button"
@@ -111,7 +110,7 @@ export function VersionsSection({ versions, onAction }: VersionsSectionProps) {
                           {action.label}
                         </button>
                       ) : (
-                        <span className="cell-soft">Not on staging</span>
+                        <span className="text-ink-2">Not on staging</span>
                       )}
                     </td>
                   </tr>
@@ -136,6 +135,6 @@ function VersionState({ live, current }: { live: boolean; current: boolean }) {
       </span>
     );
   }
-  if (live) return <span className="cell-soft">Live before</span>;
-  return <span className="cell-soft">Not live</span>;
+  if (live) return <span className="text-ink-2">Live before</span>;
+  return <span className="text-ink-2">Not live</span>;
 }

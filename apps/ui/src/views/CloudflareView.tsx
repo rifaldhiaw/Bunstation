@@ -36,9 +36,9 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
 
   if (status === null) {
     return (
-      <div className="cloudflare-view">
+      <div className="flex flex-col">
         <header className="view-head">
-          <h1 className="app-title">Cloudflare</h1>
+          <h1 className="page-title">Cloudflare</h1>
         </header>
         <p className="loading-note">Checking Cloudflare...</p>
       </div>
@@ -47,9 +47,9 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
 
   if (!status.connected) {
     return (
-      <div className="cloudflare-view">
+      <div className="flex flex-col">
         <header className="view-head">
-          <h1 className="app-title">Cloudflare</h1>
+          <h1 className="page-title">Cloudflare</h1>
           <p className="view-sub">
             Route your apps through one Cloudflare Tunnel. Connect a zone once;
             BunStation creates the tunnel, DNS records and ingress for every app
@@ -71,9 +71,9 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
       : null;
 
   return (
-    <div className="cloudflare-view">
+    <div className="flex flex-col">
       <header className="view-head">
-        <h1 className="app-title">Cloudflare</h1>
+        <h1 className="page-title">Cloudflare</h1>
         <p className="view-sub">
           {status.mode === "token" ? (
             <>
@@ -99,16 +99,16 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
         <ErrorBanner message={actionError} />
       ) : null}
 
-      <dl className="cloudflare-plate">
+      <dl className="facts facts-plate grid-cols-4 gap-16 lt-1020:grid-cols-2 lt-520:grid-cols-1">
         <div>
           <dt>Zone</dt>
-          <dd className={status.mode === "token" ? "cell-soft" : "mono"}>
+          <dd className={status.mode === "token" ? "text-ink-2" : "mono"}>
             {status.mode === "token" ? "Token mode" : status.zoneName}
           </dd>
         </div>
         <div>
           <dt>Tunnel</dt>
-          <dd className={status.mode === "token" ? "cell-soft" : "mono"}>
+          <dd className={status.mode === "token" ? "text-ink-2" : "mono"}>
             {status.mode === "token" ? "Cloudflare-managed" : status.tunnelName}
           </dd>
         </div>
@@ -137,14 +137,14 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
       </dl>
 
       {!status.cloudflaredRunning ? (
-        <p className="cf-warning">
+        <p className="notice notice--warn mt-16">
           cloudflared is not running
           {status.cloudflaredError ? `: ${status.cloudflaredError}` : "."} Apps
           will not be reachable until it starts. Sync tries to start it again.
         </p>
       ) : null}
 
-      <div className="cf-actions">
+      <div className="actions mt-16">
         <button
           type="button"
           className="btn btn--quiet"
@@ -214,7 +214,7 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
                       </a>
                     </td>
                     <td>
-                      <span className="mono cell-soft">{item.target}</span>
+                      <span className="mono text-ink-2">{item.target}</span>
                     </td>
                     <td className="cell-actions">
                       <CopyButton value={item.url} label="Copy URL" />
@@ -243,11 +243,13 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
             </div>
           </div>
 
-          <div className="endpoint-plate">
-            <div className="endpoint-row">
+          <div className="list-card">
+            <div className="list-row flex flex-wrap items-center justify-between gap-x-14 gap-y-10">
               <div>
-                <p className="endpoint-row__label">GitHub webhook URL</p>
-                <p className="endpoint-row__value mono">
+                <p className="text-125 text-ink-3 font-medium">
+                  GitHub webhook URL
+                </p>
+                <p className="mono mt-4 wrap-anywhere text-13 font-medium">
                   {deployEndpoints.webhook}
                 </p>
               </div>
@@ -256,10 +258,10 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
                 label="Copy webhook URL"
               />
             </div>
-            <div className="endpoint-row">
+            <div className="list-row flex flex-wrap items-center justify-between gap-x-14 gap-y-10">
               <div>
-                <p className="endpoint-row__label">Deploy API</p>
-                <p className="endpoint-row__value mono">
+                <p className="text-125 text-ink-3 font-medium">Deploy API</p>
+                <p className="mono mt-4 wrap-anywhere text-13 font-medium">
                   {deployEndpoints.deploy}
                 </p>
               </div>

@@ -34,8 +34,8 @@ export function EnvironmentStrip({
   const staging = environment.name === "staging";
   const actionClass =
     !staging && !actionDisabled
-      ? "btn btn--primary env-strip__action"
-      : "btn btn--quiet env-strip__action";
+      ? "btn btn--primary w-full mt-auto"
+      : "btn btn--quiet w-full mt-auto";
 
   return (
     <article className="env-strip" data-env={environment.name}>
@@ -78,8 +78,12 @@ export function EnvironmentStrip({
         </p>
         {latestDeployment ? (
           <p className="env-strip__latest">
-            Deploy <span className="mono">{shortId(latestDeployment.id)}</span>{" "}
-            at <span className="mono">{shortSha(latestDeployment.sha)}</span>
+            Deploy{" "}
+            <span className="mono text-12">{shortId(latestDeployment.id)}</span>{" "}
+            at{" "}
+            <span className="mono text-12">
+              {shortSha(latestDeployment.sha)}
+            </span>
           </p>
         ) : null}
       </div>

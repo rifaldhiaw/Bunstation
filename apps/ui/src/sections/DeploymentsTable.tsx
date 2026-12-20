@@ -81,8 +81,8 @@ function DeploymentRow({ deployment, expanded, onToggle }: DeploymentRowProps) {
         </td>
         <td>
           <span className="cell-stack">
-            <span className="mono cell-strong">{deployment.ref}</span>
-            <span className="mono cell-soft">{deployment.sha}</span>
+            <span className="mono text-ink">{deployment.ref}</span>
+            <span className="mono text-ink-2">{deployment.sha}</span>
           </span>
         </td>
         <td>{triggerLabel(deployment.trigger)}</td>
@@ -91,7 +91,7 @@ function DeploymentRow({ deployment, expanded, onToggle }: DeploymentRowProps) {
           {deployment.releaseId ? (
             <span className="mono">{shortId(deployment.releaseId)}</span>
           ) : (
-            <span className="cell-soft">None</span>
+            <span className="text-ink-2">None</span>
           )}
         </td>
         <td className="deploy-row__action">

@@ -98,9 +98,9 @@ export function RuntimeView() {
   }
 
   return (
-    <div className="runtime-view">
+    <div className="flex flex-col">
       <header className="view-head">
-        <h1 className="app-title">Runtime</h1>
+        <h1 className="page-title">Runtime</h1>
         <p className="view-sub">
           Bun versions installed for builds. New builds use the build runtime;
           existing releases keep running on the version they were built with
@@ -234,30 +234,28 @@ export function RuntimeView() {
                 {runtimes.map((runtime) => (
                   <tr key={runtime.version}>
                     <td>
-                      <span className="mono cell-strong">
-                        {runtime.version}
-                      </span>
+                      <span className="mono text-ink">{runtime.version}</span>
                     </td>
                     <td>
-                      <span className="mono cell-soft">{runtime.path}</span>
+                      <span className="mono text-ink-2">{runtime.path}</span>
                     </td>
                     <td className="nowrap">{runtime.releaseCount}</td>
                     <td>
                       <span className="cell-stack">
                         {runtime.default ? (
-                          <span className="cell-strong">Build runtime</span>
+                          <span className="text-ink">Build runtime</span>
                         ) : null}
                         {runtime.base ? (
-                          <span className="cell-soft">Agent runtime</span>
+                          <span className="text-ink-2">Agent runtime</span>
                         ) : null}
                         {!runtime.default && !runtime.base ? (
-                          <span className="cell-soft">Installed</span>
+                          <span className="text-ink-2">Installed</span>
                         ) : null}
                       </span>
                     </td>
                     <td className="cell-actions">
                       {runtime.inUse ? (
-                        <span className="cell-soft">In use</span>
+                        <span className="text-ink-2">In use</span>
                       ) : (
                         <button
                           type="button"
