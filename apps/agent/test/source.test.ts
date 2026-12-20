@@ -100,7 +100,7 @@ describe("GitHubSourceFetcher", () => {
         if (request.headers.get("authorization") !== "Bearer test-token") {
           return new Response("unauthorized", { status: 401 });
         }
-        if (url.pathname !== `/acme/api/zip/${SHA}`) {
+        if (url.pathname !== `/repos/acme/api/zipball/${SHA}`) {
           return new Response("not found", { status: 404 });
         }
         return new Response(archive);
@@ -113,6 +113,7 @@ describe("GitHubSourceFetcher", () => {
       const fetcher = new GitHubSourceFetcher({
         token: "test-token",
         baseUrl: server.url.origin,
+        apiBaseUrl: server.url.origin,
       });
       const root = await fetcher.fetch({
         app: makeApp(),
@@ -134,6 +135,7 @@ describe("GitHubSourceFetcher", () => {
       const missing = new GitHubSourceFetcher({
         token: "test-token",
         baseUrl: server.url.origin,
+        apiBaseUrl: server.url.origin,
       });
       await expect(
         missing.fetch({
@@ -159,6 +161,66 @@ describe("GitHubSourceFetcher", () => {
           signal: new AbortController().signal,
         }),
       ).rejects.toThrow("GitHub source fetch failed: 401");
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("fetches public repos from codeload and token providers through the zipball API", async () => {
+    const archive = await new Bun.Archive(
+      { "acme-api-1234567/server.ts": "console.log('hi');\n" },
+      { format: "zip" },
+    ).bytes();
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === `/acme/api/zip/${SHA}`) {
+          if (request.headers.get("authorization") !== null) {
+            return new Response("unexpected auth", { status: 400 });
+          }
+          return new Response(archive);
+        }
+        if (url.pathname !== `/repos/acme/api/zipball/${SHA}`) {
+          return new Response("not found", { status: 404 });
+        }
+        if (request.headers.get("authorization") !== "Bearer fresh-token") {
+          return new Response("not found", { status: 404 });
+        }
+        return new Response(archive);
+      },
+    });
+
+    try {
+      let token: string | null = null;
+      const fetcher = new GitHubSourceFetcher({
+        token: () => token,
+        baseUrl: server.url.origin,
+        apiBaseUrl: server.url.origin,
+      });
+      const input = {
+        app: makeApp(),
+        ref: "refs/heads/main",
+        sha: SHA,
+        log: () => {},
+        signal: new AbortController().signal,
+      };
+      const publicRoot = await fetcher.fetch({
+        ...input,
+        workDir: makeTempDir(),
+      });
+      expect(publicRoot).toContain("acme-api-1234567");
+
+      token = "wrong-token";
+      await expect(
+        fetcher.fetch({ ...input, workDir: makeTempDir() }),
+      ).rejects.toThrow("GitHub source fetch failed: 404");
+
+      token = "fresh-token";
+      const workDir = makeTempDir();
+      const root = await fetcher.fetch({ ...input, workDir });
+      expect(root).toBe(join(workDir, "extracted", "acme-api-1234567"));
     } finally {
       await server.stop(true);
     }

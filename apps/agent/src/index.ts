@@ -21,7 +21,6 @@ import { createCore, createServers, type AgentServers } from "./server.ts";
 import {
   DirectorySourceFetcher,
   GitHubSourceFetcher,
-  type SourceFetcher,
 } from "./deploy/source.ts";
 import { LocalSupervisor, type Supervisor } from "./deploy/supervisor.ts";
 import { SystemdCloudflared, SystemdSupervisor } from "./deploy/systemd.ts";
@@ -88,10 +87,6 @@ const builder =
 const supervisor: Supervisor = systemdEnabled
   ? new SystemdSupervisor({ dataDir: config.dataDir })
   : new LocalSupervisor();
-const sourceFetcher: SourceFetcher =
-  localSourceDir !== null
-    ? new DirectorySourceFetcher(localSourceDir)
-    : new GitHubSourceFetcher({ token: githubToken });
 const secrets = SecretBox.fromFile(join(config.dataDir, "secrets.key"));
 const cloudflareLog = (line: string): void => console.log(line);
 const cloudflareOptions: CloudflareServiceOptions = systemdEnabled
@@ -111,13 +106,20 @@ const cloudflareOptions: CloudflareServiceOptions = systemdEnabled
 
 const core = createCore(
   db,
-  ({ apps, releases, envs, snapshots, runtimes }) =>
+  ({ apps, releases, envs, snapshots, runtimes, github }) =>
     new DeployPipeline(
       { db, apps, releases, envs, snapshots },
       {
         dataDir: config.dataDir,
         bunPath,
-        sourceFetcher,
+        sourceFetcher:
+          localSourceDir !== null
+            ? new DirectorySourceFetcher(localSourceDir)
+            : new GitHubSourceFetcher({
+                // Private repos use BUNSTATION_GITHUB_TOKEN or the token
+                // stored by the dashboard GitHub connection.
+                token: () => githubToken ?? github.accessToken(),
+              }),
         supervisor,
         healthTimeoutMs,
         healthPollMs: 200,
@@ -187,7 +189,11 @@ console.log(
   }; source: ${
     localSourceDir !== null
       ? `LOCAL DIRECTORY ${localSourceDir} (development override)`
-      : `GitHub codeload${githubToken !== null ? " with token" : " (public repos only)"}`
+      : `GitHub codeload${
+          githubToken !== null || core.github.accessToken() !== null
+            ? " with token"
+            : " (public repos only)"
+        }`
   }`,
 );
 console.log(

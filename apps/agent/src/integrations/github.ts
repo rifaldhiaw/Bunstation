@@ -255,6 +255,17 @@ export class GitHubService {
     }
   }
 
+  /** The stored token, for services that fetch private repository archives. */
+  accessToken(): string | null {
+    const row = this.getRow();
+    if (!row) return null;
+    try {
+      return this.secrets.decrypt(row.token_encrypted);
+    } catch {
+      return null;
+    }
+  }
+
   private async syncRow(row: GitHubRow): Promise<void> {
     try {
       const url = this.webhookUrl();

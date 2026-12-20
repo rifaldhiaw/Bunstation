@@ -6,7 +6,8 @@ no Docker, SQLite by default.
 
 ## Features
 
-- **Deploy pipeline:** GitHub codeload or local directory source → `bun install` →
+- **Deploy pipeline:** GitHub source archive (zipball API with a token, codeload
+  for public repos) or local directory → `bun install` →
   `bun compile --no-compile-runtime` (type errors fail the build) → release →
   health check → rollback; logs stored and streamed live over SSE. Staging is
   restart-based. Production is blue-green behind an in-agent front door (units and
@@ -109,7 +110,9 @@ setup in order: connect Cloudflare, connect GitHub, then add the first app
 (runtime installs and failed-deploy alerts are linked as optional extras).
 
 Connect GitHub in the dashboard (or add a webhook to `https://hooks.<zone>/github`
-with `BUNSTATION_WEBHOOK_SECRET`). Push to an app's staging branch (`main` by
+with `BUNSTATION_WEBHOOK_SECRET`). Private repos fetch with the connected GitHub
+token, or with `BUNSTATION_GITHUB_TOKEN` in `/etc/bunstation/agent.env` when no
+GitHub connection is stored. Push to an app's staging branch (`main` by
 default) → staging deploy; promote or roll back in **Versions**. Production only
 moves to a staging-live release (or back to an older prod-live one). Tags are
 ignored; releases record the SHA and ref.

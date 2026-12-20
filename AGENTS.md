@@ -82,8 +82,8 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   Blue port = port + 10000, green = port + 20000. `apps.delete` cascades rows
   and removes `apps/<app>/` (releases, snapshots, data, env); uploaded S3
   snapshot copies stay. App name `hooks` is reserved.
-- **Deploy pipeline:** source fetch (GitHub codeload zip with optional token, or
-  local directory) → `bun install` (skipped without `package.json`, frozen when
+- **Deploy pipeline:** source fetch (GitHub archive: the zipball REST API with
+  a token, codeload for public repos, or a local directory) → `bun install` (skipped without `package.json`, frozen when
   `bun.lock` exists) → `bun compile --no-compile-runtime <entry> --outfile
 app.aot` → manifest + release row → activate → health check → rollback →
   prune releases. Logs stored (last 2000) and streamed over SSE

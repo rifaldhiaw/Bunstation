@@ -76,6 +76,15 @@ describe("GitHubService", () => {
     expect(github.webhookSecret()).toBe(secret!);
   });
 
+  test("exposes the stored token for source fetches", async () => {
+    expect(github.accessToken()).toBeNull();
+    await connect();
+    expect(github.accessToken()).toBe("good-token");
+    expect(JSON.stringify(github.status())).not.toContain("good-token");
+    await github.disconnect();
+    expect(github.accessToken()).toBeNull();
+  });
+
   test("creates webhooks for existing and new apps", async () => {
     const api = apps.create({
       name: "api",

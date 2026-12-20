@@ -36,16 +36,18 @@ export class DirectorySourceFetcher implements SourceFetcher {
 }
 
 export interface GitHubSourceFetcherOptions {
-  token?: string | null;
+  token?: string | null | (() => string | null);
   baseUrl?: string;
+  apiBaseUrl?: string;
   userAgent?: string;
 }
 
 type FetchLike = typeof fetch;
 
 export class GitHubSourceFetcher implements SourceFetcher {
-  private readonly token: string | null;
+  private readonly token: () => string | null;
   private readonly baseUrl: string;
+  private readonly apiBaseUrl: string;
   private readonly userAgent: string;
   private readonly fetchImpl: FetchLike;
 
@@ -53,8 +55,13 @@ export class GitHubSourceFetcher implements SourceFetcher {
     options: GitHubSourceFetcherOptions = {},
     fetchImpl: FetchLike = fetch,
   ) {
-    this.token = options.token ?? null;
+    const token = options.token ?? null;
+    this.token = typeof token === "function" ? token : () => token;
     this.baseUrl = (options.baseUrl ?? "https://codeload.github.com").replace(
+      /\/+$/,
+      "",
+    );
+    this.apiBaseUrl = (options.apiBaseUrl ?? "https://api.github.com").replace(
       /\/+$/,
       "",
     );
@@ -65,14 +72,24 @@ export class GitHubSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
     if (input.signal.aborted) throw new Error("Source fetch aborted");
     const { owner, repo } = parseGitHubRepo(input.app.repoUrl);
-    const url = `${this.baseUrl}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zip/${encodeURIComponent(input.sha)}`;
+    const repoPath = `${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+    const sha = encodeURIComponent(input.sha);
+    const token = this.token();
+    // The zipball REST API accepts every token type (classic, fine-grained,
+    // OAuth, App) and redirects to a signed codeload URL; codeload alone
+    // rejects some of them for private repos. Public fetches stay on codeload.
+    const url =
+      token !== null && token !== ""
+        ? `${this.apiBaseUrl}/repos/${repoPath}/zipball/${sha}`
+        : `${this.baseUrl}/${repoPath}/zip/${sha}`;
 
     input.log(`fetching source: ${url}`);
     const headers: Record<string, string> = {
       "user-agent": this.userAgent,
     };
-    if (this.token !== null) {
-      headers.authorization = `Bearer ${this.token}`;
+    if (token !== null && token !== "") {
+      headers.authorization = `Bearer ${token}`;
+      headers.accept = "application/vnd.github+json";
     }
 
     const response = await this.fetchImpl(url, {

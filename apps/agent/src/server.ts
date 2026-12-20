@@ -91,6 +91,7 @@ interface CoreServices {
   envs: EnvVarsService;
   snapshots: SnapshotsService;
   runtimes: RuntimesService;
+  github: GitHubService;
 }
 
 export interface AgentServers {
@@ -169,6 +170,7 @@ export function createCore(
     envs,
     snapshots,
     runtimes,
+    github,
   });
   runner.restoreFrontDoors?.();
   const queue = new DeployQueue(db, runner, {
