@@ -180,8 +180,10 @@ release and waits for its health path, so your app migrates itself at startup
 before it starts listening: the health check only passes once the schema is
 ready, and a migration that throws keeps the old production colour serving.
 
-Apps run as a compiled `app.aot`. The pipeline embeds the app's `public/`
-directory (when it has no `outputDirectory`) and every file `bun compile` warns
+Apps run as a compiled `app.aot`, built with `Bun.build` and the app's
+`[serve.static] plugins` from `bunfig.toml` (so Tailwind CSS and other HTML
+import transforms match `bun run dev`). The pipeline embeds the app's `public/`
+directory (when it has no `outputDirectory`) and every file the compiler warns
 the app reads from its own tree, so `Bun.file(path.join(import.meta.dir,
 "../public/..."))` works as it does under `bun run start`. A `Bun.serve` route
 with `{ dir }` does not work on the embedded folder: serve individual files with

@@ -7,7 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { AppService } from "../src/services/apps.ts";
 import { openDatabase } from "../src/lib/db.ts";
 import { DeployQueue } from "../src/services/deploy-queue.ts";
@@ -39,6 +39,7 @@ const SQLITE_SHA = "d".repeat(40);
 const PROD_BROKEN_SHA = "e".repeat(40);
 const STATIC_SHA = "f".repeat(40);
 const ASSETS_SHA = "1".repeat(40);
+const PLUGIN_SHA = "2".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -55,7 +56,9 @@ class ByShaSourceFetcher implements SourceFetcher {
                 ? join(FIXTURES, "static-site")
                 : input.sha === ASSETS_SHA
                   ? join(FIXTURES, "assets")
-                  : join(FIXTURES, "hello");
+                  : input.sha === PLUGIN_SHA
+                    ? join(FIXTURES, "plugin")
+                    : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -311,7 +314,7 @@ describe("DeployPipeline", () => {
         events.push("finish-release");
       },
       wrap: (command) => {
-        events.push(`wrap:${command[1] ?? ""}`);
+        events.push(`wrap:${basename(command[1] ?? "")}`);
         return ["env", "BUILDER_MARK=1", ...command];
       },
       env: () => ({ BUILDER_HOME: "/tmp/builder-home" }),
@@ -331,7 +334,7 @@ describe("DeployPipeline", () => {
         "fetch",
         "workspace",
         "prepare-release",
-        "wrap:compile",
+        "wrap:bunstation-compile.ts",
         "finish-release",
       ]);
     } finally {
@@ -373,6 +376,28 @@ describe("DeployPipeline", () => {
       expect(logs.some((line) => line.includes("data-files/note.txt"))).toBe(
         true,
       );
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("applies the app's bunfig serve.static plugins when compiling", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      await deployRelease(harness, PLUGIN_SHA);
+      const environment = harness.apps.findEnvironment(
+        harness.apps.findByName("hello")!.id,
+        "staging",
+      )!;
+      const page = await fetch(`http://127.0.0.1:${environment.port}/`);
+      expect(page.status).toBe(200);
+      const href = (await page.text()).match(/href="([^"]*\.css[^"]*)"/)?.[1];
+      expect(href).toBeDefined();
+      const css = await fetch(`http://127.0.0.1:${environment.port}${href}`);
+      expect(css.status).toBe(200);
+      const text = await css.text();
+      expect(text).toContain("plugin-ran");
+      expect(text).not.toContain("@plugin-marker");
     } finally {
       await disposeHarness(harness);
     }

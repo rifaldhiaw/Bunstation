@@ -25,6 +25,7 @@ import {
 import type { AppService } from "../services/apps.ts";
 import { LocalBuilder, type Builder } from "./builder.ts";
 import { resolveEntry } from "./build-config.ts";
+import { COMPILE_SCRIPT_SOURCE } from "./compile-script.ts";
 import { runCommand } from "../lib/command-runner.ts";
 import type {
   DeployContext,
@@ -193,8 +194,10 @@ export class DeployPipeline implements DeployRunner {
         compileEntry = join(workspace, "bunstation-static-server.ts");
         writeFileSync(compileEntry, STATIC_SERVER_SOURCE);
       }
+      const compileScript = join(workspace, "bunstation-compile.ts");
+      writeFileSync(compileScript, COMPILE_SCRIPT_SOURCE);
 
-      log("running bun compile --no-compile-runtime");
+      log("compiling app.aot with Bun.build");
       const buildStarted = performance.now();
       let compileCode: number;
       const assets =
@@ -208,6 +211,7 @@ export class DeployPipeline implements DeployRunner {
           workspace,
           context,
           bunPath: buildRuntime.bunPath,
+          compileScript,
           compileEntry,
           artifactPath,
           assets,
@@ -894,6 +898,7 @@ export class DeployPipeline implements DeployRunner {
     workspace: string;
     context: DeployContext;
     bunPath: string;
+    compileScript: string;
     compileEntry: string;
     artifactPath: string;
     assets: string[];
@@ -905,12 +910,10 @@ export class DeployPipeline implements DeployRunner {
       const result = await runCommand(
         this.builder.wrap([
           options.bunPath,
-          "compile",
-          "--no-compile-runtime",
-          ...assets.flatMap((asset) => ["--asset", asset]),
+          options.compileScript,
           options.compileEntry,
-          "--outfile",
           options.artifactPath,
+          ...assets,
         ]),
         {
           cwd: options.buildRoot,

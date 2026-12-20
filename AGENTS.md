@@ -86,10 +86,12 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
 - **Deploy pipeline:** source fetch (GitHub archive: the zipball REST API with
   a token, codeload for public repos, or a local directory) → `bun install`
   (skipped without `package.json`, frozen when `bun.lock` exists) → `bun run
-build` (when `package.json` has `scripts.build`) → `bun compile
---no-compile-runtime <entry> --outfile app.aot` (a `public/` dir without
+build` (when `package.json` has `scripts.build`) → `Bun.build` with
+  `compile: { aot: true, runtime: false }` and the app's `[serve.static]
+plugins` from `bunfig.toml` (the `bun compile` CLI ignores them, so Tailwind
+  and other HTML import transforms would ship raw; a `public/` dir without
   `outputDirectory`, plus any file the compiler warns is read via
-  `import.meta.dir`, is embedded with `--asset`, retrying once with the warned
+  `import.meta.dir`, is embedded with `assets`, retrying once with the warned
   files) → manifest + release row → activate → health check → rollback → prune
   releases. Logs stored (last 2000) and streamed over SSE
   (`deployments/:id/logs/stream`, `Last-Event-ID` resume, ends on terminal).
