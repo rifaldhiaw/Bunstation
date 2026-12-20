@@ -7,24 +7,23 @@ import type {
 import { api, type Meta } from "./api.ts";
 import { ActivityView } from "./ActivityView.tsx";
 import { AppView } from "./AppView.tsx";
+import { AppsView } from "./AppsView.tsx";
 import { ErrorBanner } from "./Banner.tsx";
 import { CloudflareView } from "./CloudflareView.tsx";
 import { errorMessage } from "./format.ts";
 import { GitHubView } from "./GitHubView.tsx";
 import { StationMark } from "./icons.tsx";
 import { NewAppDialog } from "./NewAppDialog.tsx";
+import { APPS_HASH, appHash, sectionOf, useRoute } from "./route.ts";
 import { RuntimeView } from "./RuntimeView.tsx";
 import { TopBar } from "./TopBar.tsx";
 
-type View = "apps" | "activity" | "cloudflare" | "github" | "runtime";
-
 export function App() {
+  const { route, navigate, replace } = useRoute();
   const [meta, setMeta] = useState<Meta | null>(null);
   const [apps, setApps] = useState<AppWithEnvironments[] | null>(null);
   const [cloudflare, setCloudflare] = useState<CloudflareStatus | null>(null);
   const [github, setGithub] = useState<GitHubStatus | null>(null);
-  const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
-  const [view, setView] = useState<View>("apps");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [newAppOpen, setNewAppOpen] = useState(false);
 
@@ -38,15 +37,6 @@ export function App() {
       setApps(appData.apps);
       setCloudflare(cloudflareData.cloudflare);
       setGithub(githubData.github);
-      setSelectedAppId((current) => {
-        if (
-          current !== null &&
-          appData.apps.some((app) => app.id === current)
-        ) {
-          return current;
-        }
-        return appData.apps[0]?.id ?? null;
-      });
     } catch (caught) {
       setLoadError(errorMessage(caught));
     }
@@ -69,32 +59,51 @@ export function App() {
   const refreshApps = useCallback(async (): Promise<AppWithEnvironments[]> => {
     const data = await api.apps();
     setApps(data.apps);
-    setSelectedAppId((current) => {
-      if (current !== null && data.apps.some((app) => app.id === current)) {
-        return current;
-      }
-      return data.apps[0]?.id ?? null;
-    });
     return data.apps;
   }, []);
 
-  const selectedApp = apps?.find((app) => app.id === selectedAppId) ?? null;
+  useEffect(() => {
+    if (route.view === "cloudflare") {
+      void refreshCloudflare().catch(() => {});
+    } else if (route.view === "github") {
+      void refreshGithub().catch(() => {});
+    }
+  }, [route.view, refreshCloudflare, refreshGithub]);
+
+  const routeAppId = route.view === "app" ? route.appId : null;
+  const selectedApp =
+    routeAppId !== null
+      ? (apps?.find((app) => app.id === routeAppId) ?? null)
+      : null;
 
   useEffect(() => {
-    if (view === "activity") {
-      document.title = "Activity | Bunstation";
-    } else if (view === "cloudflare") {
-      document.title = "Cloudflare | Bunstation";
-    } else if (view === "github") {
-      document.title = "GitHub | Bunstation";
-    } else if (view === "runtime") {
-      document.title = "Runtime | Bunstation";
-    } else if (selectedApp) {
-      document.title = `${selectedApp.name} | Bunstation`;
-    } else {
-      document.title = "Bunstation";
+    if (routeAppId !== null && apps !== null && selectedApp === null) {
+      replace(APPS_HASH);
     }
-  }, [selectedApp, view]);
+  }, [routeAppId, apps, selectedApp, replace]);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [route]);
+
+  useEffect(() => {
+    if (route.view === "activity") {
+      document.title = "Activity | Bunstation";
+    } else if (route.view === "cloudflare") {
+      document.title = "Cloudflare | Bunstation";
+    } else if (route.view === "github") {
+      document.title = "GitHub | Bunstation";
+    } else if (route.view === "runtime") {
+      document.title = "Runtime | Bunstation";
+    } else if (route.view === "app" && selectedApp !== null) {
+      document.title =
+        route.tab === "settings"
+          ? `${selectedApp.name} settings | Bunstation`
+          : `${selectedApp.name} | Bunstation`;
+    } else {
+      document.title = "Apps | Bunstation";
+    }
+  }, [route, selectedApp]);
 
   const handleCreated = useCallback(
     (app: AppWithEnvironments): void => {
@@ -104,13 +113,12 @@ export function App() {
           (left, right) => left.name.localeCompare(right.name),
         ),
       );
-      setSelectedAppId(app.id);
-      setView("apps");
+      navigate(appHash(app.id));
       void refreshApps().catch(() => {});
       void refreshCloudflare().catch(() => {});
       void refreshGithub().catch(() => {});
     },
-    [refreshApps, refreshCloudflare, refreshGithub],
+    [navigate, refreshApps, refreshCloudflare, refreshGithub],
   );
 
   const handleDeleted = useCallback(
@@ -119,46 +127,27 @@ export function App() {
         await refreshApps();
       } catch (caught) {
         setApps((current) => (current ?? []).filter((app) => app.id !== appId));
-        setSelectedAppId((current) => (current === appId ? null : current));
         setLoadError(errorMessage(caught));
       }
       void refreshCloudflare().catch(() => {});
       void refreshGithub().catch(() => {});
-      setView("apps");
+      if (routeAppId === appId) replace(APPS_HASH);
     },
-    [refreshApps, refreshCloudflare, refreshGithub],
+    [routeAppId, replace, refreshApps, refreshCloudflare, refreshGithub],
   );
 
   if (apps === null) {
     return <BootScreen error={loadError} onRetry={() => void loadStation()} />;
   }
 
+  const zoneName = cloudflare?.connected === true ? cloudflare.zoneName : null;
+
   return (
     <div className="app-shell">
       <TopBar
-        meta={meta}
-        apps={apps}
-        selectedAppId={selectedAppId}
-        activityActive={view === "activity"}
-        cloudflareActive={view === "cloudflare"}
+        active={sectionOf(route)}
         cloudflareConnected={cloudflare?.connected ?? false}
-        githubActive={view === "github"}
         githubConnected={github?.connected ?? false}
-        runtimeActive={view === "runtime"}
-        onSelectApp={(appId) => {
-          setSelectedAppId(appId);
-          setView("apps");
-        }}
-        onSelectActivity={() => setView("activity")}
-        onSelectCloudflare={() => {
-          setView("cloudflare");
-          void refreshCloudflare().catch(() => {});
-        }}
-        onSelectGitHub={() => {
-          setView("github");
-          void refreshGithub().catch(() => {});
-        }}
-        onSelectRuntime={() => setView("runtime")}
         onNewApp={() => setNewAppOpen(true)}
       />
 
@@ -167,34 +156,34 @@ export function App() {
           <ErrorBanner message={loadError} onRetry={() => void loadStation()} />
         ) : null}
 
-        {view === "activity" ? (
-          <ActivityView
-            apps={apps}
-            onOpenApp={(appId) => {
-              setSelectedAppId(appId);
-              setView("apps");
-            }}
-          />
-        ) : view === "cloudflare" ? (
+        {route.view === "activity" ? (
+          <ActivityView apps={apps} />
+        ) : route.view === "cloudflare" ? (
           <CloudflareView status={cloudflare} onStatus={setCloudflare} />
-        ) : view === "github" ? (
+        ) : route.view === "github" ? (
           <GitHubView
             status={github}
             cloudflareConnected={cloudflare?.connected ?? false}
             onStatus={setGithub}
           />
-        ) : view === "runtime" ? (
+        ) : route.view === "runtime" ? (
           <RuntimeView />
-        ) : selectedApp ? (
+        ) : route.view === "app" && selectedApp !== null ? (
           <AppView
             key={selectedApp.id}
             app={selectedApp}
+            tab={route.tab}
             cloudflare={cloudflare}
             onAppsChanged={refreshApps}
             onDeleted={handleDeleted}
           />
         ) : (
-          <EmptyStation onNewApp={() => setNewAppOpen(true)} />
+          <AppsView
+            apps={apps}
+            meta={meta}
+            zoneName={zoneName}
+            onNewApp={() => setNewAppOpen(true)}
+          />
         )}
       </main>
 
@@ -233,21 +222,5 @@ function BootScreen({
         </div>
       )}
     </div>
-  );
-}
-
-function EmptyStation({ onNewApp }: { onNewApp: () => void }) {
-  return (
-    <section className="empty-station">
-      <h1 className="empty-station__title">No apps on this station</h1>
-      <p className="empty-station__body">
-        Add a GitHub repo and Bunstation builds it with Bun 1.5, then runs it on
-        this VPS. Push to main for staging, then promote it to production when
-        staging looks right.
-      </p>
-      <button type="button" className="btn btn--primary" onClick={onNewApp}>
-        Add your first app
-      </button>
-    </section>
   );
 }

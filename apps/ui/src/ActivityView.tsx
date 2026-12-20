@@ -16,13 +16,13 @@ import {
   shortId,
   triggerLabel,
 } from "./format.ts";
+import { appHash } from "./route.ts";
 
 interface ActivityViewProps {
   apps: AppWithEnvironments[];
-  onOpenApp: (appId: string) => void;
 }
 
-export function ActivityView({ apps, onOpenApp }: ActivityViewProps) {
+export function ActivityView({ apps }: ActivityViewProps) {
   const [deployments, setDeployments] = useState<Deployment[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notify, setNotify] = useState<NotificationStatus | null>(null);
@@ -161,13 +161,12 @@ export function ActivityView({ apps, onOpenApp }: ActivityViewProps) {
                       </span>
                     </td>
                     <td>
-                      <button
-                        type="button"
+                      <a
                         className="link-button"
-                        onClick={() => onOpenApp(deployment.appId)}
+                        href={appHash(deployment.appId)}
                       >
                         {appName(deployment.appId)}
-                      </button>
+                      </a>
                     </td>
                     <td>{environmentTitle(deployment.environment)}</td>
                     <td>

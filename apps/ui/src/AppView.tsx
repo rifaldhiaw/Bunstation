@@ -24,9 +24,11 @@ import {
 import { SnapshotsSection } from "./SnapshotsSection.tsx";
 import { TokensSection } from "./TokensSection.tsx";
 import { VersionsSection } from "./VersionsSection.tsx";
+import { appHash, type AppTab } from "./route.ts";
 
 interface AppViewProps {
   app: AppWithEnvironments;
+  tab: AppTab;
   cloudflare: CloudflareStatus | null;
   onAppsChanged: () => Promise<AppWithEnvironments[]>;
   onDeleted: (appId: string) => Promise<void>;
@@ -39,6 +41,7 @@ interface PendingPromotion {
 
 export function AppView({
   app,
+  tab,
   cloudflare,
   onAppsChanged,
   onDeleted,
@@ -56,7 +59,6 @@ export function AppView({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [tab, setTab] = useState<"overview" | "settings">("overview");
 
   const appId = app.id;
 
@@ -89,7 +91,6 @@ export function AppView({
     setDeleteOpen(false);
     setDeleteError(null);
     setDeleting(false);
-    setTab("overview");
     void load();
   }, [load]);
 
@@ -188,24 +189,22 @@ export function AppView({
       </header>
 
       <div className="app-tabs" role="group" aria-label="App sections">
-        <button
-          type="button"
+        <a
           className="app-tab"
+          href={appHash(app.id)}
           data-active={tab === "overview"}
-          aria-pressed={tab === "overview"}
-          onClick={() => setTab("overview")}
+          aria-current={tab === "overview" ? "page" : undefined}
         >
           Overview
-        </button>
-        <button
-          type="button"
+        </a>
+        <a
           className="app-tab"
+          href={appHash(app.id, "settings")}
           data-active={tab === "settings"}
-          aria-pressed={tab === "settings"}
-          onClick={() => setTab("settings")}
+          aria-current={tab === "settings" ? "page" : undefined}
         >
           Settings
-        </button>
+        </a>
       </div>
 
       {error ? (

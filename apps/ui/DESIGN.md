@@ -19,19 +19,20 @@ so it is a focused control desk, not a marketing page.
   rounded cards. No dot grid, no cream, no gradient washes.
 - **Top bar:** a slim sticky bar on paper with a hairline below it, max
   1240px and aligned with the sheet. The ink and tangerine mark and the
-  wordmark sit at the left; the app switcher pill next to them shows the
-  current app, the two release dots (gray for staging, green for
-  production) and a chevron. On the right are **Activity**,
-  **Cloudflare** and **GitHub**, each connection with its dot, and the
-  orange **New app** pill. There is no permanent side column, so the
-  sheet gets the full width.
-- **Switcher menu:** opening the pill drops a white rounded popover with
-  the app list (the active row in paper), **New app**, a Station section
-  with **Activity**, **Cloudflare** and **GitHub**, and the station plate
-  (Bun, control port, deploy API port). It closes on a click outside, on
-  Escape (which returns focus to the trigger), or when a choice is made.
-  On narrow screens it becomes a fixed sheet under the bar and is the
-  way to reach the station links.
+  wordmark sit at the left; the brand goes to the Apps screen. On the right
+  are **Apps**, **Activity**, **Cloudflare** and **GitHub**, each connection
+  with its dot, **Runtime**, and the orange **New app** pill. There is no
+  permanent side column, so the sheet gets the full width.
+- **Apps screen:** the home view lists every app as a white row in one
+  hairline card: name and repo on the left, and the Preview and Public
+  sides with their lamp, hostname, release and port on the right. Choosing
+  a row opens the app. The station plate (Bun, control port, deploy API
+  port) sits at the bottom of the Apps screen. On narrow screens the rows
+  stack the environment sides under the name.
+- **Routes:** navigation lives in the hash, so refresh, Back/Forward and
+  bookmarks work: `#/apps`, `#/apps/<id>`, `#/apps/<id>/settings`,
+  `#/activity`, `#/cloudflare`, `#/github` and `#/runtime`. An unknown app
+  id lands back on `#/apps`.
 - **Signals:** orange is reserved for actions that move something (New
   app, promote, deploy, create, save) and for focus rings. Green marks
   health: live lamps, the production edge and the Public sign. Amber is
@@ -66,8 +67,8 @@ page to reach env vars or tokens.
   **Restore** action per row; restoring asks in a confirm dialog and
   reads back as a status line after the restart.
 
-Changing apps resets to Overview. Error banners stay above the active
-panel.
+Changing apps resets to Overview, and Overview and Settings are routes
+under the app's hash. Error banners stay above the active panel.
 
 ## Dialogs
 
@@ -122,32 +123,35 @@ Type:
 
 The window is one column: a sticky top bar over a working sheet, max
 1240px wide, sharing the same gutter. The bar holds the mark and
-wordmark, the app switcher and its popover, then Activity, Cloudflare,
-GitHub and New app. The sheet holds the app header, the sticky
-Overview/Settings tabs and the active panel. **Activity** is a global
-newest-first deploy table; **Cloudflare** holds the connect form or the
-zone plate, hostnames table and deploy ingress; **GitHub** holds the
-token connect form or the account plate, webhook URL, webhook table and
-sync/disconnect actions.
+wordmark, then Apps, Activity, Cloudflare, GitHub, Runtime and New app.
+The sheet holds the Apps screen, the app header with the sticky
+Overview/Settings tabs and the active panel, or the selected station
+view. **Activity** is a global newest-first deploy table; **Cloudflare**
+holds the connect form or the zone plate, hostnames table and deploy
+ingress; **GitHub** holds the token connect form or the account plate,
+webhook URL, webhook table and sync/disconnect actions.
 
-Below 1020px the environment cards stack. Below 900px the bar is 56px
-and the gutter 16px. Below 720px Activity, Cloudflare and GitHub fold
-into the switcher menu, the switcher takes the remaining width, its menu becomes
-a fixed sheet 12px from each side under the bar, and New app becomes a
-36px icon button; below 380px the wordmark hides to keep the switcher
-room. Tables scroll inside their rounded card; forms go single column;
-dialogs fit the viewport.
+Below 1020px the environment cards stack, and the Apps rows put the
+environment sides under the app name. Below 900px the bar is 56px, the
+gutter 16px, and the bar links tighten. Below 720px the top bar keeps
+the brand and **New app**, and the destinations move to a fixed bottom
+tab bar (Apps, Activity, Cloudflare, GitHub, Runtime) with the same
+active pill; the sheet leaves room for it. Below 520px the Apps row
+sides stack one per line and below 380px the wordmark hides to keep the
+bar room. Tables scroll inside their rounded card; forms go single
+column; dialogs fit the viewport.
 
 ## Motion, focus and voice
 
 - The only repeating motion is the lamp pulse while a deploy is building
   or queued. It stops under `prefers-reduced-motion`, along with button,
-  tab, switcher and bar transitions.
+  tab, nav link and app row transitions.
 - The dialog is a native `<dialog>` with a blurred backdrop: focus is
   trapped, Escape closes, the first field is focused. Focus rings are
   signal orange throughout.
-- The switcher menu closes on a click outside or Escape, which returns
-  focus to its trigger; choosing an app, view or New app closes it too.
+- Navigation is anchors over hash routes, so links open in a new tab and
+  the browser Back button walks the views. Active destinations carry
+  `aria-current="page"`.
 - Copy is plain and specific: errors say what failed; empty states point
   to the next action; buttons name the action they perform.
 - The token reveal is the one orange-edged card in the sheet: a white
