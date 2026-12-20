@@ -1,3 +1,4 @@
+import { ENVIRONMENT_NAMES } from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
 import type { BackupsService } from "./backups.ts";
 import { errorMessage } from "../lib/errors.ts";
@@ -93,19 +94,22 @@ export class Schedules {
 
   runSnapshots(): void {
     for (const app of this.deps.apps.list()) {
-      try {
-        const snapshot = this.deps.snapshots.create(app.id, {
-          reason: "scheduled",
-        });
-        this.log(
-          `SCHEDULES: snapshot ${snapshot.id} for ${app.name}: ${
-            snapshot.files.length
-          } SQLite file${snapshot.files.length === 1 ? "" : "s"}, ${snapshot.totalBytes} bytes`,
-        );
-      } catch (error) {
-        this.log(
-          `SCHEDULES: snapshot for ${app.name} failed: ${errorMessage(error)}`,
-        );
+      for (const environment of ENVIRONMENT_NAMES) {
+        try {
+          const snapshot = this.deps.snapshots.create(app.id, {
+            reason: "scheduled",
+            environment,
+          });
+          this.log(
+            `SCHEDULES: snapshot ${snapshot.id} for ${app.name}/${environment}: ${
+              snapshot.files.length
+            } SQLite file${snapshot.files.length === 1 ? "" : "s"}, ${snapshot.totalBytes} bytes`,
+          );
+        } catch (error) {
+          this.log(
+            `SCHEDULES: snapshot for ${app.name}/${environment} failed: ${errorMessage(error)}`,
+          );
+        }
       }
     }
   }

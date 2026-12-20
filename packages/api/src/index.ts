@@ -57,6 +57,11 @@ interface AppInput {
   appId: string;
 }
 
+interface SnapshotCreateInput {
+  appId: string;
+  environment?: EnvironmentName;
+}
+
 interface AddCustomDomainInput {
   appId: string;
   environment: EnvironmentName;
@@ -375,7 +380,7 @@ export const contract = {
             successStatus: 201,
           }),
         )
-        .input(orpcType<AppInput>())
+        .input(orpcType<SnapshotCreateInput>())
         .output(orpcType<SnapshotOutput>()),
       restore: oc
         .meta(

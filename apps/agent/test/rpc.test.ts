@@ -257,7 +257,13 @@ describe("oRPC API", () => {
     const { snapshot } = await client.apps.snapshots.create({
       appId: app.id,
     });
+    expect(snapshot.environment).toBe("production");
     expect(snapshot.files).toEqual([]);
+    const { snapshot: stagingSnapshot } = await client.apps.snapshots.create({
+      appId: app.id,
+      environment: "staging",
+    });
+    expect(stagingSnapshot.environment).toBe("staging");
     const restored = await client.apps.snapshots.restore({
       appId: app.id,
       snapshotId: snapshot.id,

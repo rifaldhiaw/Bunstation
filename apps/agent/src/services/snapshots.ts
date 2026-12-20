@@ -11,18 +11,21 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import type {
-  SnapshotDrillFile,
-  SnapshotDrillResult,
-  SnapshotFile,
-  SnapshotInfo,
-  SnapshotReason,
-  SnapshotUploadResult,
+import {
+  ENVIRONMENT_NAMES,
+  isEnvironmentName,
+  type EnvironmentName,
+  type SnapshotDrillFile,
+  type SnapshotDrillResult,
+  type SnapshotFile,
+  type SnapshotInfo,
+  type SnapshotReason,
+  type SnapshotUploadResult,
 } from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
 import { HttpError, notFound } from "../lib/errors.ts";
 import { newId, nowIso } from "../lib/ids.ts";
-import { appPaths } from "../lib/paths.ts";
+import { appPaths, envDataDir } from "../lib/paths.ts";
 import { StorageService, uploadResult } from "./storage.ts";
 
 const DEFAULT_RETENTION = 5;
@@ -40,6 +43,7 @@ export interface SnapshotsServiceOptions {
 
 export interface CreateSnapshotOptions {
   reason?: SnapshotReason;
+  environment?: EnvironmentName;
   /** Snapshot ids that must survive this call's pruning. */
   keep?: readonly string[];
 }
@@ -47,6 +51,7 @@ export interface CreateSnapshotOptions {
 interface SnapshotRow {
   id: string;
   app_id: string;
+  environment: string;
   reason: string;
   release_id: string | null;
   files_json: string;
@@ -54,8 +59,8 @@ interface SnapshotRow {
   created_at: string;
 }
 
-const SELECT_COLUMNS = `id, app_id, reason, release_id, files_json,
-  total_bytes, created_at`;
+const SELECT_COLUMNS = `id, app_id, environment, reason, release_id,
+  files_json, total_bytes, created_at`;
 
 export class SnapshotsService {
   private readonly retention: number;
@@ -82,9 +87,14 @@ export class SnapshotsService {
     if (!SNAPSHOT_REASONS.includes(reason)) {
       throw new Error(`Unknown snapshot reason: ${String(reason)}`);
     }
+    const environment = options.environment ?? "production";
+    if (!isEnvironmentName(environment)) {
+      throw new Error(`Unknown snapshot environment: ${String(environment)}`);
+    }
     const releaseId =
-      this.apps.findEnvironment(appId, "production")?.releaseId ?? null;
+      this.apps.findEnvironment(appId, environment)?.releaseId ?? null;
     const paths = appPaths(this.dataDir, app.name);
+    const envDir = envDataDir(paths, environment);
     const id = newId();
     const createdAt = nowIso();
     const snapshotDir = join(paths.snapshotsDir, id);
@@ -93,8 +103,8 @@ export class SnapshotsService {
     const files: SnapshotFile[] = [];
     let totalBytes: number;
     try {
-      for (const path of findDatabases(paths.dataDir)) {
-        const source = join(paths.dataDir, ...path.split("/"));
+      for (const path of findDatabases(envDir)) {
+        const source = join(envDir, ...path.split("/"));
         const target = join(snapshotDir, ...path.split("/"));
         mkdirSync(dirname(target), { recursive: true });
         vacuumInto(source, target, path);
@@ -108,6 +118,7 @@ export class SnapshotsService {
             id,
             app: app.name,
             appId,
+            environment,
             reason,
             releaseId,
             files,
@@ -121,12 +132,13 @@ export class SnapshotsService {
       this.db
         .query(
           `INSERT INTO snapshots
-            (id, app_id, reason, release_id, files_json, total_bytes, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            (id, app_id, environment, reason, release_id, files_json, total_bytes, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
           appId,
+          environment,
           reason,
           releaseId,
           JSON.stringify(files),
@@ -138,10 +150,11 @@ export class SnapshotsService {
       throw error;
     }
 
-    this.prune(appId, paths.snapshotsDir, options.keep ?? []);
+    this.prune(appId, environment, paths.snapshotsDir, options.keep ?? []);
     return {
       id,
       appId,
+      environment,
       reason,
       releaseId,
       files,
@@ -279,6 +292,7 @@ export class SnapshotsService {
     const app = this.apps.findById(snapshot.appId);
     if (!app) throw new Error(`App not found: ${snapshot.appId}`);
     const paths = appPaths(this.dataDir, app.name);
+    const envDir = envDataDir(paths, snapshot.environment);
     const snapshotDir = join(paths.snapshotsDir, snapshot.id);
 
     const entries = snapshot.files.map((file) => {
@@ -287,11 +301,11 @@ export class SnapshotsService {
       if (!existsSync(source) || !statSync(source).isFile()) {
         throw new Error(`Snapshot ${snapshot.id} is missing ${file.path}`);
       }
-      const target = join(paths.dataDir, ...path.split("/"));
+      const target = join(envDir, ...path.split("/"));
       return { path, source, target, temp: `${target}.restore.tmp` };
     });
 
-    mkdirSync(paths.dataDir, { recursive: true });
+    mkdirSync(envDir, { recursive: true });
     try {
       for (const entry of entries) {
         mkdirSync(dirname(entry.target), { recursive: true });
@@ -299,9 +313,9 @@ export class SnapshotsService {
       }
 
       const keep = new Set(entries.map((entry) => entry.path));
-      for (const path of findDatabases(paths.dataDir)) {
+      for (const path of findDatabases(envDir)) {
         if (keep.has(path)) continue;
-        removeDatabase(join(paths.dataDir, ...path.split("/")));
+        removeDatabase(join(envDir, ...path.split("/")));
       }
 
       for (const entry of entries) {
@@ -323,7 +337,9 @@ export class SnapshotsService {
       const before = this.db
         .query("SELECT COUNT(*) AS count FROM snapshots WHERE app_id = ?")
         .get(app.id) as { count: number };
-      this.prune(app.id, paths.snapshotsDir, []);
+      for (const environment of ENVIRONMENT_NAMES) {
+        this.prune(app.id, environment, paths.snapshotsDir, []);
+      }
       const after = this.db
         .query("SELECT COUNT(*) AS count FROM snapshots WHERE app_id = ?")
         .get(app.id) as { count: number };
@@ -358,13 +374,17 @@ export class SnapshotsService {
 
   private prune(
     appId: string,
+    environment: EnvironmentName,
     snapshotsDir: string,
     keep: readonly string[],
   ): void {
     const protectedIds = new Set(keep);
     const rows = this.db
-      .query("SELECT id FROM snapshots WHERE app_id = ? ORDER BY rowid DESC")
-      .all(appId) as Array<{ id: string }>;
+      .query(
+        `SELECT id FROM snapshots
+         WHERE app_id = ? AND environment = ? ORDER BY rowid DESC`,
+      )
+      .all(appId, environment) as Array<{ id: string }>;
     for (const [index, row] of rows.entries()) {
       if (index < this.retention || protectedIds.has(row.id)) continue;
       this.db.query("DELETE FROM snapshots WHERE id = ?").run(row.id);
@@ -437,6 +457,7 @@ function mapSnapshot(row: SnapshotRow): SnapshotInfo {
   return {
     id: row.id,
     appId: row.app_id,
+    environment: row.environment === "staging" ? "staging" : "production",
     reason: row.reason as SnapshotReason,
     releaseId: row.release_id,
     files: JSON.parse(row.files_json) as SnapshotFile[],

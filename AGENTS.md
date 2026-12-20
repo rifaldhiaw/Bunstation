@@ -131,16 +131,18 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
   apps behind the default runtime. Removal refuses the agent's runtime, default
   build runtime, releases referencing it, and units pointing at it
   (`RUNTIME_IN_USE`).
-- **Snapshots:** `VACUUM INTO` every `*.db` under the app data directory
-  (`apps/<app>/data`: production's `DATA_DIR` plus the `staging/` dir; reasons
-  `manual`, `pre-production`, `pre-restore`, `scheduled`) into
-  `apps/<app>/snapshots/<id>/` with `manifest.json`; last N kept. Restore saves
-  `pre-restore`, stops environments, replaces DB files (removing newer DBs in
-  either environment), restarts. Drill opens
-  copies read-only, runs `PRAGMA integrity_check`, counts tables. Upload writes
-  manifest + files via `StorageService`/`Bun.S3Client` to
-  `BUNSTATION_S3_BUCKET` with prefix (`409 STORAGE_NOT_CONFIGURED` without
-  config). Cleanup prunes retention and orphan dirs.
+- **Snapshots:** `VACUUM INTO` every `*.db` in one environment's `DATA_DIR`
+  (`envDataDir`: `apps/<app>/data/<environment>`) into
+  `apps/<app>/snapshots/<id>/` with `manifest.json` and an `environment`
+  column (`production` by default) and reasons `manual`, `pre-production`,
+  `pre-restore`, `scheduled`; last N kept per environment. Scheduled snapshots
+  cover both environments; `pre-production` snapshots cover production. Restore
+  saves `pre-restore` for the same environment, stops it, replaces DB files
+  (removing newer DBs in that environment), restarts only it. Drill opens copies
+  read-only, runs `PRAGMA integrity_check`, counts tables. Upload writes manifest
+  and files via `StorageService`/`Bun.S3Client` to `BUNSTATION_S3_BUCKET` with
+  prefix (`409 STORAGE_NOT_CONFIGURED` without config). Cleanup prunes retention
+  and orphan dirs.
 - **Agent backups:** `VACUUM INTO` control DB + every `apps/<app>/env/*.env`
   into `<dataDir>/backups/<id>/` with manifest; last N kept. No restore command
   (stop agent, copy DB manually).

@@ -920,20 +920,31 @@ describe("Snapshots API", () => {
     expect(created.status).toBe(201);
     const snapshot = created.body.snapshot;
     expect(snapshot.appId).toBe(app.id);
+    expect(snapshot.environment).toBe("production");
     expect(snapshot.reason).toBe("manual");
     expect(snapshot.releaseId).toBeNull();
-    expect(snapshot.files.map((file) => file.path)).toEqual([
-      "production/app.db",
-    ]);
+    expect(snapshot.files.map((file) => file.path)).toEqual(["app.db"]);
     expect(snapshot.files[0]!.bytes).toBeGreaterThan(0);
     expect(snapshot.totalBytes).toBe(snapshot.files[0]!.bytes);
+
+    const stagingCreated = await request<{ snapshot: SnapshotInfo }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots`,
+      { method: "POST", body: JSON.stringify({ environment: "staging" }) },
+    );
+    expect(stagingCreated.status).toBe(201);
+    expect(stagingCreated.body.snapshot.environment).toBe("staging");
+    expect(stagingCreated.body.snapshot.files).toEqual([]);
 
     const listed = await request<{ snapshots: SnapshotInfo[] }>(
       managementBase,
       `/api/v1/apps/${app.id}/snapshots`,
     );
     expect(listed.status).toBe(200);
-    expect(listed.body.snapshots.map((item) => item.id)).toEqual([snapshot.id]);
+    expect(listed.body.snapshots.map((item) => item.id)).toEqual([
+      stagingCreated.body.snapshot.id,
+      snapshot.id,
+    ]);
 
     const restored = await request<SnapshotRestoreResult>(
       managementBase,

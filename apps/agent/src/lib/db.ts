@@ -95,6 +95,7 @@ const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS snapshots (
     id TEXT PRIMARY KEY,
     app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    environment TEXT NOT NULL DEFAULT 'production',
     reason TEXT NOT NULL CHECK (reason IN ('manual', 'pre-production', 'pre-restore', 'scheduled')),
     release_id TEXT REFERENCES releases(id) ON DELETE SET NULL,
     files_json TEXT NOT NULL,
@@ -164,6 +165,12 @@ export function openDatabase(path: string): Database {
   ensureColumn(db, "environments", "blue_release_id", "TEXT");
   ensureColumn(db, "environments", "green_release_id", "TEXT");
   migrateSnapshotReasons(db);
+  ensureColumn(
+    db,
+    "snapshots",
+    "environment",
+    "TEXT NOT NULL DEFAULT 'production'",
+  );
 
   return db;
 }

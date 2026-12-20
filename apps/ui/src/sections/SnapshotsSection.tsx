@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AppWithEnvironments, SnapshotInfo } from "@bunstation/shared";
+import type {
+  AppWithEnvironments,
+  EnvironmentName,
+  SnapshotInfo,
+} from "@bunstation/shared";
 import { api } from "../lib/api.ts";
 import { ErrorBanner } from "../components/Banner.tsx";
 import { Dialog } from "../components/Dialog.tsx";
 import {
+  environmentTitle,
   errorMessage,
   formatBytes,
   formatTime,
@@ -20,7 +25,7 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<EnvironmentName | null>(null);
   const [pendingRestore, setPendingRestore] = useState<SnapshotInfo | null>(
     null,
   );
@@ -43,7 +48,7 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
     setLoadError(null);
     setActionError(null);
     setNote(null);
-    setCreating(false);
+    setCreating(null);
     setPendingRestore(null);
     setRestoring(false);
     setRestoreError(null);
@@ -51,21 +56,21 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
     void load();
   }, [load]);
 
-  async function handleCreate(): Promise<void> {
-    if (creating) return;
-    setCreating(true);
+  async function handleCreate(environment: EnvironmentName): Promise<void> {
+    if (creating !== null) return;
+    setCreating(environment);
     setActionError(null);
     setNote(null);
     try {
-      const { snapshot } = await api.createSnapshot(app.id);
+      const { snapshot } = await api.createSnapshot(app.id, environment);
       setSnapshots((current) => [
         snapshot,
         ...(current ?? []).filter((item) => item.id !== snapshot.id),
       ]);
       setNote(
         snapshot.files.length === 0
-          ? `Snapshot ${shortId(snapshot.id)} taken; there were no SQLite databases in the app data directory.`
-          : `Snapshot ${shortId(snapshot.id)} taken: ${
+          ? `Snapshot ${shortId(snapshot.id)} taken of ${environmentTitle(environment)}; there were no SQLite databases.`
+          : `Snapshot ${shortId(snapshot.id)} taken of ${environmentTitle(environment)}: ${
               snapshot.files.length
             } SQLite file${
               snapshot.files.length === 1 ? "" : "s"
@@ -75,7 +80,7 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
     } catch (caught) {
       setActionError(errorMessage(caught));
     } finally {
-      setCreating(false);
+      setCreating(null);
     }
   }
 
@@ -131,8 +136,8 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
       setPendingRestore(null);
       setNote(
         result.restarted.length === 0
-          ? `Restored snapshot ${shortId(result.snapshot.id)}. No environment was running, so nothing needed a restart.`
-          : `Restored snapshot ${shortId(result.snapshot.id)} and restarted ${result.restarted.join(" and ")}.`,
+          ? `Restored snapshot ${shortId(result.snapshot.id)} to ${environmentTitle(result.snapshot.environment)}. Nothing was running, so nothing needed a restart.`
+          : `Restored snapshot ${shortId(result.snapshot.id)} to ${environmentTitle(result.snapshot.environment)} and restarted ${result.restarted.join(" and ")}.`,
       );
     } catch (caught) {
       setRestoreError(errorMessage(caught));
@@ -150,22 +155,29 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
             Data snapshots
           </h2>
           <p className="section-note">
-            Copies of every <span className="mono">*.db</span> in the app data
-            directory, production and staging, taken with SQLite{" "}
-            <span className="mono">VACUUM INTO</span> while the app runs.
-            Bunstation takes one before production switches releases and keeps
-            the last few. Restoring replaces those databases and restarts the
-            app.
+            Copies of every <span className="mono">*.db</span> in one
+            environment's <span className="mono">DATA_DIR</span>, taken with
+            SQLite <span className="mono">VACUUM INTO</span> while the app runs.
+            Bunstation takes one of production before it switches releases and
+            keeps the last few. Restoring replaces that environment's databases
+            and restarts it.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn--quiet btn--small"
-          onClick={() => void handleCreate()}
-          disabled={creating || restoring}
-        >
-          {creating ? "Taking snapshot..." : "Take snapshot"}
-        </button>
+        <span className="confirm-group">
+          {(["staging", "production"] as const).map((environment) => (
+            <button
+              key={environment}
+              type="button"
+              className="btn btn--quiet btn--small"
+              onClick={() => void handleCreate(environment)}
+              disabled={creating !== null || restoring}
+            >
+              {creating === environment
+                ? `Snapshotting ${environmentTitle(environment)}...`
+                : `Snapshot ${environmentTitle(environment)}`}
+            </button>
+          ))}
+        </span>
       </div>
 
       {loadError ? (
@@ -198,6 +210,7 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
             <thead>
               <tr>
                 <th scope="col">Snapshot</th>
+                <th scope="col">Environment</th>
                 <th scope="col">Taken</th>
                 <th scope="col">SQLite files</th>
                 <th scope="col">Size</th>
@@ -218,6 +231,9 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
                         {snapshotReasonLabel(snapshot.reason)}
                       </span>
                     </span>
+                  </td>
+                  <td className="nowrap">
+                    {environmentTitle(snapshot.environment)}
                   </td>
                   <td className="nowrap">{formatTime(snapshot.createdAt)}</td>
                   <td>
@@ -240,7 +256,9 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
                         type="button"
                         className="btn btn--quiet btn--small"
                         onClick={() => void handleDrill(snapshot)}
-                        disabled={busyAction !== null || restoring || creating}
+                        disabled={
+                          busyAction !== null || restoring || creating !== null
+                        }
                       >
                         {busyAction === `drill:${snapshot.id}`
                           ? "Drilling..."
@@ -250,7 +268,9 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
                         type="button"
                         className="btn btn--quiet btn--small"
                         onClick={() => void handleUpload(snapshot)}
-                        disabled={busyAction !== null || restoring || creating}
+                        disabled={
+                          busyAction !== null || restoring || creating !== null
+                        }
                       >
                         {busyAction === `upload:${snapshot.id}`
                           ? "Uploading..."
@@ -263,7 +283,7 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
                           setRestoreError(null);
                           setPendingRestore(snapshot);
                         }}
-                        disabled={restoring || creating}
+                        disabled={restoring || creating !== null}
                       >
                         Restore
                       </button>
@@ -293,19 +313,23 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
                 {pendingRestore.files.length === 0 ? (
                   <>
                     This snapshot has no SQLite files. Restoring removes every{" "}
-                    <span className="mono">*.db</span> from the app data
-                    directory, production and staging, and restarts {app.name}.
+                    <span className="mono">*.db</span> from{" "}
+                    {environmentTitle(pendingRestore.environment)}{" "}
+                    <span className="mono">DATA_DIR</span> and restarts it.
                   </>
                 ) : (
                   <>
-                    Every SQLite database in the app data directory, production
-                    and staging, is replaced with the{" "}
+                    Every SQLite database in{" "}
+                    {environmentTitle(pendingRestore.environment)}{" "}
+                    <span className="mono">DATA_DIR</span> is replaced with the{" "}
                     {pendingRestore.files.length} file
                     {pendingRestore.files.length === 1 ? "" : "s"} from this
-                    snapshot, and databases created since are removed. Running
-                    environments stop first and start again on their current
-                    releases. The current databases are saved as a pre-restore
-                    snapshot before anything changes.
+                    snapshot, and databases created since are removed. Only{" "}
+                    {environmentTitle(pendingRestore.environment)} stops first
+                    and starts again on its current release; the other
+                    environment keeps running and keeps its data. The current
+                    databases are saved as a pre-restore snapshot before
+                    anything changes.
                   </>
                 )}
               </p>

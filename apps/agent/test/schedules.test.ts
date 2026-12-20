@@ -105,19 +105,27 @@ describe("Schedules", () => {
 
     harness.scheduled.get(DEFAULT_SNAPSHOT_CRON)!();
 
-    expect(harness.snapshots.list(bad.id)).toEqual([]);
+    const badSnapshots = harness.snapshots.list(bad.id);
+    expect(badSnapshots).toHaveLength(1);
+    expect(badSnapshots[0]?.environment).toBe("staging");
+    expect(badSnapshots[0]?.files).toEqual([]);
     expect(
-      harness.logs.some((line) => line.includes("snapshot for bad failed")),
+      harness.logs.some((line) =>
+        line.includes("snapshot for bad/production failed"),
+      ),
     ).toBe(true);
     const goodSnapshots = harness.snapshots.list(good.id);
-    expect(goodSnapshots).toHaveLength(1);
-    expect(goodSnapshots[0]?.reason).toBe("scheduled");
-    expect(goodSnapshots[0]?.files.map((file) => file.path)).toEqual([
-      "production/nested/app.db",
+    expect(goodSnapshots).toHaveLength(2);
+    const productionSnapshot = goodSnapshots.find(
+      (snapshot) => snapshot.environment === "production",
+    );
+    expect(productionSnapshot?.reason).toBe("scheduled");
+    expect(productionSnapshot?.files.map((file) => file.path)).toEqual([
+      "nested/app.db",
     ]);
     expect(
       harness.logs.some((line) =>
-        line.includes(`snapshot ${goodSnapshots[0]!.id} for good`),
+        line.includes(`snapshot ${productionSnapshot!.id} for good/production`),
       ),
     ).toBe(true);
 
@@ -167,8 +175,16 @@ describe("Schedules", () => {
     harness.schedules.start();
     harness.scheduled.get(DEFAULT_CLEANUP_CRON)!();
 
-    const remaining = harness.snapshots.list(app.id).map((item) => item.id);
+    const remaining = harness.snapshots
+      .list(app.id)
+      .filter((item) => item.environment === "production")
+      .map((item) => item.id);
     expect(remaining).toEqual([first.id]);
+    expect(
+      harness.snapshots
+        .list(app.id)
+        .filter((item) => item.environment === "staging"),
+    ).toEqual([]);
     expect(existsSync(oldDir)).toBe(false);
     expect(existsSync(orphanDir)).toBe(false);
     expect(

@@ -338,12 +338,18 @@ export function buildManagementApiHandler(
         }),
         create: implementer.apps.snapshots.create.handler(({ input }) => {
           const app = core.apps.get(input.appId);
+          const environment =
+            input.environment === undefined
+              ? "production"
+              : parseEnvironment(input.environment);
           try {
             const snapshot = core.snapshots.create(app.id, {
               reason: "manual",
+              environment,
             });
             return { snapshot };
           } catch (error) {
+            if (error instanceof HttpError) throw error;
             throw new HttpError(500, "SNAPSHOT_FAILED", errorMessage(error));
           }
         }),

@@ -85,6 +85,7 @@ export interface SnapshotUploadResult {
 export interface SnapshotInfo {
   id: string;
   appId: string;
+  environment: EnvironmentName;
   reason: SnapshotReason;
   releaseId: string | null;
   files: SnapshotFile[];

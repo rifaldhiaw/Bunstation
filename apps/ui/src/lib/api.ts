@@ -146,8 +146,8 @@ export const api = {
   snapshots: (appId: string) =>
     call(() => client.apps.snapshots.list({ appId })),
 
-  createSnapshot: (appId: string) =>
-    call(() => client.apps.snapshots.create({ appId })),
+  createSnapshot: (appId: string, environment: EnvironmentName) =>
+    call(() => client.apps.snapshots.create({ appId, environment })),
 
   restoreSnapshot: (appId: string, snapshotId: string) =>
     call(() => client.apps.snapshots.restore({ appId, snapshotId })),

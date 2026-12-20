@@ -158,20 +158,9 @@ async function addNote(port: number, text: string): Promise<void> {
   await response.body?.cancel();
 }
 
-function snapshotNotes(
-  harness: Harness,
-  snapshotId: string,
-  path = "production/app.db",
-): string[] {
+function snapshotNotes(harness: Harness, snapshotId: string): string[] {
   const db = new Database(
-    join(
-      harness.dataDir,
-      "apps",
-      "hello",
-      "snapshots",
-      snapshotId,
-      ...path.split("/"),
-    ),
+    join(harness.dataDir, "apps", "hello", "snapshots", snapshotId, "app.db"),
     { readonly: true },
   );
   try {
@@ -649,14 +638,10 @@ describe("DeployPipeline", () => {
       const afterFirstPromote = harness.snapshots.list(harness.app.id);
       expect(afterFirstPromote).toHaveLength(1);
       const firstSnapshot = afterFirstPromote[0]!;
+      expect(firstSnapshot.environment).toBe("production");
       expect(firstSnapshot.reason).toBe("pre-production");
       expect(firstSnapshot.releaseId).toBeNull();
-      expect(firstSnapshot.files.map((file) => file.path)).toEqual([
-        "staging/app.db",
-      ]);
-      expect(
-        snapshotNotes(harness, firstSnapshot.id, "staging/app.db"),
-      ).toEqual(["before promote"]);
+      expect(firstSnapshot.files).toEqual([]);
       expect((await fetchSqlite(production.port)).notes).toEqual([]);
 
       await addNote(production.port, "after promote");
@@ -698,18 +683,13 @@ describe("DeployPipeline", () => {
       const afterSecondPromote = harness.snapshots.list(harness.app.id);
       expect(afterSecondPromote).toHaveLength(2);
       const secondSnapshot = afterSecondPromote[0]!;
+      expect(secondSnapshot.environment).toBe("production");
       expect(secondSnapshot.reason).toBe("pre-production");
       expect(secondSnapshot.releaseId).toBe(firstReleaseId);
-      expect(secondSnapshot.files.map((file) => file.path)).toEqual([
-        "production/app.db",
-        "staging/app.db",
-      ]);
+      expect(secondSnapshot.files.map((file) => file.path)).toEqual(["app.db"]);
       expect(snapshotNotes(harness, secondSnapshot.id)).toEqual([
         "after promote",
       ]);
-      expect(
-        snapshotNotes(harness, secondSnapshot.id, "staging/app.db"),
-      ).toEqual(["before promote", "after staging deploy"]);
       expect(afterSecondPromote[1]?.id).toBe(firstSnapshot.id);
       expect((await fetchSqlite(production.port)).releaseId).toBe(
         secondReleaseId,
@@ -717,6 +697,73 @@ describe("DeployPipeline", () => {
       expect((await fetchSqlite(production.port)).notes).toEqual([
         "after promote",
       ]);
+      expect((await fetchSqlite(staging.port)).notes).toEqual([
+        "before promote",
+        "after staging deploy",
+      ]);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("restores only the snapshot's environment", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const staging = harness.apps.findEnvironment(harness.app.id, "staging");
+      const production = harness.apps.findEnvironment(
+        harness.app.id,
+        "production",
+      );
+      if (!staging || !production) throw new Error("Expected environments");
+
+      const deploy = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deploy.id);
+      const releaseId = live?.releaseId;
+      if (!releaseId) throw new Error("Expected a release");
+      await addNote(staging.port, "staging kept");
+      const snapshot = harness.snapshots.create(harness.app.id, {
+        environment: "staging",
+        reason: "manual",
+      });
+
+      const promote = harness.queue.enqueue({
+        appId: harness.app.id,
+        environment: "production",
+        ref: "refs/heads/main",
+        sha: SQLITE_SHA,
+        trigger: "promote",
+        releaseId,
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      expect(harness.queue.getDeployment(promote.id)?.status).toBe("live");
+      await addNote(production.port, "production kept");
+      await addNote(staging.port, "staging dropped");
+      await addNote(production.port, "production dropped");
+
+      const result = await harness.pipeline.restoreSnapshot(
+        harness.app.id,
+        snapshot.id,
+      );
+      expect(result.restarted).toEqual(["staging"]);
+      expect(snapshotNotes(harness, result.snapshot.id)).toEqual([
+        "staging kept",
+      ]);
+      expect((await fetchSqlite(staging.port)).notes).toEqual(["staging kept"]);
+      expect((await fetchSqlite(production.port)).releaseId).toBe(releaseId);
+      expect((await fetchSqlite(production.port)).notes).toEqual([
+        "production kept",
+        "production dropped",
+      ]);
+      expect(harness.snapshots.list(harness.app.id)[0]?.environment).toBe(
+        "staging",
+      );
     } finally {
       await disposeHarness(harness);
     }
@@ -743,10 +790,10 @@ describe("DeployPipeline", () => {
       await addNote(staging.port, "kept");
       const snapshot = harness.snapshots.create(harness.app.id, {
         reason: "manual",
+        environment: "staging",
       });
-      expect(snapshot.files.map((file) => file.path)).toEqual([
-        "staging/app.db",
-      ]);
+      expect(snapshot.environment).toBe("staging");
+      expect(snapshot.files.map((file) => file.path)).toEqual(["app.db"]);
       await addNote(staging.port, "dropped");
       expect((await fetchSqlite(staging.port)).notes).toEqual([
         "kept",
@@ -763,8 +810,9 @@ describe("DeployPipeline", () => {
       const preRestore = result.preRestoreSnapshot;
       if (!preRestore) throw new Error("Expected a pre-restore snapshot");
       expect(preRestore.reason).toBe("pre-restore");
-      expect(preRestore.releaseId).toBeNull();
-      expect(snapshotNotes(harness, preRestore.id, "staging/app.db")).toEqual([
+      expect(preRestore.environment).toBe("staging");
+      expect(preRestore.releaseId).toBe(releaseId);
+      expect(snapshotNotes(harness, preRestore.id)).toEqual([
         "kept",
         "dropped",
       ]);

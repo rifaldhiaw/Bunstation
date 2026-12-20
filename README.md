@@ -157,14 +157,16 @@ the current schema. Migrations must be expand/contract:
 - kept as `*.db` files inside `DATA_DIR`, the only writable path on systemd and
   the only thing snapshots save.
 
-Rollback changes the release only and never touches data. Restore replaces the
-`*.db` files in the app data directory (production and staging) with the
-snapshot's, removes databases created since, and restarts the environments.
-Every production switch takes a `pre-production` snapshot first and every
-restore takes a `pre-restore` snapshot first. To recover from a bad migration,
-roll back the release and then restore the `pre-production` snapshot (restoring
-while the bad release is active would start it again and re-run its migration).
-Other files in `DATA_DIR`, such as uploads, are not in snapshots.
+Snapshots are per environment: a snapshot copies only that environment's
+`DATA_DIR`. Rollback changes the release only and never touches data. Restore
+replaces that environment's `*.db` files with the snapshot's, removes databases
+created since in that environment, and restarts only that environment. Every
+production switch takes a production `pre-production` snapshot first and every
+restore takes a `pre-restore` snapshot of the same environment first. To recover
+from a bad migration, roll back the release and then restore the `pre-production`
+snapshot (restoring while the bad release is active would start it again and
+re-run its migration). Other files in `DATA_DIR`, such as uploads, are not in
+snapshots.
 
 ## Configuration
 

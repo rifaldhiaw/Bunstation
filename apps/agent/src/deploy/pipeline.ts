@@ -306,9 +306,15 @@ export class DeployPipeline implements DeployRunner {
     const app = this.deps.apps.get(appId);
     const snapshots = this.deps.snapshots;
     const snapshot = snapshots.get(app.id, snapshotId);
+    const environment = app.environments.find(
+      (item) => item.name === snapshot.environment,
+    );
+    if (!environment) {
+      throw new Error(`Environment not found: ${snapshot.environment}`);
+    }
     const paths = appPaths(this.options.dataDir, app.name);
     const log = (line: string): void => {
-      console.log(`[restore ${app.name}] ${line}`);
+      console.log(`[restore ${app.name}/${environment.name}] ${line}`);
     };
     log(`restoring snapshot ${snapshot.id} (${describeSnapshot(snapshot)})`);
 
@@ -316,6 +322,7 @@ export class DeployPipeline implements DeployRunner {
     try {
       preRestoreSnapshot = snapshots.create(app.id, {
         reason: "pre-restore",
+        environment: environment.name,
         keep: [snapshot.id],
       });
       log(`saved current data as snapshot ${preRestoreSnapshot.id}`);
@@ -323,22 +330,18 @@ export class DeployPipeline implements DeployRunner {
       log(`could not snapshot current data first: ${errorMessage(error)}`);
     }
 
-    const running: Array<{ environment: Environment; release: Release }> = [];
-    for (const environment of app.environments) {
-      if (environment.releaseId === null) continue;
-      const release = this.deps.releases.get(environment.releaseId);
+    let release: Release | null = null;
+    if (environment.releaseId !== null) {
+      release = this.deps.releases.get(environment.releaseId);
       if (!release) {
         log(
-          `release ${environment.releaseId} for ${environment.name} not found; skipping it`,
+          `release ${environment.releaseId} for ${environment.name} not found; skipping restart`,
         );
-        continue;
       }
-      running.push({ environment, release });
     }
-
-    for (const { environment } of running) {
-      const slot =
-        environment.name === "production" ? environment.activeColor : undefined;
+    const slot =
+      environment.name === "production" ? environment.activeColor : undefined;
+    if (release !== null) {
       await this.options.supervisor.stop(app.id, environment.name, slot);
       log(`stopped ${environment.name}`);
     }
@@ -354,10 +357,8 @@ export class DeployPipeline implements DeployRunner {
 
     const restarted: EnvironmentName[] = [];
     const failures: string[] = [];
-    const signal = new AbortController().signal;
-    for (const { environment, release } of running) {
-      const slot =
-        environment.name === "production" ? environment.activeColor : undefined;
+    if (release !== null) {
+      const signal = new AbortController().signal;
       const port =
         environment.name === "production"
           ? colorPort(environment.port, environment.activeColor)
@@ -424,6 +425,7 @@ export class DeployPipeline implements DeployRunner {
     try {
       snapshot = this.deps.snapshots.create(app.id, {
         reason: "pre-production",
+        environment: "production",
       });
     } catch (error) {
       context.log(`snapshot failed: ${errorMessage(error)}`);
