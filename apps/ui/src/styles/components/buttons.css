@@ -30,8 +30,8 @@
 }
 
 .btn--primary {
-  border-color: var(--signal);
-  background: var(--signal);
+  border-color: var(--signal-fill);
+  background: var(--signal-fill);
   color: var(--ink);
 }
 

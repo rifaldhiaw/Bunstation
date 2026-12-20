@@ -34,9 +34,11 @@ so it is a focused control desk, not a marketing page.
   `#/activity`, `#/health`, `#/cloudflare`, `#/github` and `#/runtime`. An
   unknown app id lands back on `#/apps`.
 - **Signals:** orange is reserved for actions that move something (New
-  app, promote, deploy, create, save) and for focus rings. Green marks
-  health: live lamps, the production edge and the Public sign. Amber is
-  for building, red for failed, gray for queued, superseded and never.
+  app, promote, deploy, create, save) and for focus rings. Filled orange
+  controls carry ink text on `--signal-fill`; `--signal` stays for the
+  mark, rules and rings. Green marks health: live lamps, the production
+  edge and the Public sign. Amber is for building, red for failed, gray
+  for queued, superseded and never.
 - **Environments are the one bold pair:** staging is a dashed gray card
   with an outlined **Preview** sign (eye); production is a green-edged
   card with a green left marker and a solid green **Public** sign
@@ -103,8 +105,9 @@ dialogs (promote, delete, disconnect) stay `560px`.
 | `--ink-3`        | `#6e7267` | hints, table heads, labels, station plate |
 | `--line`         | `#e0e3d9` | soft dividers inside cards                |
 | `--line-2`       | `#c6cabb` | control borders, staging dashed edge      |
-| `--signal`       | `#ff5a2a` | primary actions, focus ring, brand mark   |
-| `--signal-deep`  | `#e84313` | link hovers and underlines on light       |
+| `--signal`       | `#ff5a2a` | brand mark, rules, focus ring, underlines |
+| `--signal-fill`  | `#ff7a52` | filled actions carrying ink text          |
+| `--signal-deep`  | `#c4350d` | orange text and link hovers on light      |
 | `--night`        | `#10140f` | logs and the revealed token value         |
 | `--cream`        | `#eef0e6` | text on night, inverted pills             |
 | `--cream-2`      | `#9aa294` | secondary text on night                   |

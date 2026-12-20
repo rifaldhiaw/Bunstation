@@ -39,7 +39,8 @@
   --line: #dde0d5;
   --line-2: #c3c8ba;
   --signal: #ff5a2a;
-  --signal-deep: #e84313;
+  --signal-fill: #ff7a52;
+  --signal-deep: #c4350d;
   --night: #10140f;
   --night-2: #171d16;
   --night-3: #0a0d09;
@@ -127,7 +128,7 @@ dd code,
 }
 
 ::selection {
-  background: var(--signal);
+  background: var(--signal-fill);
   color: var(--ink);
 }
 
@@ -237,7 +238,7 @@ dd code,
 }
 
 .top__cta:hover {
-  background: var(--signal);
+  background: var(--signal-fill);
   color: var(--ink);
 }
 
@@ -365,8 +366,8 @@ dd code,
 }
 
 .btn--signal {
-  border-color: var(--signal);
-  background: var(--signal);
+  border-color: var(--signal-fill);
+  background: var(--signal-fill);
   color: var(--ink);
 }
 
@@ -438,8 +439,8 @@ dd code,
 }
 
 .copy--ink:hover {
-  border-color: var(--signal);
-  background: var(--signal);
+  border-color: var(--signal-fill);
+  background: var(--signal-fill);
   color: var(--ink);
 }
 
@@ -707,14 +708,14 @@ dd code,
 }
 
 .cbtn--go {
-  border-color: var(--signal);
-  background: var(--signal);
+  border-color: var(--signal-fill);
+  background: var(--signal-fill);
   color: var(--ink);
 }
 
 .cbtn--go:hover:not(:disabled) {
-  border-color: #ff7449;
-  background: #ff7449;
+  border-color: #ff8a64;
+  background: #ff8a64;
   color: var(--ink);
 }
 

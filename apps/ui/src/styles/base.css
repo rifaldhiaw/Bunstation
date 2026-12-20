@@ -50,7 +50,7 @@ ul {
 }
 
 ::selection {
-  background: var(--signal);
+  background: var(--signal-fill);
   color: var(--ink);
 }
 
