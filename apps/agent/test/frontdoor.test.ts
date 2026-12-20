@@ -1,15 +1,33 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { colorPort, FrontDoor } from "../src/deploy/frontdoor.ts";
 
 const servers: Array<{
   stop(closeActiveConnections?: boolean): Promise<void>;
 }> = [];
 const doors: FrontDoor[] = [];
+const staticDirs: string[] = [];
 
 afterEach(async () => {
   for (const door of doors.splice(0)) await door.closeAll();
   for (const server of servers.splice(0)) await server.stop(true);
+  for (const dir of staticDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
+
+function staticDir(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "bunstation-frontdoor-"));
+  staticDirs.push(dir);
+  for (const [path, content] of Object.entries(files)) {
+    const target = join(dir, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
+  return dir;
+}
 
 function upstream(port: number, label: string) {
   const server = Bun.serve({
@@ -90,5 +108,55 @@ describe("FrontDoor", () => {
 
     expect(colorPort(20000, "blue")).toBe(30000);
     expect(colorPort(20000, "green")).toBe(40000);
+  });
+
+  test("serves a static release directory with an index.html fallback", async () => {
+    const first = staticDir({
+      "index.html": "<!doctype html><title>first</title>",
+      "assets/app.js": "console.log('first');",
+    });
+    const second = staticDir({
+      "index.html": "<!doctype html><title>second</title>",
+    });
+    const door = new FrontDoor({ log: () => {} });
+    doors.push(door);
+    const entry = {
+      appId: "app-3",
+      appName: "site",
+      environment: "production" as const,
+      port: 27106,
+      root: first,
+    };
+    door.routeStatic(entry);
+    expect(door.staticRootFor("app-3", "production")).toBe(first);
+    expect(door.targetFor("app-3", "production")).toBeNull();
+
+    const index = await fetch("http://127.0.0.1:27106/");
+    expect(index.headers.get("content-type")).toContain("text/html");
+    expect(await index.text()).toContain("first");
+    const spa = await fetch("http://127.0.0.1:27106/some/route");
+    expect(spa.status).toBe(200);
+    expect(await spa.text()).toContain("first");
+    const asset = await fetch("http://127.0.0.1:27106/assets/app.js");
+    expect(asset.headers.get("content-type")).toContain("javascript");
+    expect(await asset.text()).toBe("console.log('first');");
+    expect(
+      (await fetch("http://127.0.0.1:27106/assets/missing.js")).status,
+    ).toBe(404);
+    expect(
+      (await fetch("http://127.0.0.1:27106/%2e%2e%2fsecret.txt")).status,
+    ).toBe(404);
+    expect(
+      (await fetch("http://127.0.0.1:27106/", { method: "POST" })).status,
+    ).toBe(405);
+
+    door.routeStatic({ ...entry, root: second });
+    expect(door.staticRootFor("app-3", "production")).toBe(second);
+    expect(await (await fetch("http://127.0.0.1:27106/")).text()).toContain(
+      "second",
+    );
+
+    await door.close("app-3", "production");
+    expect(door.staticRootFor("app-3", "production")).toBeNull();
   });
 });

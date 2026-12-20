@@ -15,7 +15,8 @@ All v1 items are built; there is no open tracker.
   `runtime-logs`, `runtimes`, `snapshots`, `backups`, `schedules`,
   `notifications`, `storage`, `system-health`, `deploy-queue`). `deploy/` has
   the pipeline/runtime (`pipeline`, `builder`,
-  `build-config`, `frontdoor`, `source`, `supervisor`, `systemd`).
+  `build-config`, `frontdoor`, `static-files`, `source`, `supervisor`,
+  `systemd`).
   `integrations/` has `cloudflare`, `cloudflared`, `github`.
 - `apps/agent/test/`: `bun:test` suites with fake fetch/run/scheduler/systemd;
   fixtures in `fixtures/`.
@@ -86,14 +87,20 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
 - **Deploy pipeline:** source fetch (GitHub archive: the zipball REST API with
   a token, codeload for public repos, or a local directory) → `bun install`
   (skipped without `package.json`, frozen when `bun.lock` exists) → `bun run
-build` (when `package.json` has `scripts.build`) → `Bun.build` with
-  `compile: { aot: true, runtime: false }` and the app's `[serve.static]
+build` (when `package.json` has `scripts.build`) → for an app with an entry:
+  `Bun.build` with `compile: { aot: true, runtime: false }` and the app's
+  `[serve.static]
 plugins` from `bunfig.toml` (the `bun compile` CLI ignores them, so Tailwind
   and other HTML import transforms would ship raw; a `public/` dir without
   `outputDirectory`, plus any file the compiler warns is read via
   `import.meta.dir`, is embedded with `assets`, retrying once with the warned
   files) → manifest + release row → activate → health check → rollback → prune
-  releases. Logs stored (last 2000) and streamed over SSE
+  releases. An app with `outputDirectory` and no `entry` is a static site: it
+  skips the compile, its build output is copied to `releases/<id>/public`
+  (`artifactPath` is that folder, manifest `artifact: "public"`) and the
+  agent's `FrontDoor` serves it (`static-files.ts`, health-checked on a
+  temporary listener before switching, no child process or unit). Logs stored
+  (last 2000) and streamed over SSE
   (`deployments/:id/logs/stream`, `Last-Event-ID` resume, ends on terminal).
   One active deploy per app-env; newer queued supersedes; `recoverInterrupted`
   fails interrupted deploys.
@@ -111,10 +118,12 @@ plugins` from `bunfig.toml` (the `bun compile` CLI ignores them, so Tailwind
   env. An app may set `outputDirectory` (e.g. `dist`, `build/client`): after
   the build that folder is copied to `releases/<id>/public`, passed to the app
   as `PUBLIC_DIR`, and the release dir stays read-only to the app. Without an
-  explicit `entry`, an app with `outputDirectory` is served by a built-in
-  static server (written into the workspace, compiled into `app.aot`, falls
-  back to `index.html` for paths without a file extension); with `entry`, the
-  app's own Bun server runs and may serve `PUBLIC_DIR` itself. Entry detection
+  explicit `entry`, an app with `outputDirectory` is a static site served by
+  the agent's front door directly from `releases/<id>/public` (no process,
+  `index.html` fallback for paths without a file extension; staging and
+  production both listen on the environment port, and `restoreFrontDoors`
+  rebinds them after an agent restart); with `entry`, the app's own Bun server
+  runs and may serve `PUBLIC_DIR` itself. Entry detection
   without `outputDirectory`: package.json `module`/`main`/`bin`, then
   `src/index.ts|tsx`, `src/server.ts|tsx`, `server.ts|tsx`, `index.ts|tsx`,
   `src/index.html`, `index.html`.

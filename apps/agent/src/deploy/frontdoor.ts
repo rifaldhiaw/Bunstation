@@ -1,4 +1,5 @@
 import type { ColorSlot, EnvironmentName } from "@bunstation/shared";
+import { staticFileResponse } from "./static-files.ts";
 
 export const COLOR_PORT_OFFSETS: Record<ColorSlot, number> = {
   blue: 10000,
@@ -17,6 +18,17 @@ export interface FrontDoorEntry {
   targetPort: number;
 }
 
+export interface FrontDoorStaticEntry {
+  appId: string;
+  appName: string;
+  environment: EnvironmentName;
+  port: number;
+  root: string;
+}
+
+type FrontDoorTarget =
+  { kind: "port"; port: number } | { kind: "static"; root: string };
+
 export interface FrontDoorOptions {
   log?: (line: string) => void;
 }
@@ -28,7 +40,7 @@ interface Listener {
 
 export class FrontDoor {
   private readonly listeners = new Map<string, Listener>();
-  private readonly targets = new Map<string, number>();
+  private readonly targets = new Map<string, FrontDoorTarget>();
   private readonly log: (line: string) => void;
 
   constructor(options: FrontDoorOptions = {}) {
@@ -36,33 +48,29 @@ export class FrontDoor {
   }
 
   route(entry: FrontDoorEntry): void {
-    const key = frontDoorKey(entry.appId, entry.environment);
-    this.targets.set(key, entry.targetPort);
-    if (this.listeners.has(key)) return;
+    this.setTarget(
+      entry,
+      { kind: "port", port: entry.targetPort },
+      `127.0.0.1:${entry.targetPort}`,
+    );
+  }
 
-    let server: ReturnType<typeof Bun.serve>;
-    try {
-      server = Bun.serve({
-        hostname: "127.0.0.1",
-        port: entry.port,
-        development: false,
-        fetch: (request) => this.forward(key, request),
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(
-        `Cannot listen on 127.0.0.1:${entry.port} for ${entry.appName}/${entry.environment}: ${message}`,
-        { cause: error },
-      );
-    }
-    this.listeners.set(key, { port: entry.port, server });
-    this.log(
-      `FRONT DOOR: 127.0.0.1:${entry.port} -> 127.0.0.1:${entry.targetPort} (${entry.appName}/${entry.environment})`,
+  routeStatic(entry: FrontDoorStaticEntry): void {
+    this.setTarget(
+      entry,
+      { kind: "static", root: entry.root },
+      `static ${entry.root}`,
     );
   }
 
   targetFor(appId: string, environment: EnvironmentName): number | null {
-    return this.targets.get(frontDoorKey(appId, environment)) ?? null;
+    const target = this.targets.get(frontDoorKey(appId, environment));
+    return target?.kind === "port" ? target.port : null;
+  }
+
+  staticRootFor(appId: string, environment: EnvironmentName): string | null {
+    const target = this.targets.get(frontDoorKey(appId, environment));
+    return target?.kind === "static" ? target.root : null;
   }
 
   async close(appId: string, environment: EnvironmentName): Promise<void> {
@@ -91,17 +99,50 @@ export class FrontDoor {
     this.targets.clear();
   }
 
+  private setTarget(
+    entry: Omit<FrontDoorEntry, "targetPort">,
+    target: FrontDoorTarget,
+    description: string,
+  ): void {
+    const key = frontDoorKey(entry.appId, entry.environment);
+    this.targets.set(key, target);
+    if (this.listeners.has(key)) return;
+
+    let server: ReturnType<typeof Bun.serve>;
+    try {
+      server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: entry.port,
+        development: false,
+        fetch: (request) => this.forward(key, request),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Cannot listen on 127.0.0.1:${entry.port} for ${entry.appName}/${entry.environment}: ${message}`,
+        { cause: error },
+      );
+    }
+    this.listeners.set(key, { port: entry.port, server });
+    this.log(
+      `FRONT DOOR: 127.0.0.1:${entry.port} -> ${description} (${entry.appName}/${entry.environment})`,
+    );
+  }
+
   private async forward(key: string, request: Request): Promise<Response> {
-    const targetPort = this.targets.get(key);
-    if (targetPort === undefined) {
+    const target = this.targets.get(key);
+    if (target === undefined) {
       return new Response("No active release", {
         status: 503,
         headers: { "content-type": "text/plain; charset=utf-8" },
       });
     }
+    if (target.kind === "static") {
+      return staticFileResponse(target.root, request);
+    }
 
     const url = new URL(request.url);
-    const upstream = `http://127.0.0.1:${targetPort}${url.pathname}${url.search}`;
+    const upstream = `http://127.0.0.1:${target.port}${url.pathname}${url.search}`;
     const headers = new Headers(request.headers);
     headers.set("x-forwarded-host", url.host);
     const init: RequestInit = {

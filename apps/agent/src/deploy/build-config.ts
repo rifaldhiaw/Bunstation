@@ -33,9 +33,9 @@ export function resolveEntry(
     return normalize(relative(root, resolved));
   }
 
-  // An output directory without an explicit entry is a static build served by
-  // the built-in static server compiled at deploy time; package files such as
-  // a Vite index.html are build inputs, not Bun entries.
+  // An output directory without an explicit entry is a static site served
+  // directly by the agent; package files such as a Vite index.html are build
+  // inputs, not Bun entries.
   if (outputDirectory !== null) return null;
 
   const fromPackage = entryFromPackageJson(root);

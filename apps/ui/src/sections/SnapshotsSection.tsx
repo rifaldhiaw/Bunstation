@@ -136,7 +136,7 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
       setPendingRestore(null);
       setNote(
         result.restarted.length === 0
-          ? `Restored snapshot ${shortId(result.snapshot.id)} to ${environmentTitle(result.snapshot.environment)}. Nothing was running, so nothing needed a restart.`
+          ? `Restored snapshot ${shortId(result.snapshot.id)} to ${environmentTitle(result.snapshot.environment)}. Nothing needed a restart.`
           : `Restored snapshot ${shortId(result.snapshot.id)} to ${environmentTitle(result.snapshot.environment)} and restarted ${result.restarted.join(" and ")}.`,
       );
     } catch (caught) {

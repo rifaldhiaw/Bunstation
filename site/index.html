@@ -289,9 +289,10 @@
               <h3>Staging comes up</h3>
               <p>
                 Bunstation installs, runs <code>bun run build</code> when the
-                package has one, compiles <code>app.aot</code> on the VPS,
-                starts the systemd unit on its own port and waits for the health
-                check. If it fails, the last release comes back.
+                package has one, compiles <code>app.aot</code> for Bun server
+                apps, starts the systemd unit on its own port and waits for the
+                health check. Static sites are served directly by the agent, no
+                process to start. If it fails, the last release comes back.
               </p>
             </li>
             <li>
@@ -490,8 +491,8 @@ open http://127.0.0.1:7777/</code></pre>
                 <li>
                   Vite and React Router SPAs: <code>bun run build</code> runs
                   first, then the output folder (<code>dist</code> or
-                  <code>build/client</code>) is served as a static site with an
-                  <code>index.html</code> fallback.
+                  <code>build/client</code>) is served directly by the agent
+                  with an <code>index.html</code> fallback — no extra process.
                 </li>
                 <li>Push to deploy to staging from a GitHub webhook.</li>
                 <li>

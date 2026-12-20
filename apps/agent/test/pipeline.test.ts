@@ -203,6 +203,34 @@ async function deployRelease(harness: Harness, sha: string): Promise<string> {
   return live.releaseId;
 }
 
+async function deployStaticRelease(harness: Harness): Promise<string> {
+  const deployment = harness.queue.enqueue({
+    appId: harness.apps.findByName("hello")!.id,
+    environment: "staging",
+    ref: "refs/heads/main",
+    sha: STATIC_SHA,
+    trigger: "dashboard",
+  });
+  expect(await harness.queue.processNext()).toBe(true);
+  const live = harness.queue.getDeployment(deployment.id);
+  expect(live?.status).toBe("live");
+  if (!live?.releaseId) throw new Error("Expected a release");
+  return live.releaseId;
+}
+
+function tagStaticRelease(
+  harness: Harness,
+  releaseId: string,
+  marker: string,
+): void {
+  const release = harness.releases.get(releaseId);
+  if (!release) throw new Error("Expected a release row");
+  writeFileSync(
+    join(release.artifactPath, "index.html"),
+    `<!doctype html><title>${marker} ${releaseId}</title>\n`,
+  );
+}
+
 async function promoteRelease(
   harness: Harness,
   releaseId: string,
@@ -815,11 +843,21 @@ describe("DeployPipeline", () => {
       const release = harness.releases.get(releaseId);
       if (!release) throw new Error("Expected a release row");
       const releaseDir = dirname(release.artifactPath);
+      expect(release.artifactPath).toBe(join(releaseDir, "public"));
+      expect(existsSync(join(releaseDir, "app.aot"))).toBe(false);
       expect(existsSync(join(releaseDir, "public", "index.html"))).toBe(true);
       const manifest = JSON.parse(
         readFileSync(join(releaseDir, "manifest.json"), "utf8"),
-      ) as { entry: string | null; outputDirectory: string | null };
-      expect(manifest).toMatchObject({ entry: null, outputDirectory: "dist" });
+      ) as {
+        entry: string | null;
+        outputDirectory: string | null;
+        artifact: string | null;
+      };
+      expect(manifest).toMatchObject({
+        entry: null,
+        outputDirectory: "dist",
+        artifact: "public",
+      });
 
       const environment = harness.apps.findEnvironment(
         harness.apps.findByName("hello")!.id,
@@ -839,6 +877,145 @@ describe("DeployPipeline", () => {
       const logs = harness.logs.list(deployment.id).join("\n");
       expect(logs).toContain("running bun run build");
       expect(logs).toContain("copied build output dist to public/");
+      expect(logs).toContain("static site: served by the agent from public/");
+      expect(logs).not.toContain("compiling app.aot");
+      expect(logs).not.toContain("LOCAL SUPERVISOR: started");
+
+      harness.envs.replace(environment.appId, "staging", {
+        vars: [{ key: "CUSTOM_KEY", value: "staged" }],
+      });
+      expect(
+        await harness.pipeline.applyEnvChange(environment.appId, "staging"),
+      ).toBe(false);
+      expect(await (await fetch(`${base}/`)).text()).toContain(
+        "static site fixture",
+      );
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("promotes and rolls back a static site without starting processes", async () => {
+    const harness = createHarness(new ByShaSourceFetcher(), {
+      outputDirectory: "dist",
+    });
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      const staging = harness.apps.findEnvironment(appId, "staging")!;
+      const production = harness.apps.findEnvironment(appId, "production")!;
+
+      const first = await deployStaticRelease(harness);
+      tagStaticRelease(harness, first, "first");
+      await promoteRelease(harness, first);
+      expect(
+        await (await fetch(`http://127.0.0.1:${production.port}/`)).text(),
+      ).toContain("first");
+      expect(harness.apps.findEnvironment(appId, "production")).toMatchObject({
+        activeColor: "green",
+        releaseId: first,
+        blueReleaseId: null,
+        greenReleaseId: first,
+      });
+
+      const second = await deployStaticRelease(harness);
+      tagStaticRelease(harness, second, "second");
+      expect(
+        await (await fetch(`http://127.0.0.1:${staging.port}/`)).text(),
+      ).toContain("second");
+      await promoteRelease(harness, second);
+      expect(
+        await (await fetch(`http://127.0.0.1:${production.port}/`)).text(),
+      ).toContain("second");
+      expect(harness.apps.findEnvironment(appId, "production")).toMatchObject({
+        activeColor: "blue",
+        releaseId: second,
+        blueReleaseId: second,
+        greenReleaseId: null,
+      });
+
+      await promoteRelease(harness, first, "rollback");
+      expect(
+        await (await fetch(`http://127.0.0.1:${production.port}/`)).text(),
+      ).toContain("first");
+
+      const third = await deployStaticRelease(harness);
+      tagStaticRelease(harness, third, "third");
+      const thirdRelease = harness.releases.get(third);
+      if (!thirdRelease) throw new Error("Expected a release row");
+      rmSync(join(thirdRelease.artifactPath, "index.html"));
+      const failedPromote = harness.queue.enqueue({
+        appId,
+        environment: "production",
+        ref: "refs/heads/main",
+        sha: STATIC_SHA,
+        trigger: "promote",
+        releaseId: third,
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const failed = harness.queue.getDeployment(failedPromote.id);
+      expect(failed?.status).toBe("failed");
+      expect(failed?.error).toContain("Health check");
+      expect(harness.apps.findEnvironment(appId, "production")).toMatchObject({
+        activeColor: "green",
+        releaseId: first,
+      });
+      expect(
+        await (await fetch(`http://127.0.0.1:${production.port}/`)).text(),
+      ).toContain("first");
+      expect(harness.logs.list(failedPromote.id).join("\n")).toContain(
+        "kept release",
+      );
+
+      const fourth = await deployStaticRelease(harness);
+      tagStaticRelease(harness, fourth, "fourth");
+      for (const deployment of harness.queue.listDeployments({ appId })) {
+        const logs = harness.logs.list(deployment.id).join("\n");
+        expect(logs).not.toContain("LOCAL SUPERVISOR: started");
+        expect(logs).not.toContain("compiling app.aot");
+      }
+
+      await harness.pipeline.shutdown();
+      await expect(
+        fetch(`http://127.0.0.1:${production.port}/`),
+      ).rejects.toThrow();
+      await expect(
+        fetch(`http://127.0.0.1:${staging.port}/`),
+      ).rejects.toThrow();
+      harness.pipeline.restoreFrontDoors();
+      expect(
+        await (await fetch(`http://127.0.0.1:${production.port}/`)).text(),
+      ).toContain("first");
+      expect(
+        await (await fetch(`http://127.0.0.1:${staging.port}/`)).text(),
+      ).toContain("fourth");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("fails a static deploy when the site has no index.html", async () => {
+    const harness = createHarness(new ByShaSourceFetcher(), {
+      outputDirectory: "dist/assets",
+      healthTimeoutMs: 700,
+    });
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      const deployment = harness.queue.enqueue({
+        appId,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: STATIC_SHA,
+        trigger: "api",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const failed = harness.queue.getDeployment(deployment.id);
+      expect(failed?.status).toBe("failed");
+      expect(failed?.error).toContain("Health check");
+      expect(harness.releases.listByApp(appId)).toHaveLength(0);
+      const staging = harness.apps.findEnvironment(appId, "staging")!;
+      await expect(
+        fetch(`http://127.0.0.1:${staging.port}/`),
+      ).rejects.toThrow();
     } finally {
       await disposeHarness(harness);
     }

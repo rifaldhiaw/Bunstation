@@ -92,7 +92,7 @@ export function AppSettingsSection({
           value={
             app.entry ??
             (app.outputDirectory !== null
-              ? "Built-in static server"
+              ? "Served by Bunstation"
               : "Auto-detected")
           }
           mono={app.entry !== null}

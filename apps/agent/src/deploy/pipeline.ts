@@ -42,7 +42,7 @@ import type { RuntimesService } from "../services/runtimes.ts";
 import type { SnapshotsService } from "../services/snapshots.ts";
 import type { RuntimeLogService } from "../services/runtime-logs.ts";
 import type { SourceFetcher } from "./source.ts";
-import { STATIC_SERVER_SOURCE } from "./static-server.ts";
+import { staticFileResponse } from "./static-files.ts";
 import type { RunSpec, Supervisor } from "./supervisor.ts";
 import { isRecord } from "../lib/validation.ts";
 
@@ -160,7 +160,7 @@ export class DeployPipeline implements DeployRunner {
       const entry = resolveEntry(buildRoot, app.entry, app.outputDirectory);
       log(
         `build root: ${relative(workspace, buildRoot) || "."}; entry: ${
-          entry ?? "built-in static server"
+          entry ?? "static site"
         }`,
       );
       // The agent fetches as its own user (root on systemd), so hand the
@@ -186,62 +186,75 @@ export class DeployPipeline implements DeployRunner {
       const releaseId = newId();
       const releaseDir = join(paths.releasesDir, releaseId);
       mkdirSync(releaseDir, { recursive: true });
-      const artifactPath = join(releaseDir, "app.aot");
-      this.builder.prepareReleaseDir(releaseDir, log);
-
-      let compileEntry = entry;
-      if (compileEntry === null) {
-        compileEntry = join(workspace, "bunstation-static-server.ts");
-        writeFileSync(compileEntry, STATIC_SERVER_SOURCE);
-      }
-      const compileScript = join(workspace, "bunstation-compile.ts");
-      writeFileSync(compileScript, COMPILE_SCRIPT_SOURCE);
-
-      log("compiling app.aot with Bun.build");
+      const publicDir = join(releaseDir, "public");
       const buildStarted = performance.now();
-      let compileCode: number;
-      const assets =
-        app.outputDirectory === null && isDirectory(join(buildRoot, "public"))
-          ? ["public"]
-          : [];
-      if (assets.length > 0) log(`embedding app assets: ${assets.join(", ")}`);
-      try {
-        compileCode = await this.compileArtifact({
-          buildRoot,
-          workspace,
-          context,
-          bunPath: buildRuntime.bunPath,
-          compileScript,
-          compileEntry,
-          artifactPath,
-          assets,
-          log,
-        });
-      } catch (error) {
-        rmSync(releaseDir, { recursive: true, force: true });
-        throw error;
+      let artifactPath: string;
+      if (entry === null) {
+        if (app.outputDirectory === null) {
+          throw new Error("Static app has no outputDirectory");
+        }
+        try {
+          this.copyOutput(buildRoot, releaseDir, app.outputDirectory, log);
+        } catch (error) {
+          rmSync(releaseDir, { recursive: true, force: true });
+          throw error;
+        }
+        artifactPath = publicDir;
+        log(
+          "static site: served by the agent from public/, no process to start",
+        );
+      } else {
+        artifactPath = join(releaseDir, "app.aot");
+        this.builder.prepareReleaseDir(releaseDir, log);
+        const compileScript = join(workspace, "bunstation-compile.ts");
+        writeFileSync(compileScript, COMPILE_SCRIPT_SOURCE);
+        log("compiling app.aot with Bun.build");
+        let compileCode: number;
+        const assets =
+          app.outputDirectory === null && isDirectory(join(buildRoot, "public"))
+            ? ["public"]
+            : [];
+        if (assets.length > 0)
+          log(`embedding app assets: ${assets.join(", ")}`);
+        try {
+          compileCode = await this.compileArtifact({
+            buildRoot,
+            workspace,
+            context,
+            bunPath: buildRuntime.bunPath,
+            compileScript,
+            compileEntry: entry,
+            artifactPath,
+            assets,
+            log,
+          });
+        } catch (error) {
+          rmSync(releaseDir, { recursive: true, force: true });
+          throw error;
+        }
+        if (compileCode !== 0) {
+          rmSync(releaseDir, { recursive: true, force: true });
+          throw new Error(`bun compile failed with exit code ${compileCode}`);
+        }
+        if (!existsSync(artifactPath)) {
+          rmSync(releaseDir, { recursive: true, force: true });
+          throw new Error("bun compile exited 0 but wrote no artifact");
+        }
+        try {
+          if (app.outputDirectory !== null) {
+            this.copyOutput(buildRoot, releaseDir, app.outputDirectory, log);
+          }
+        } catch (error) {
+          rmSync(releaseDir, { recursive: true, force: true });
+          throw error;
+        }
+        this.builder.finishReleaseDir(releaseDir, log);
       }
       const buildMs = Math.round(performance.now() - buildStarted);
-
-      if (compileCode !== 0) {
-        rmSync(releaseDir, { recursive: true, force: true });
-        throw new Error(`bun compile failed with exit code ${compileCode}`);
-      }
-      if (!existsSync(artifactPath)) {
-        rmSync(releaseDir, { recursive: true, force: true });
-        throw new Error("bun compile exited 0 but wrote no artifact");
-      }
-      try {
-        if (app.outputDirectory !== null) {
-          this.copyOutput(buildRoot, releaseDir, app.outputDirectory, log);
-        }
-      } catch (error) {
-        rmSync(releaseDir, { recursive: true, force: true });
-        throw error;
-      }
-      this.builder.finishReleaseDir(releaseDir, log);
-
-      const artifactBytes = statSync(artifactPath).size;
+      const artifactBytes =
+        entry === null
+          ? directoryBytes(artifactPath)
+          : statSync(artifactPath).size;
       const bunVersion = buildRuntime.version;
       const createdAt = nowIso();
       writeFileSync(
@@ -257,7 +270,7 @@ export class DeployPipeline implements DeployRunner {
             bunVersion,
             entry,
             outputDirectory: app.outputDirectory,
-            artifact: "app.aot",
+            artifact: entry === null ? "public" : "app.aot",
             artifactBytes,
             buildMs,
             createdAt,
@@ -312,6 +325,10 @@ export class DeployPipeline implements DeployRunner {
     const log = (line: string): void => {
       console.log(`[env ${app.name}/${environment}] ${line}`);
     };
+    if (staticRootOf(release) !== null) {
+      log("static site is served by the agent; no process to restart");
+      return false;
+    }
     const signal = new AbortController().signal;
     if (environment === "production") {
       await this.flipProduction(app, env, release, paths, { log, signal });
@@ -389,9 +406,10 @@ export class DeployPipeline implements DeployRunner {
         );
       }
     }
+    const staticRoot = release === null ? null : staticRootOf(release);
     const slot =
       environment.name === "production" ? environment.activeColor : undefined;
-    if (release !== null) {
+    if (release !== null && staticRoot === null) {
       await this.options.supervisor.stop(app, environment.name, slot);
       log(`stopped ${environment.name}`);
     }
@@ -407,7 +425,11 @@ export class DeployPipeline implements DeployRunner {
 
     const restarted: EnvironmentName[] = [];
     const failures: string[] = [];
-    if (release !== null) {
+    if (release !== null && staticRoot !== null) {
+      log(
+        `static release ${release.id} is served by the agent; no process to restart`,
+      );
+    } else if (release !== null) {
       const signal = new AbortController().signal;
       const port =
         environment.name === "production"
@@ -464,6 +486,155 @@ export class DeployPipeline implements DeployRunner {
       );
     }
     return { snapshot, preRestoreSnapshot, restarted };
+  }
+
+  private async flipStaticProduction(
+    app: App,
+    environment: Environment,
+    release: Release,
+    root: string,
+    context: { log: (line: string) => void; signal: AbortSignal },
+  ): Promise<void> {
+    context.log("snapshotting SQLite data before switching production");
+    let snapshot: SnapshotInfo;
+    try {
+      snapshot = this.deps.snapshots.create(app.id, {
+        reason: "pre-production",
+        environment: "production",
+      });
+    } catch (error) {
+      context.log(`snapshot failed: ${errorMessage(error)}`);
+      throw error;
+    }
+    context.log(`snapshot ${snapshot.id} taken: ${describeSnapshot(snapshot)}`);
+
+    const previousColor = environment.activeColor;
+    const previousReleaseId = environment.releaseId;
+    const previousRelease =
+      previousReleaseId === null
+        ? null
+        : this.deps.releases.get(previousReleaseId);
+    const previousRoot =
+      previousRelease === null ? null : staticRootOf(previousRelease);
+    const targetColor: ColorSlot = previousColor === "blue" ? "green" : "blue";
+    context.log(
+      previousReleaseId !== null
+        ? `blue-green: checking static release ${release.id} while release ${previousReleaseId} keeps serving on 127.0.0.1:${environment.port}`
+        : `blue-green: checking static release ${release.id} on 127.0.0.1:${environment.port}`,
+    );
+
+    try {
+      await checkStaticHealth({
+        root,
+        path: app.healthPath,
+        timeoutMs: this.healthTimeoutMs,
+        signal: context.signal,
+      });
+      this.frontDoor.routeStatic({
+        appId: app.id,
+        appName: app.name,
+        environment: "production",
+        port: environment.port,
+        root,
+      });
+    } catch (error) {
+      context.log(`activation failed: ${errorMessage(error)}`);
+      if (previousRoot !== null) {
+        try {
+          this.frontDoor.routeStatic({
+            appId: app.id,
+            appName: app.name,
+            environment: "production",
+            port: environment.port,
+            root: previousRoot,
+          });
+          context.log(
+            `kept release ${previousReleaseId} serving on 127.0.0.1:${environment.port}`,
+          );
+        } catch (restoreError) {
+          context.log(
+            `failed to keep release ${previousReleaseId} serving: ${errorMessage(restoreError)}`,
+          );
+        }
+      } else {
+        await this.frontDoor
+          .close(app.id, "production")
+          .catch((closeError: unknown) => {
+            context.log(
+              `failed to close front door: ${errorMessage(closeError)}`,
+            );
+          });
+      }
+      throw error;
+    }
+
+    this.deps.apps.recordProductionColor(app.id, {
+      activeColor: targetColor,
+      releaseId: release.id,
+      blueReleaseId: targetColor === "blue" ? release.id : null,
+      greenReleaseId: targetColor === "green" ? release.id : null,
+    });
+    this.deps.runtimeLogs?.reset({
+      appId: app.id,
+      appName: app.name,
+      environment: "production",
+      slot: targetColor,
+    });
+    context.log(
+      `blue-green: flipped production to ${targetColor} (127.0.0.1:${environment.port}); serving static release ${release.id}`,
+    );
+  }
+
+  private async activateStaticStaging(
+    app: App,
+    environment: Environment,
+    release: Release,
+    root: string,
+    context: { log: (line: string) => void; signal: AbortSignal },
+  ): Promise<void> {
+    const previous =
+      environment.releaseId === null
+        ? null
+        : this.deps.releases.get(environment.releaseId);
+    try {
+      await checkStaticHealth({
+        root,
+        path: app.healthPath,
+        timeoutMs: this.healthTimeoutMs,
+        signal: context.signal,
+      });
+    } catch (error) {
+      context.log(`activation failed: ${errorMessage(error)}`);
+      if (previous !== null) {
+        context.log(
+          `kept release ${previous.id} serving on 127.0.0.1:${environment.port}`,
+        );
+      }
+      throw error;
+    }
+    try {
+      this.frontDoor.routeStatic({
+        appId: app.id,
+        appName: app.name,
+        environment: "staging",
+        port: environment.port,
+        root,
+      });
+    } catch (error) {
+      context.log(`activation failed: ${errorMessage(error)}`);
+      if (previous === null) {
+        await this.frontDoor.close(app.id, "staging").catch(() => {});
+      }
+      throw error;
+    }
+    this.deps.runtimeLogs?.reset({
+      appId: app.id,
+      appName: app.name,
+      environment: "staging",
+    });
+    context.log(
+      `static site listening on 127.0.0.1:${environment.port}${app.healthPath} (release ${release.id})`,
+    );
   }
 
   private async flipProduction(
@@ -685,22 +856,35 @@ export class DeployPipeline implements DeployRunner {
 
   restoreFrontDoors(): void {
     for (const app of this.deps.apps.list()) {
-      const environment = app.environments.find(
-        (item) => item.name === "production",
-      );
-      if (!environment || environment.releaseId === null) continue;
-      try {
-        this.frontDoor.route({
-          appId: app.id,
-          appName: app.name,
-          environment: "production",
-          port: environment.port,
-          targetPort: colorPort(environment.port, environment.activeColor),
-        });
-      } catch (error) {
-        console.error(
-          `[frontdoor] failed to restore ${app.name}/production: ${errorMessage(error)}`,
-        );
+      for (const environment of app.environments) {
+        if (environment.releaseId === null) continue;
+        try {
+          const release = this.deps.releases.get(environment.releaseId);
+          if (!release) continue;
+          const staticRoot = staticRootOf(release);
+          if (staticRoot !== null) {
+            this.frontDoor.routeStatic({
+              appId: app.id,
+              appName: app.name,
+              environment: environment.name,
+              port: environment.port,
+              root: staticRoot,
+            });
+            continue;
+          }
+          if (environment.name !== "production") continue;
+          this.frontDoor.route({
+            appId: app.id,
+            appName: app.name,
+            environment: "production",
+            port: environment.port,
+            targetPort: colorPort(environment.port, environment.activeColor),
+          });
+        } catch (error) {
+          console.error(
+            `[frontdoor] failed to restore ${app.name}/${environment.name}: ${errorMessage(error)}`,
+          );
+        }
       }
     }
   }
@@ -815,7 +999,18 @@ export class DeployPipeline implements DeployRunner {
     paths: AppPaths,
     context: DeployContext,
   ): Promise<void> {
+    const staticRoot = staticRootOf(release);
     if (environment.name === "production") {
+      if (staticRoot !== null) {
+        await this.flipStaticProduction(
+          app,
+          environment,
+          release,
+          staticRoot,
+          context,
+        );
+        return;
+      }
       await this.flipProduction(app, environment, release, paths, context);
       return;
     }
@@ -831,6 +1026,16 @@ export class DeployPipeline implements DeployRunner {
     } catch (error) {
       context.log(`snapshot failed: ${errorMessage(error)}`);
       throw error;
+    }
+    if (staticRoot !== null) {
+      await this.activateStaticStaging(
+        app,
+        environment,
+        release,
+        staticRoot,
+        context,
+      );
+      return;
     }
     const previous =
       environment.releaseId === null
@@ -1018,6 +1223,63 @@ interface HealthOptions {
   timeoutMs: number;
   pollMs: number;
   signal: AbortSignal;
+}
+
+function staticRootOf(release: Release): string | null {
+  try {
+    return statSync(release.artifactPath).isDirectory()
+      ? release.artifactPath
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function checkStaticHealth(options: {
+  root: string;
+  path: string;
+  timeoutMs: number;
+  signal: AbortSignal;
+}): Promise<void> {
+  let server: ReturnType<typeof Bun.serve>;
+  try {
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      development: false,
+      fetch: (request) => staticFileResponse(options.root, request),
+    });
+  } catch (error) {
+    throw new Error(
+      `Health check failed to start for static release: ${errorMessage(error)}`,
+      { cause: error },
+    );
+  }
+  const url = `http://127.0.0.1:${server.port}${options.path}`;
+  try {
+    let response: Response;
+    try {
+      response = await fetchWithTimeout(
+        url,
+        Math.max(1, options.timeoutMs),
+        options.signal,
+      );
+    } catch (error) {
+      throw new Error(
+        `Health check ${url} failed after ${options.timeoutMs} ms: ${errorMessage(error)}`,
+        { cause: error },
+      );
+    }
+    const status = response.status;
+    await response.body?.cancel();
+    if (status < 200 || status >= 300) {
+      throw new Error(
+        `Health check ${url} failed after ${options.timeoutMs} ms (last status ${status})`,
+      );
+    }
+  } finally {
+    await server.stop(true);
+  }
 }
 
 async function waitForHealth(options: HealthOptions): Promise<void> {
