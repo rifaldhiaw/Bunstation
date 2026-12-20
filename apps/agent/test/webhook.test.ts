@@ -176,4 +176,18 @@ describe("GitHub push webhook", () => {
     expect((response.body as WebhookResponse).ignored).toBe(true);
     expect((response.body as WebhookResponse).queued).toEqual([]);
   });
+
+  test("returns 405 for other methods and 404 for other paths", async () => {
+    const method = await fetch(`${deployBase}/github`);
+    expect(method.status).toBe(405);
+    expect(((await method.json()) as ErrorResponse).error.code).toBe(
+      "METHOD_NOT_ALLOWED",
+    );
+
+    const missing = await fetch(`${deployBase}/nope`);
+    expect(missing.status).toBe(404);
+    expect(((await missing.json()) as ErrorResponse).error.code).toBe(
+      "NOT_FOUND",
+    );
+  });
 });

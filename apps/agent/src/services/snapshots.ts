@@ -26,7 +26,7 @@ import type { AppService } from "./apps.ts";
 import { HttpError, notFound } from "../lib/errors.ts";
 import { newId, nowIso } from "../lib/ids.ts";
 import { appPaths, envDataDir } from "../lib/paths.ts";
-import { StorageService, uploadResult } from "./storage.ts";
+import { StorageService } from "./storage.ts";
 
 const DEFAULT_RETENTION = 5;
 const SNAPSHOT_REASONS: readonly SnapshotReason[] = [
@@ -286,7 +286,7 @@ export class SnapshotsService {
         }`,
       );
     }
-    return uploadResult(snapshot.id, bucket, keys);
+    return { snapshotId: snapshot.id, bucket, keys };
   }
 
   restoreData(snapshot: SnapshotInfo): void {

@@ -44,7 +44,7 @@ interface EnvironmentRow {
   updated_at: string;
 }
 
-export interface AppServiceOptions {
+interface AppServiceOptions {
   portStart?: number;
   portEnd?: number;
 }

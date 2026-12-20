@@ -91,7 +91,7 @@ bun run build   # -> dist/bunstation.aot (agent + dashboard, ~6.3 MB)
 bun run start   # bun --aot-program-file dist/bunstation.aot
 bun test        # 122 tests across 24 files
 bun check --no-script && bun lint && bun fmt --check
-bun run spike && bash -n scripts/install.sh
+bash -n scripts/install.sh
 ```
 
 Local demo without GitHub or Cloudflare:

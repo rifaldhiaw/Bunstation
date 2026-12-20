@@ -27,7 +27,7 @@ All v1 items are built; there is no open tracker.
 - `bin/bunstation`, `scripts/bunstation-cli.ts`: local CLI (SSH tunnel + JSON
   over SSH). `scripts/install.sh`: VPS installer.
 - `site/`: GitHub Pages landing page + installer (deployed on push to `main`).
-- `examples/hello/`: local demo app. `spikes/aot/`: M0 spike/runner.
+- `examples/hello/`: local demo app.
 - `dist/bunstation.aot`: generated, gitignored; do not edit.
 
 ## Commands
@@ -37,7 +37,6 @@ bun fmt && bun check --no-script && bun lint && bun test   # full check
 bun test apps/agent/test/<file>.test.ts    # one suite
 bun run build                               # dist/bunstation.aot (~6.3 MB)
 bun run agent                               # agent + UI dev server (HMR)
-bun run spike                               # M0 spike -> spikes/aot/.work
 bash -n scripts/install.sh                  # installer syntax
 ```
 
@@ -187,9 +186,9 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   front-door listeners) and `supervisor.stopAll()`; keep this or the next test's
   front door fails to bind. Never leave servers, front doors or child processes
   running.
-- Type-error fixtures (`spikes/aot/type-error`,
-  `apps/agent/test/fixtures/type-error`) are excluded from root `bun check`; tests
-  compile them to assert failure. Don't import them normally.
+- Type-error fixtures (`apps/agent/test/fixtures/type-error`) are excluded from
+  root `bun check`; tests compile them to assert failure. Don't import them
+  normally.
 - `expectHttpError` (`test/helpers.ts`) asserts status/code; `waitFor` waits for
   process conditions; typed-client checks go in `rpc.test.ts`; HTTP shape/405
   checks in `http.test.ts`. Tests pin REST paths, statuses and envelope.
@@ -224,7 +223,7 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   `createCore` sync and side-effect-light (front doors restored once).
 - Use `newId()`/`nowIso()` (`lib/ids.ts`), `appPaths()` (`lib/paths.ts`),
   `SecretBox` (`lib/secrets.ts`) for secrets, `HttpError` helpers for failures.
-  Never hand-edit `dist/`, `node_modules/`, `.data*`, `.tools/` or spike outputs.
+  Never hand-edit `dist/`, `node_modules/`, `.data*` or `.tools/`.
 - Git: don't commit, branch, push or open PRs unless asked. When asked, keep
   focused commits using `feat: ...`/`fix: ...`/`docs: ...`/`dev: ...`, no
   signatures or tool attributions.

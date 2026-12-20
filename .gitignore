@@ -2,7 +2,6 @@ node_modules/
 .data/
 .data-test-*/
 .tools/
-spikes/aot/.work/
 dist/
 _site/
 *.tsbuildinfo

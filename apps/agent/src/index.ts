@@ -1,6 +1,10 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { builderHomeDefault, SystemdBuilder } from "./deploy/builder.ts";
+import {
+  builderHomeDefault,
+  LocalBuilder,
+  SystemdBuilder,
+} from "./deploy/builder.ts";
 import type { CloudflareServiceOptions } from "./integrations/cloudflare.ts";
 import { loadConfig } from "./lib/config.ts";
 import { openDatabase } from "./lib/db.ts";
@@ -70,22 +74,16 @@ const agentBackupRetention = readPositiveNumber(
 );
 const uiDev = config.uiDev === true && !isAotProgram();
 const builderUserSetting = process.env.BUNSTATION_BUILDER_USER?.trim();
-const builder = systemdEnabled
-  ? new SystemdBuilder({
-      user:
-        builderUserSetting !== undefined && builderUserSetting !== ""
-          ? builderUserSetting
-          : "builder",
-      homeDir:
-        process.env.BUNSTATION_BUILDER_HOME?.trim() ||
-        builderHomeDefault(config.dataDir),
-      log: (line) => console.log(line),
-    })
-  : null;
-const builderEnabled =
-  builder !== null &&
-  builderUserSetting !== "off" &&
-  (process.env.BUNSTATION_BUILDER_USER?.trim() ?? "builder") !== "";
+const builder =
+  systemdEnabled && builderUserSetting !== "off" && builderUserSetting !== ""
+    ? new SystemdBuilder({
+        user: builderUserSetting ?? "builder",
+        homeDir:
+          process.env.BUNSTATION_BUILDER_HOME?.trim() ||
+          builderHomeDefault(config.dataDir),
+        log: (line) => console.log(line),
+      })
+    : new LocalBuilder();
 
 const supervisor: Supervisor = systemdEnabled
   ? new SystemdSupervisor({ dataDir: config.dataDir })
@@ -126,7 +124,7 @@ const core = createCore(
         commandTimeoutMs,
         releaseRetention,
         runtimes,
-        builder: builderEnabled ? (builder ?? undefined) : undefined,
+        builder,
       },
     ),
   {
@@ -184,11 +182,7 @@ console.log(
   `[agent] ${config.dbPath} — management http://${config.hostname}:${servers.management.port}, deploy API http://${config.hostname}:${servers.deploy.port}`,
 );
 console.log(
-  `[agent] bun ${process.versions.bun} (${bunPath}); builds: ${
-    builderEnabled && builder !== null
-      ? `as ${builder.describe()}`
-      : "as the agent user"
-  }; supervisor: ${
+  `[agent] bun ${process.versions.bun} (${bunPath}); builds: as ${builder.describe()}; supervisor: ${
     systemdEnabled ? "systemd" : "local child processes"
   }; source: ${
     localSourceDir !== null

@@ -31,7 +31,7 @@ import {
   NotificationsService,
   type NotificationsServiceOptions,
 } from "./services/notifications.ts";
-import { Router, jsonResponse } from "./lib/http.ts";
+import { errorResponse, jsonResponse } from "./lib/http.ts";
 import { LogService } from "./services/logs.ts";
 import { ReleaseService } from "./services/releases.ts";
 import {
@@ -87,7 +87,7 @@ export interface AgentCore {
   restoreFrontDoors: () => void;
 }
 
-export interface CoreServices {
+interface CoreServices {
   apps: AppService;
   releases: ReleaseService;
   tokens: DeployTokenService;
@@ -240,7 +240,7 @@ export function createServers(
 ): AgentServers {
   const apiHandler = buildManagementApiHandler(config, core);
   const deployApiHandler = buildDeployApiHandler(core);
-  const webhookRouter = buildWebhookRouter(core, config);
+  const handleWebhook = buildWebhookHandler(core, config);
   const development =
     config.uiDev === true ? { hmr: true, console: true } : false;
 
@@ -277,7 +277,7 @@ export function createServers(
         context: { headers: request.headers },
       });
       if (matched) return response;
-      return webhookRouter.handle(request);
+      return handleWebhook(request);
     },
   });
 
@@ -298,91 +298,132 @@ function notFoundResponse(): Response {
   );
 }
 
-function buildWebhookRouter(core: AgentCore, config: AgentConfig): Router {
-  const router = new Router();
-
-  router.add("POST", "/github", async (request) => {
-    const secrets = [
-      core.github.webhookSecret(),
-      config.webhookSecret ?? null,
-    ].filter((secret): secret is string => secret !== null && secret !== "");
-    if (secrets.length === 0) {
-      throw new HttpError(
-        503,
-        "WEBHOOK_NOT_CONFIGURED",
-        "Connect GitHub in the dashboard or set BUNSTATION_WEBHOOK_SECRET on the agent to accept GitHub webhooks.",
-      );
-    }
-
-    const body = await request.text();
-    const signature = request.headers.get("x-hub-signature-256");
-    if (
-      signature === null ||
-      !secrets.some((secret) => verifyGitHubSignature(secret, body, signature))
-    ) {
-      throw new HttpError(
-        401,
-        "INVALID_SIGNATURE",
-        "GitHub webhook signature did not match.",
-      );
-    }
-
-    const event = request.headers.get("x-github-event");
-    if (event !== "push") {
-      return jsonResponse({ ok: true, queued: [], ignored: true });
-    }
-
-    let payload: unknown;
+function buildWebhookHandler(
+  core: AgentCore,
+  config: AgentConfig,
+): (request: Request) => Promise<Response> {
+  return async (request) => {
+    let url: URL;
+    let segments: string[];
     try {
-      payload = JSON.parse(body) as unknown;
+      url = new URL(request.url);
+      segments = url.pathname
+        .split("/")
+        .filter((segment) => segment.length > 0)
+        .map(decodeURIComponent);
     } catch {
-      throw new HttpError(
+      return jsonResponse(
+        { error: { code: "INVALID_PATH", message: "Invalid request path" } },
         400,
-        "INVALID_JSON",
-        "Webhook body must be valid JSON.",
       );
     }
 
-    const record = asRecord(payload);
-    const ref = getString(record, "ref");
-    const after = getString(record, "after");
-    const repository = record.repository;
-    if (
-      ref === null ||
-      after === null ||
-      !isRecord(repository) ||
-      typeof repository.full_name !== "string"
-    ) {
-      throw new HttpError(
-        400,
-        "INVALID_WEBHOOK_PAYLOAD",
-        "Push payload is missing ref, after or repository.full_name.",
+    if (segments.length !== 1 || segments[0] !== "github") {
+      return notFoundResponse();
+    }
+    if (request.method !== "POST") {
+      return jsonResponse(
+        {
+          error: {
+            code: "METHOD_NOT_ALLOWED",
+            message: `${request.method} is not allowed for ${url.pathname}`,
+          },
+        },
+        405,
       );
     }
-    const fullName = repository.full_name;
 
-    if (record.deleted === true || !isCommitSha(after) || /^0+$/.test(after)) {
-      return jsonResponse({ ok: true, queued: [], ignored: true }, 202);
+    try {
+      return await handleGitHubWebhook(request, core, config);
+    } catch (error) {
+      return errorResponse(error);
     }
+  };
+}
 
-    const repoUrl = `https://github.com/${fullName}`;
-    const queued: Array<{ app: string; deploymentId: string }> = [];
-    for (const app of core.apps.list()) {
-      if (app.repoUrl !== repoUrl) continue;
-      if (ref !== `refs/heads/${app.stagingBranch}`) continue;
-      const deployment = core.queue.enqueue({
-        appId: app.id,
-        environment: "staging",
-        ref,
-        sha: after.toLowerCase(),
-        trigger: "webhook",
-      });
-      queued.push({ app: app.name, deploymentId: deployment.id });
-    }
-    return jsonResponse({ ok: true, queued }, 202);
-  });
+async function handleGitHubWebhook(
+  request: Request,
+  core: AgentCore,
+  config: AgentConfig,
+): Promise<Response> {
+  const secrets = [
+    core.github.webhookSecret(),
+    config.webhookSecret ?? null,
+  ].filter((secret): secret is string => secret !== null && secret !== "");
+  if (secrets.length === 0) {
+    throw new HttpError(
+      503,
+      "WEBHOOK_NOT_CONFIGURED",
+      "Connect GitHub in the dashboard or set BUNSTATION_WEBHOOK_SECRET on the agent to accept GitHub webhooks.",
+    );
+  }
 
-  return router;
+  const body = await request.text();
+  const signature = request.headers.get("x-hub-signature-256");
+  if (
+    signature === null ||
+    !secrets.some((secret) => verifyGitHubSignature(secret, body, signature))
+  ) {
+    throw new HttpError(
+      401,
+      "INVALID_SIGNATURE",
+      "GitHub webhook signature did not match.",
+    );
+  }
+
+  const event = request.headers.get("x-github-event");
+  if (event !== "push") {
+    return jsonResponse({ ok: true, queued: [], ignored: true });
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(body) as unknown;
+  } catch {
+    throw new HttpError(
+      400,
+      "INVALID_JSON",
+      "Webhook body must be valid JSON.",
+    );
+  }
+
+  const record = asRecord(payload);
+  const ref = getString(record, "ref");
+  const after = getString(record, "after");
+  const repository = record.repository;
+  if (
+    ref === null ||
+    after === null ||
+    !isRecord(repository) ||
+    typeof repository.full_name !== "string"
+  ) {
+    throw new HttpError(
+      400,
+      "INVALID_WEBHOOK_PAYLOAD",
+      "Push payload is missing ref, after or repository.full_name.",
+    );
+  }
+  const fullName = repository.full_name;
+
+  if (record.deleted === true || !isCommitSha(after) || /^0+$/.test(after)) {
+    return jsonResponse({ ok: true, queued: [], ignored: true }, 202);
+  }
+
+  const repoUrl = `https://github.com/${fullName}`;
+  const queued: Array<{ app: string; deploymentId: string }> = [];
+  for (const app of core.apps.list()) {
+    if (app.repoUrl !== repoUrl) continue;
+    if (ref !== `refs/heads/${app.stagingBranch}`) continue;
+    const deployment = core.queue.enqueue({
+      appId: app.id,
+      environment: "staging",
+      ref,
+      sha: after.toLowerCase(),
+      trigger: "webhook",
+    });
+    queued.push({ app: app.name, deploymentId: deployment.id });
+  }
+  return jsonResponse({ ok: true, queued }, 202);
 }
 
 function verifyGitHubSignature(

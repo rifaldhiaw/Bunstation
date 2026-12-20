@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "types": ["bun"]
   },
-  "exclude": ["spikes/aot/type-error", "apps/agent/test/fixtures/type-error"]
+  "exclude": ["apps/agent/test/fixtures/type-error"]
 }

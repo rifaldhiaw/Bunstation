@@ -1,5 +1,3 @@
-import type { SnapshotUploadResult } from "@bunstation/shared";
-
 export interface StorageClient {
   write(key: string, data: Uint8Array): Promise<unknown>;
 }
@@ -12,10 +10,6 @@ export interface StorageServiceOptions {
   secretAccessKey?: string;
   prefix?: string;
   client?: StorageClient;
-}
-
-interface BunS3Like {
-  write(key: string, data: Uint8Array): Promise<unknown>;
 }
 
 export class StorageService {
@@ -46,14 +40,13 @@ export class StorageService {
       accessKeyId.trim() !== "" &&
       secretAccessKey.trim() !== ""
     ) {
-      const client = new Bun.S3Client({
+      this.client = new Bun.S3Client({
         accessKeyId,
         secretAccessKey,
         bucket: bucket.trim(),
         region,
         ...(endpoint.trim() === "" ? {} : { endpoint }),
-      }) as unknown as BunS3Like;
-      this.client = client;
+      });
     } else {
       this.client = null;
     }
@@ -73,17 +66,9 @@ export class StorageService {
   }
 
   async put(key: string, bytes: Uint8Array): Promise<void> {
-    if (this.client === null || this.bucketName === null) {
+    if (this.client === null) {
       throw new Error("Object storage is not configured");
     }
     await this.client.write(key, bytes);
   }
-}
-
-export function uploadResult(
-  snapshotId: string,
-  bucket: string,
-  keys: string[],
-): SnapshotUploadResult {
-  return { snapshotId, bucket, keys };
 }

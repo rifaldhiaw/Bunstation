@@ -12,6 +12,27 @@ export interface Builder {
   describe(): string;
 }
 
+/** Builds as the agent user: local dev and systemd with the builder off. */
+export class LocalBuilder implements Builder {
+  prepareWorkspace(): void {}
+
+  prepareReleaseDir(): void {}
+
+  finishReleaseDir(): void {}
+
+  wrap(command: string[]): string[] {
+    return command;
+  }
+
+  env(): Record<string, string> {
+    return {};
+  }
+
+  describe(): string {
+    return "the agent user";
+  }
+}
+
 export interface SystemdBuilderOptions {
   user?: string;
   homeDir: string;

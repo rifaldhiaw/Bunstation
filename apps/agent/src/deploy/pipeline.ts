@@ -20,7 +20,7 @@ import {
   type SnapshotRestoreResult,
 } from "@bunstation/shared";
 import type { AppService } from "../services/apps.ts";
-import type { Builder } from "./builder.ts";
+import { LocalBuilder, type Builder } from "./builder.ts";
 import { resolveEntry } from "./build-config.ts";
 import { runCommand } from "../lib/command-runner.ts";
 import type {
@@ -67,6 +67,7 @@ export class DeployPipeline implements DeployRunner {
   private readonly commandTimeoutMs: number;
   private readonly releaseRetention: number;
   private readonly frontDoor: FrontDoor;
+  private readonly builder: Builder;
 
   constructor(
     private readonly deps: DeployPipelineDeps,
@@ -77,6 +78,7 @@ export class DeployPipeline implements DeployRunner {
     this.commandTimeoutMs = options.commandTimeoutMs ?? 300000;
     this.releaseRetention = options.releaseRetention ?? 5;
     this.frontDoor = options.frontDoor ?? new FrontDoor();
+    this.builder = options.builder ?? new LocalBuilder();
     if (!Number.isInteger(this.releaseRetention) || this.releaseRetention < 1) {
       throw new Error(
         `Release retention must be a positive integer: ${this.releaseRetention}`,
@@ -134,9 +136,7 @@ export class DeployPipeline implements DeployRunner {
       bunPath: this.options.bunPath,
     };
     log(`building with Bun ${buildRuntime.version} (${buildRuntime.bunPath})`);
-    if (this.options.builder) {
-      this.options.builder.prepareWorkspace(workspace, log);
-    }
+    this.builder.prepareWorkspace(workspace, log);
 
     try {
       const sourceRoot = await this.options.sourceFetcher.fetch({
@@ -167,14 +167,14 @@ export class DeployPipeline implements DeployRunner {
       const releaseDir = join(paths.releasesDir, releaseId);
       mkdirSync(releaseDir, { recursive: true });
       const artifactPath = join(releaseDir, "app.aot");
-      this.options.builder?.prepareReleaseDir(releaseDir, log);
+      this.builder.prepareReleaseDir(releaseDir, log);
 
       log("running bun compile --no-compile-runtime");
       const buildStarted = performance.now();
       let compileCode: number;
       try {
         const result = await runCommand(
-          this.wrapBuildCommand([
+          this.builder.wrap([
             buildRuntime.bunPath,
             "compile",
             "--no-compile-runtime",
@@ -205,7 +205,7 @@ export class DeployPipeline implements DeployRunner {
         rmSync(releaseDir, { recursive: true, force: true });
         throw new Error("bun compile exited 0 but wrote no artifact");
       }
-      this.options.builder?.finishReleaseDir(releaseDir, log);
+      this.builder.finishReleaseDir(releaseDir, log);
 
       const artifactBytes = statSync(artifactPath).size;
       const bunVersion = buildRuntime.version;
@@ -658,7 +658,7 @@ export class DeployPipeline implements DeployRunner {
     context.log(`running bun install${frozen ? " --frozen-lockfile" : ""}`);
 
     const result = await runCommand(
-      this.wrapBuildCommand([
+      this.builder.wrap([
         bunPath,
         "install",
         ...(frozen ? ["--frozen-lockfile"] : []),
@@ -755,10 +755,6 @@ export class DeployPipeline implements DeployRunner {
     }
   }
 
-  private wrapBuildCommand(command: string[]): string[] {
-    return this.options.builder?.wrap(command) ?? command;
-  }
-
   private buildEnv(workspace: string): Record<string, string> {
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
@@ -769,7 +765,7 @@ export class DeployPipeline implements DeployRunner {
     if (process.env.BUN_INSTALL_CACHE_DIR !== undefined) {
       env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR;
     }
-    return { ...env, ...(this.options.builder?.env() ?? {}) };
+    return { ...env, ...this.builder.env() };
   }
 }
 
