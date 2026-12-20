@@ -1,19 +1,25 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import {
-  ARTIFACT_MODES,
-  type AppWithEnvironments,
-  type ArtifactMode,
-} from "@bunstation/shared";
+import type { AppWithEnvironments } from "@bunstation/shared";
 import { api } from "../lib/api.ts";
 import { Dialog } from "../components/Dialog.tsx";
-import { errorMessage } from "../lib/format.ts";
+import { ChoiceCards } from "../components/Choice.tsx";
+import { AppFormFields, focusAppField } from "../components/AppFormFields.tsx";
+import {
+  ARTIFACT_CHOICES,
+  SHAPE_CHOICES,
+  appFormError,
+  buildUpdateInput,
+  draftFromApp,
+  isAdvancedDefault,
+  shapeFromApp,
+  validateAppForm,
+  type AppField,
+  type AppFormDraft,
+  type AppShape,
+} from "../lib/app-form.ts";
 
-const ARTIFACT_LABELS: Record<ArtifactMode, string> = {
-  source: "Source",
-  bundle: "Bundled app.js",
-  aot: "AOT program file",
-};
+const ID_PREFIX = "app-settings";
 
 interface AppSettingsSectionProps {
   app: AppWithEnvironments;
@@ -25,50 +31,75 @@ export function AppSettingsSection({
   onAppsChanged,
 }: AppSettingsSectionProps) {
   const [editOpen, setEditOpen] = useState(false);
-  const [rootDirectory, setRootDirectory] = useState("");
-  const [entry, setEntry] = useState("");
-  const [outputDirectory, setOutputDirectory] = useState("");
-  const [healthPath, setHealthPath] = useState("/");
-  const [stagingBranch, setStagingBranch] = useState("main");
-  const [artifactMode, setArtifactMode] = useState<ArtifactMode>("source");
-  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<AppFormDraft>(() => draftFromApp(app));
+  const [shape, setShape] = useState<AppShape>(() => shapeFromApp(app));
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [errors, setErrors] = useState<Partial<Record<AppField, string>>>({});
+  const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!editOpen) return;
-    setRootDirectory(app.rootDirectory ?? "");
-    setEntry(app.entry ?? "");
-    setOutputDirectory(app.outputDirectory ?? "");
-    setHealthPath(app.healthPath);
-    setStagingBranch(app.stagingBranch);
-    setArtifactMode(app.artifactMode);
-    setError(null);
+    const nextDraft = draftFromApp(app);
+    const nextShape = shapeFromApp(app);
+    setDraft(nextDraft);
+    setShape(nextShape);
+    setAdvancedOpen(!isAdvancedDefault(nextShape, nextDraft));
+    setErrors({});
+    setFormError(null);
     setBusy(false);
   }, [editOpen, app]);
+
+  function update<K extends keyof AppFormDraft>(
+    field: K,
+    value: AppFormDraft[K],
+  ): void {
+    setDraft((current) => ({ ...current, [field]: value }));
+    setErrors((current) => {
+      if (current[field as AppField] === undefined) return current;
+      const next = { ...current };
+      delete next[field as AppField];
+      return next;
+    });
+    setFormError(null);
+  }
+
+  function changeShape(next: AppShape): void {
+    setShape(next);
+    setErrors({});
+    setFormError(null);
+    setAdvancedOpen(!isAdvancedDefault(next, draft));
+  }
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
     if (busy) return;
+
+    const nextErrors = validateAppForm(draft, shape, { mode: "update" });
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      setFormError(null);
+      focusAppField(ID_PREFIX, nextErrors);
+      return;
+    }
+
+    setErrors({});
+    setFormError(null);
     setBusy(true);
-    setError(null);
     try {
-      await api.updateApp(app.id, {
-        rootDirectory:
-          rootDirectory.trim() === "" ? null : rootDirectory.trim(),
-        entry: entry.trim() === "" ? null : entry.trim(),
-        outputDirectory:
-          outputDirectory.trim() === "" ? null : outputDirectory.trim(),
-        healthPath: healthPath.trim() === "" ? "/" : healthPath.trim(),
-        stagingBranch:
-          stagingBranch.trim() === "" ? "main" : stagingBranch.trim(),
-        artifactMode,
-      });
+      await api.updateApp(app.id, buildUpdateInput(draft, shape));
       setEditOpen(false);
       await onAppsChanged();
     } catch (caught) {
-      setError(errorMessage(caught));
+      const { field, message } = appFormError(caught);
+      if (field === null) {
+        setFormError(message);
+      } else {
+        setErrors({ [field]: message });
+        focusAppField(ID_PREFIX, { [field]: message });
+      }
     } finally {
       setBusy(false);
     }
@@ -106,7 +137,7 @@ export function AppSettingsSection({
             app.entry ??
             (app.outputDirectory !== null
               ? "Served by Bunstation"
-              : "Auto-detected")
+              : "Detect after build")
           }
           mono={app.entry !== null}
         />
@@ -115,7 +146,10 @@ export function AppSettingsSection({
           value={app.outputDirectory ?? "None"}
           mono={app.outputDirectory !== null}
         />
-        <SpecItem label="Artifact" value={ARTIFACT_LABELS[app.artifactMode]} />
+        <SpecItem
+          label="Artifact"
+          value={ARTIFACT_CHOICES[app.artifactMode].title}
+        />
         <SpecItem label="Health path" value={app.healthPath} mono />
         <SpecItem label="Staging branch" value={app.stagingBranch} mono />
       </dl>
@@ -143,115 +177,28 @@ export function AppSettingsSection({
           </header>
 
           <div className="dialog-body">
-            <div className="grid grid-cols-2 gap-14 lt-640:grid-cols-1">
-              <label className="field">
-                <span className="field__label">Root directory</span>
-                <input
-                  className="field__input"
-                  value={rootDirectory}
-                  onChange={(event) => setRootDirectory(event.target.value)}
-                  placeholder="apps/api"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-                <span className="field__hint">
-                  Optional folder inside the repo to build from.
-                </span>
-              </label>
-
-              <label className="field">
-                <span className="field__label">Entry file</span>
-                <input
-                  className="field__input"
-                  value={entry}
-                  onChange={(event) => setEntry(event.target.value)}
-                  placeholder="src/index.ts"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-                <span className="field__hint">
-                  Optional. Empty detects package.json or a common entry.
-                </span>
-              </label>
-
-              <label className="field">
-                <span className="field__label">Build output</span>
-                <input
-                  className="field__input"
-                  value={outputDirectory}
-                  onChange={(event) => setOutputDirectory(event.target.value)}
-                  placeholder="dist"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-                <span className="field__hint">
-                  Optional. Folder the build writes (dist, build/client).
-                  Without an entry file, Nitro's .output or this folder is
-                  served by Bunstation.
-                </span>
-              </label>
-
-              <label className="field">
-                <span className="field__label">Health path</span>
-                <input
-                  className="field__input mono"
-                  value={healthPath}
-                  onChange={(event) => setHealthPath(event.target.value)}
-                  placeholder="/"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-                <span className="field__hint">
-                  The path that must return 2xx before a deploy goes live.
-                </span>
-              </label>
-
-              <label className="field">
-                <span className="field__label">Artifact</span>
-                <select
-                  className="field__input"
-                  value={artifactMode}
-                  onChange={(event) =>
-                    setArtifactMode(event.target.value as ArtifactMode)
-                  }
-                >
-                  {ARTIFACT_MODES.map((mode) => (
-                    <option key={mode} value={mode}>
-                      {ARTIFACT_LABELS[mode]}
-                    </option>
-                  ))}
-                </select>
-                <span className="field__hint">
-                  Source runs build output with the shared Bun (native modules,
-                  relative files). Bundle ships one app.js; AOT compiles an
-                  experimental program file.
-                </span>
-              </label>
-
-              <label className="field">
-                <span className="field__label">Staging branch</span>
-                <input
-                  className="field__input"
-                  value={stagingBranch}
-                  onChange={(event) => setStagingBranch(event.target.value)}
-                  placeholder="main"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-                <span className="field__hint">
-                  GitHub pushes to this branch deploy to staging.
-                </span>
-              </label>
-            </div>
-
-            {error ? (
+            <ChoiceCards
+              legend="App type"
+              name={`${ID_PREFIX}-shape`}
+              value={shape}
+              options={SHAPE_CHOICES}
+              onChange={changeShape}
+              disabled={busy}
+            />
+            <AppFormFields
+              idPrefix={ID_PREFIX}
+              draft={draft}
+              shape={shape}
+              errors={errors}
+              advancedOpen={advancedOpen}
+              onAdvancedOpenChange={setAdvancedOpen}
+              onChange={update}
+              showIdentity={false}
+              disabled={busy}
+            />
+            {formError !== null ? (
               <p className="form-error" role="alert">
-                {error}
+                {formError}
               </p>
             ) : null}
           </div>
@@ -287,7 +234,7 @@ function SpecItem({
   return (
     <div>
       <dt>{label}</dt>
-      <dd className={mono ? "mono" : "text-ink-2"}>{value}</dd>
+      <dd className={mono ? "mono" : undefined}>{value}</dd>
     </div>
   );
 }

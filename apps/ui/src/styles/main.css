@@ -35,6 +35,8 @@
 @import "./components/sheet.css" layer(components);
 @import "./components/surfaces.css" layer(components);
 @import "./components/forms.css" layer(components);
+@import "./components/choices.css" layer(components);
+@import "./components/disclosure.css" layer(components);
 @import "./components/error-banner.css" layer(components);
 @import "./components/environments.css" layer(components);
 @import "./components/status.css" layer(components);

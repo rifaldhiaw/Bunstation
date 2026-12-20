@@ -206,6 +206,7 @@ export function App() {
 
       <NewAppDialog
         open={newAppOpen}
+        takenNames={new Set((apps ?? []).map((app) => app.name))}
         onClose={() => setNewAppOpen(false)}
         onCreated={handleCreated}
       />

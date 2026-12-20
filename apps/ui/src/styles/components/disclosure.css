@@ -1,0 +1,53 @@
+/* Collapsible advanced settings */
+
+.disclosure {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+}
+
+.disclosure__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 11px 14px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.disclosure__summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure__label {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.disclosure__label::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: 6px;
+  color: var(--ink-3);
+  transition: transform 120ms ease;
+}
+
+.disclosure[open] .disclosure__label::before {
+  transform: rotate(90deg);
+}
+
+.disclosure__detail {
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.disclosure__body {
+  padding: 4px 14px 14px;
+  border-top: 1px solid var(--line);
+}

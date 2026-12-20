@@ -1,0 +1,138 @@
+/* Choice cards and pills */
+
+.choices,
+.choice-pills {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices legend,
+.choice-pills legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.choices__grid {
+  display: grid;
+  gap: 10px;
+}
+
+.choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--white);
+  cursor: pointer;
+  transition:
+    border-color 130ms ease,
+    background-color 130ms ease;
+}
+
+.choice:hover {
+  border-color: var(--ink-3);
+}
+
+.choice[data-selected="true"] {
+  border-color: var(--signal-fill);
+  background: var(--signal-soft);
+}
+
+.choice__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.choice:has(.choice__input:focus-visible),
+.choice-pill:has(.choice__input:focus-visible) {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+
+.choice__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.choice__title {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.choice__badge {
+  padding: 2px 7px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.choice[data-selected="true"] .choice__badge {
+  border-color: rgba(255, 90, 42, 0.45);
+  background: var(--white);
+  color: var(--signal-deep);
+}
+
+.choice__note {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.choice-pills__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.choice-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 130ms ease,
+    background-color 130ms ease,
+    color 130ms ease;
+}
+
+.choice-pill:hover {
+  border-color: var(--ink-3);
+}
+
+.choice-pill[data-selected="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--cream);
+}
+
+.choice-pill[data-selected="true"] .choice__badge {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--cream);
+}

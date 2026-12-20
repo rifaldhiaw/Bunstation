@@ -286,7 +286,12 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   a reusable component or a state utilities cannot express. All network calls
   in `apps/ui/src/lib/api.ts`. Use existing views/classes (`loading-note`,
   `empty-note`, `ErrorBanner`, `form-error`, `env-saved`); add station views
-  in `apps/ui/src/App.tsx`/`apps/ui/src/components/TopBar.tsx`. Follow
+  in `apps/ui/src/App.tsx`/`apps/ui/src/components/TopBar.tsx`.
+  `lib/app-form.ts` holds the app draft, shape and artifact choices,
+  validation, API error mapping and plan summary shared by
+  `setup/NewAppDialog.tsx` (a two-step dialog: name/repo, then app type)
+  and `sections/AppSettingsSection.tsx`; `components/AppFormFields.tsx`,
+  `Choice.tsx` and `Disclosure.tsx` render them. Follow
   `apps/ui/DESIGN.md` (paper/ink/tangerine, one bold env pair, quiet tables;
   dark only logs/revealed tokens).
 - Adding an API route: add the entry to `ManagementRoutes`/`DeployRoutes` in

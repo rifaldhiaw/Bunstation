@@ -13,6 +13,9 @@
   .tabbar__link,
   .setup-step__toggle,
   .setup-step__chevron,
+  .choice,
+  .choice-pill,
+  .disclosure__label::before,
   .meter__fill {
     transition: none;
   }

@@ -229,6 +229,16 @@ export function AppView({
 
       {tab === "overview" ? (
         <div className="min-w-0" role="region" aria-label="Overview">
+          {deployments !== null &&
+          deployments.length === 0 &&
+          (versions?.length ?? 0) === 0 ? (
+            <p className="notice mt-22">
+              No deploys yet. Push to{" "}
+              <span className="mono">{app.stagingBranch}</span> (or deploy
+              above) and Bunstation builds it on staging. When it looks right,
+              promote that release here.
+            </p>
+          ) : null}
           <section
             className="env-section mt-26"
             aria-labelledby="env-section-title"
@@ -310,6 +320,13 @@ export function AppView({
                 />
               ) : null}
             </div>
+
+            {versions !== null && promoteCandidate === null ? (
+              <p className="notice mt-14">
+                Promote turns on once a release is live on staging and
+                production is not already running it.
+              </p>
+            ) : null}
 
             {deployOpen && stagingEnvironment ? (
               <DeployForm

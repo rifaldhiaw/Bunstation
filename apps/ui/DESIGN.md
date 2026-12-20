@@ -95,10 +95,16 @@ routes under the app's hash. Error banners stay above the active panel.
 
 Dialogs are native `<dialog>` elements with a blurred backdrop and one
 scroll region: the dialog clips its overflow and the body scrolls. The
-**Add an app** dialog is wide (`860px`) and lays its six fields out in
-two columns on wide screens (name and repo first, then root and entry,
-then health path and staging branch), so it fits without scrolling; on
-narrow screens it becomes one column and only the body scrolls. Confirm
+**Add an app** dialog is wide (`860px`) and two steps: name and repo
+first, then **App type** cards (Static site, Bun server, Nitro, Detect it)
+with only that shape's fields, its presets, and an **Artifact** pill
+(Source recommended, Bundle, AOT experimental) for Bun servers and Nitro.
+Root, entry, build output, health path and staging branch sit in one
+**Advanced settings** disclosure with a defaults summary line, and a quiet
+notice under the fields says what will happen next — the same plan
+summary the agent follows. Errors show under their field and the first
+invalid field is focused. App settings reuses the same shape cards,
+fields, disclosure and notice, so editing looks like adding. Confirm
 dialogs (promote, delete, disconnect) stay `560px`.
 
 ## Tokens
@@ -196,8 +202,10 @@ needed. Utilities are hand-written, no dependencies:
   `utilities.css`; desktop is the default, as before.
 - **Components:** buttons, fields, cards (`card`, `list-card`, `list-row`),
   fact grids (`facts`, `facts-plate`), notices (`notice`, `notice--warn`),
-  action rows (`actions`), tables, dialogs, tabs, lamps, environment strips
-  and the setup guide keep their own classes.
+  action rows (`actions`), choice cards and pills (`choices`, `choice`,
+  `choice-pills`), the advanced disclosure (`disclosure`), tables, dialogs,
+  tabs, lamps, environment strips and the setup guide keep their own
+  classes.
 
 A new view should compose those utilities and components in TSX and add no
 new CSS. Add a component class only when a pattern is reused across views or
