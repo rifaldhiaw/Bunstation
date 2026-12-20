@@ -540,6 +540,12 @@ open http://127.0.0.1:7777/</code></pre>
                   Separate <code>DATA_DIR</code> per environment, so staging
                   never touches production's SQLite files.
                 </li>
+                <li>
+                  Optional artifact per app: keep the default source release
+                  with the shared Bun runtime, bundle into one
+                  <code>app.js</code>, or compile an experimental AOT program
+                  file.
+                </li>
                 <li>Live deploy logs over SSE while a deploy runs.</li>
                 <li>
                   VPS health in the dashboard: CPU, memory, disk and per-app RAM

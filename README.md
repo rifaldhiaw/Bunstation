@@ -198,6 +198,15 @@ your code and `Bun.serve` routes with `{ dir }` work as they do under
 `index.html` fallback for paths without a file extension (and passed to the app
 as `PUBLIC_DIR` when it does have an entry).
 
+In App settings, **Artifact** picks how a server release is produced: Source
+(default) runs the build tree with the shared Bun runtime as above; Bundle
+pre-bundles the entry (with `[serve.static]` plugins) into one `app.js` plus any
+HTML assets and runs it from the release directory; AOT compiles an
+experimental program file with `Bun.build` (`compile: { aot: true, runtime:
+false }`) that embeds `public/` and runs with `bun --aot-program-file`. Use
+Source when an app needs native modules, dynamic requires, or files beside its
+code; Bundle and AOT ship a smaller release. Static sites ignore this setting.
+
 Production is blue-green: the old colour keeps serving the same database while
 the new colour starts and migrates, and rollback runs an older release against
 the current schema. Migrations must be expand/contract:

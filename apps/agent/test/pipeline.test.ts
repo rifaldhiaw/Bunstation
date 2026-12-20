@@ -204,7 +204,7 @@ async function deployRelease(harness: Harness, sha: string): Promise<string> {
   });
   expect(await harness.queue.processNext()).toBe(true);
   const live = harness.queue.getDeployment(deployment.id);
-  expect(live?.status).toBe("live");
+  expect(live?.status, live?.error ?? undefined).toBe("live");
   if (!live?.releaseId) throw new Error("Expected a release");
   return live.releaseId;
 }
@@ -445,6 +445,141 @@ describe("DeployPipeline", () => {
     }
   });
 
+  test("bundles an app into one app.js when artifactMode is bundle", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      harness.apps.update(appId, { artifactMode: "bundle" });
+      const deployment = harness.queue.enqueue({
+        appId,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: PACKAGED_SHA,
+        trigger: "api",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live, live?.error ?? undefined).toMatchObject({
+        status: "live",
+        error: null,
+      });
+      const release = harness.releases.get(live!.releaseId!)!;
+      const releaseDir = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "releases",
+        release.id,
+      );
+      expect(release.artifactPath).toBe(join(releaseDir, "app.js"));
+      expect(existsSync(join(releaseDir, "app.js"))).toBe(true);
+      expect(existsSync(join(releaseDir, "app"))).toBe(false);
+      const manifest = JSON.parse(
+        readFileSync(join(releaseDir, "manifest.json"), "utf8"),
+      ) as { entry: string | null; artifact: string; artifactMode: string };
+      expect(manifest).toMatchObject({
+        entry: "server.ts",
+        artifact: "bundle",
+        artifactMode: "bundle",
+      });
+      const environment = harness.apps.findEnvironment(appId, "staging")!;
+      const payload = (await (
+        await fetch(`http://127.0.0.1:${environment.port}/`)
+      ).json()) as {
+        dir: string;
+        publicDir: string | null;
+        appEnv: string | null;
+      };
+      expect(payload).toEqual({
+        dir: releaseDir,
+        publicDir: null,
+        appEnv: "staging",
+      });
+      const logs = harness.logs.list(deployment.id).join("\n");
+      expect(logs).toContain("bundling app.js with Bun.build");
+      expect(logs).not.toContain("installing production dependencies");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("applies bunfig plugins and HTML imports in bundle mode", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      harness.apps.update(appId, { artifactMode: "bundle" });
+      await deployRelease(harness, PLUGIN_SHA);
+      const environment = harness.apps.findEnvironment(appId, "staging")!;
+      const page = await fetch(`http://127.0.0.1:${environment.port}/`);
+      expect(page.status).toBe(200);
+      const href = (await page.text()).match(/href="([^"]*\.css[^"]*)"/)?.[1];
+      if (href === undefined) throw new Error("Expected a stylesheet link");
+      const css = await fetch(
+        new URL(href, `http://127.0.0.1:${environment.port}/`),
+      );
+      expect(css.status).toBe(200);
+      const text = await css.text();
+      expect(text).toContain("plugin-ran");
+      expect(text).not.toContain("@plugin-marker");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("compiles an AOT program file when artifactMode is aot", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      harness.apps.update(appId, { artifactMode: "aot" });
+      const deployment = harness.queue.enqueue({
+        appId,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: PLUGIN_SHA,
+        trigger: "api",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live, live?.error ?? undefined).toMatchObject({
+        status: "live",
+        error: null,
+      });
+      const release = harness.releases.get(live!.releaseId!)!;
+      const releaseDir = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "releases",
+        release.id,
+      );
+      expect(release.artifactPath).toBe(join(releaseDir, "app.aot"));
+      const manifest = JSON.parse(
+        readFileSync(join(releaseDir, "manifest.json"), "utf8"),
+      ) as { entry: string | null; artifact: string; artifactMode: string };
+      expect(manifest).toMatchObject({
+        entry: "src/server.ts",
+        artifact: "app.aot",
+        artifactMode: "aot",
+      });
+      const environment = harness.apps.findEnvironment(appId, "staging")!;
+      const page = await fetch(`http://127.0.0.1:${environment.port}/`);
+      expect(page.status).toBe(200);
+      const href = (await page.text()).match(/href="([^"]*\.css[^"]*)"/)?.[1];
+      if (href === undefined) throw new Error("Expected a stylesheet link");
+      const css = await fetch(
+        new URL(href, `http://127.0.0.1:${environment.port}/`),
+      );
+      expect(css.status).toBe(200);
+      const text = await css.text();
+      expect(text).toContain("plugin-ran");
+      const logs = harness.logs.list(deployment.id).join("\n");
+      expect(logs).toContain("compiling app.aot with Bun.build (AOT)");
+      expect(logs).toContain("using bunfig plugin: ./transform-plugin.ts");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
   test("detects a Nitro build and runs its server with its .output public folder", async () => {
     const harness = createHarness(new ByShaSourceFetcher());
     try {
@@ -564,8 +699,10 @@ describe("DeployPipeline", () => {
       const page = await fetch(`http://127.0.0.1:${environment.port}/`);
       expect(page.status).toBe(200);
       const href = (await page.text()).match(/href="([^"]*\.css[^"]*)"/)?.[1];
-      expect(href).toBeDefined();
-      const css = await fetch(`http://127.0.0.1:${environment.port}${href}`);
+      if (href === undefined) throw new Error("Expected a stylesheet link");
+      const css = await fetch(
+        new URL(href, `http://127.0.0.1:${environment.port}/`),
+      );
       expect(css.status).toBe(200);
       const text = await css.text();
       expect(text).toContain("plugin-ran");
@@ -972,8 +1109,10 @@ describe("DeployPipeline", () => {
       outputDirectory: "dist",
     });
     try {
+      const appId = harness.apps.findByName("hello")!.id;
+      harness.apps.update(appId, { artifactMode: "aot" });
       const deployment = harness.queue.enqueue({
-        appId: harness.apps.findByName("hello")!.id,
+        appId,
         environment: "staging",
         ref: "refs/heads/main",
         sha: STATIC_SHA,
@@ -996,11 +1135,13 @@ describe("DeployPipeline", () => {
         entry: string | null;
         outputDirectory: string | null;
         artifact: string | null;
+        artifactMode: string;
       };
       expect(manifest).toMatchObject({
         entry: null,
         outputDirectory: "dist",
         artifact: "public",
+        artifactMode: "source",
       });
 
       const environment = harness.apps.findEnvironment(

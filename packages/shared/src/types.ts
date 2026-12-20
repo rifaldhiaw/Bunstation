@@ -9,6 +9,18 @@ export function isEnvironmentName(value: unknown): value is EnvironmentName {
   return value === "staging" || value === "production";
 }
 
+export type ArtifactMode = "source" | "bundle" | "aot";
+
+export const ARTIFACT_MODES: readonly ArtifactMode[] = [
+  "source",
+  "bundle",
+  "aot",
+];
+
+export function isArtifactMode(value: unknown): value is ArtifactMode {
+  return value === "source" || value === "bundle" || value === "aot";
+}
+
 export interface App {
   id: string;
   name: string;
@@ -18,6 +30,7 @@ export interface App {
   outputDirectory: string | null;
   healthPath: string;
   stagingBranch: string;
+  artifactMode: ArtifactMode;
   createdAt: string;
 }
 
@@ -308,6 +321,7 @@ export interface CreateAppInput {
   outputDirectory?: string | null;
   healthPath?: string;
   stagingBranch?: string;
+  artifactMode?: ArtifactMode;
 }
 
 export interface UpdateAppInput {
@@ -316,6 +330,7 @@ export interface UpdateAppInput {
   outputDirectory?: string | null;
   healthPath?: string;
   stagingBranch?: string;
+  artifactMode?: ArtifactMode;
 }
 
 export interface CreateDeployTokenInput {

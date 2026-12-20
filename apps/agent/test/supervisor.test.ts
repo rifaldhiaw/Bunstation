@@ -36,6 +36,7 @@ describe("LocalSupervisor", () => {
       outputDirectory: null,
       healthPath: "/",
       stagingBranch: "main",
+      artifactMode: "source",
       createdAt,
     };
     const environment: Environment = {
@@ -73,6 +74,7 @@ describe("LocalSupervisor", () => {
           bunPath: process.execPath,
           bunfigPath: null,
           publicDir: null,
+          workingDir: join(dir, "data"),
         },
         { log: () => {}, signal: new AbortController().signal },
       );

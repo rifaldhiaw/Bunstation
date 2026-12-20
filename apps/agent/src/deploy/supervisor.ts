@@ -25,6 +25,8 @@ export interface RunSpec {
   bunfigPath: string | null;
   /** Build output the app may serve itself (outputDirectory or Nitro public). */
   publicDir: string | null;
+  /** Process working directory: DATA_DIR, or the release dir for bundles. */
+  workingDir: string;
 }
 
 /** Runs a release with the shared Bun runtime; older releases are AOT files. */
@@ -87,7 +89,7 @@ export class LocalSupervisor implements Supervisor {
 
     const proc = Bun.spawn({
       cmd: appCommand(spec),
-      cwd: spec.dataDir,
+      cwd: spec.workingDir,
       env: buildAppEnv(spec),
       stdout: "pipe",
       stderr: "pipe",

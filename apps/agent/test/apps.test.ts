@@ -33,6 +33,7 @@ describe("AppService", () => {
       name: "api",
       repoUrl: "https://github.com/acme/api",
       rootDirectory: "apps/api",
+      artifactMode: "source",
       entry: null,
       outputDirectory: null,
       healthPath: "/",
@@ -79,6 +80,7 @@ describe("AppService", () => {
       entry: null,
       healthPath: "/health",
       stagingBranch: "develop",
+      artifactMode: "bundle",
     });
     expect(updated).toMatchObject({
       outputDirectory: "build/client",
@@ -86,10 +88,12 @@ describe("AppService", () => {
       rootDirectory: "apps/api",
       healthPath: "/health",
       stagingBranch: "develop",
+      artifactMode: "bundle",
     });
     const partial = apps.update(app.id, { rootDirectory: null });
     expect(partial.rootDirectory).toBeNull();
     expect(partial.outputDirectory).toBe("build/client");
+    expect(partial.artifactMode).toBe("bundle");
     expectHttpError(() => apps.update("missing", {}), 404, "APP_NOT_FOUND");
     expectHttpError(
       () => apps.update(app.id, { outputDirectory: "/dist" }),
@@ -101,6 +105,11 @@ describe("AppService", () => {
       400,
       "INVALID_ENTRY",
     );
+    expectHttpError(
+      () => apps.update(app.id, { artifactMode: "native" }),
+      400,
+      "INVALID_ARTIFACT_MODE",
+    );
 
     const invalid: Array<[Record<string, string>, number, string]> = [
       [{ name: "API" }, 400, "INVALID_APP_NAME"],
@@ -111,6 +120,7 @@ describe("AppService", () => {
       [{ stagingBranch: "feat branch" }, 400, "INVALID_STAGING_BRANCH"],
       [{ outputDirectory: "dist/../api" }, 400, "INVALID_OUTPUT_DIRECTORY"],
       [{ healthPath: "health" }, 400, "INVALID_HEALTH_PATH"],
+      [{ artifactMode: "native" }, 400, "INVALID_ARTIFACT_MODE"],
     ];
     for (const [input, status, code] of invalid) {
       expectHttpError(
@@ -179,9 +189,11 @@ describe("AppService", () => {
         ).map((column) => column.name);
         expect(columns).not.toContain("tag_pattern");
         expect(columns).toContain("output_directory");
+        expect(columns).toContain("artifact_mode");
         const migratedApps = new AppService(migrated);
         expect(migratedApps.list().map((app) => app.name)).toEqual(["old"]);
         expect(migratedApps.findById("old-app")?.outputDirectory).toBeNull();
+        expect(migratedApps.findById("old-app")?.artifactMode).toBe("source");
         expect(migratedApps.create(baseInput).name).toBe("api");
       } finally {
         migrated.close();

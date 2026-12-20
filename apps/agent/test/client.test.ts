@@ -85,10 +85,14 @@ describe("dashboard api client", () => {
         name: "ui-client-app",
         repoUrl: "https://github.com/acme/ui-client",
       });
-      expect(
-        (await api.updateApp(app.id, { outputDirectory: "dist" })).app
-          .outputDirectory,
-      ).toBe("dist");
+      const updatedApp = await api.updateApp(app.id, {
+        outputDirectory: "dist",
+        artifactMode: "bundle",
+      });
+      expect(updatedApp.app).toMatchObject({
+        outputDirectory: "dist",
+        artifactMode: "bundle",
+      });
       expect(
         await expectApiError(() =>
           api.createApp({

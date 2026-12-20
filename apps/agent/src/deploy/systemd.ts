@@ -370,7 +370,7 @@ After=network.target
 [Service]
 User=${user}
 Group=${user}
-WorkingDirectory=${quoteExecArg(spec.dataDir)}
+WorkingDirectory=${quoteExecArg(spec.workingDir)}
 EnvironmentFile=${quoteExecArg(envFile)}
 ExecStart=${appCommand(spec).map(quoteExecArg).join(" ")}
 Restart=always

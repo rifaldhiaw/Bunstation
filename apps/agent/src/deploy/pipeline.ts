@@ -10,7 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   formatBytes,
   type App,
@@ -24,6 +24,7 @@ import {
   type SnapshotRestoreResult,
 } from "@bunstation/shared";
 import type { AppService } from "../services/apps.ts";
+import { ARTIFACT_SCRIPT_SOURCE } from "./artifact-script.ts";
 import { LocalBuilder, type Builder } from "./builder.ts";
 import { resolveReleasePlan } from "./build-config.ts";
 import { runCommand } from "../lib/command-runner.ts";
@@ -201,7 +202,7 @@ export class DeployPipeline implements DeployRunner {
         log(
           "static site: served by the agent from public/, no process to start",
         );
-      } else {
+      } else if (app.artifactMode === "source") {
         const appDir = join(releaseDir, "app");
         this.builder.prepareReleaseDir(releaseDir, log);
         try {
@@ -227,6 +228,49 @@ export class DeployPipeline implements DeployRunner {
         }
         this.builder.finishReleaseDir(releaseDir, log);
         artifactPath = join(appDir, plan.entry);
+      } else {
+        this.builder.prepareReleaseDir(releaseDir, log);
+        try {
+          artifactPath =
+            app.artifactMode === "aot"
+              ? join(releaseDir, "app.aot")
+              : join(
+                  releaseDir,
+                  plan.entry.endsWith(".html") ? "app.html" : "app.js",
+                );
+          log(
+            app.artifactMode === "aot"
+              ? "compiling app.aot with Bun.build (AOT)"
+              : "bundling app.js with Bun.build",
+          );
+          await this.buildArtifact({
+            mode: app.artifactMode,
+            buildRoot,
+            workspace,
+            context,
+            bunPath: buildRuntime.bunPath,
+            entry: plan.entry,
+            releaseDir,
+            outfile: artifactPath,
+            outputDirectory: plan.outputDirectory,
+            log,
+          });
+          if (plan.outputDirectory !== null) {
+            this.copyOutput(buildRoot, releaseDir, plan.outputDirectory, log);
+          } else if (
+            app.artifactMode === "bundle" &&
+            isDirectory(join(buildRoot, "public"))
+          ) {
+            cpSync(join(buildRoot, "public"), join(releaseDir, "public"), {
+              recursive: true,
+            });
+            log("copied public/ into the release");
+          }
+        } catch (error) {
+          rmSync(releaseDir, { recursive: true, force: true });
+          throw error;
+        }
+        this.builder.finishReleaseDir(releaseDir, log);
       }
       const buildMs = Math.round(performance.now() - buildStarted);
       const artifactBytes = directoryBytes(releaseDir);
@@ -245,7 +289,15 @@ export class DeployPipeline implements DeployRunner {
             bunVersion,
             entry: plan.kind === "static" ? null : plan.entry,
             outputDirectory: app.outputDirectory,
-            artifact: plan.kind === "static" ? "public" : "entry",
+            artifact:
+              plan.kind === "static"
+                ? "public"
+                : app.artifactMode === "source"
+                  ? "entry"
+                  : app.artifactMode === "bundle"
+                    ? "bundle"
+                    : "app.aot",
+            artifactMode: plan.kind === "static" ? "source" : app.artifactMode,
             artifactBytes,
             buildMs,
             createdAt,
@@ -778,12 +830,18 @@ export class DeployPipeline implements DeployRunner {
   ): RunSpec {
     const releaseDir = join(paths.releasesDir, release.id);
     const bunfigPath = join(releaseDir, "app", "bunfig.toml");
+    const dataDir = envDataDir(paths, environment.name);
+    // A bundled app.js serves its HTML assets relative to the bundle, so it
+    // runs from the release dir; source and AOT releases run from DATA_DIR.
+    const bundled =
+      !release.artifactPath.endsWith(".aot") &&
+      dirname(release.artifactPath) === releaseDir;
     return {
       app,
       environment,
       release,
       port: overrides.port ?? environment.port,
-      dataDir: envDataDir(paths, environment.name),
+      dataDir,
       envDir: paths.envDir,
       bunPath:
         this.options.runtimes?.bunPathForVersion(release.bunVersion) ??
@@ -792,6 +850,7 @@ export class DeployPipeline implements DeployRunner {
       slot: overrides.slot,
       bunfigPath: existsSync(bunfigPath) ? bunfigPath : null,
       publicDir: serverPublicDir(releaseDir),
+      workingDir: bundled ? releaseDir : dataDir,
     };
   }
 
@@ -1077,6 +1136,72 @@ export class DeployPipeline implements DeployRunner {
     }
   }
 
+  private async buildArtifact(options: {
+    mode: "bundle" | "aot";
+    buildRoot: string;
+    workspace: string;
+    context: DeployContext;
+    bunPath: string;
+    entry: string;
+    releaseDir: string;
+    outfile: string;
+    outputDirectory: string | null;
+    log: (line: string) => void;
+  }): Promise<void> {
+    const script = join(options.workspace, "bunstation-artifact.ts");
+    writeFileSync(script, ARTIFACT_SCRIPT_SOURCE);
+    let assets =
+      options.mode === "aot" &&
+      options.outputDirectory === null &&
+      isDirectory(join(options.buildRoot, "public"))
+        ? ["public"]
+        : [];
+    if (assets.length > 0) {
+      options.log(`embedding app assets: ${assets.join(", ")}`);
+    }
+    const label = options.mode === "aot" ? "bun compile" : "bun build";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const warned = new Set<string>();
+      const result = await runCommand(
+        this.builder.wrap([
+          options.bunPath,
+          script,
+          options.mode,
+          options.entry,
+          options.releaseDir,
+          options.outfile,
+          ...assets,
+        ]),
+        {
+          cwd: options.buildRoot,
+          env: this.buildEnv(options.workspace),
+          signal: options.context.signal,
+          timeoutMs: this.commandTimeoutMs,
+          log: (line) => {
+            options.log(line);
+            for (const asset of assetWarningPaths(line)) warned.add(asset);
+          },
+        },
+      );
+      if (result.code !== 0) {
+        throw new Error(`${label} failed with exit code ${result.code}`);
+      }
+      if (!existsSync(options.outfile)) {
+        throw new Error(`${label} exited 0 but wrote no artifact`);
+      }
+      if (options.mode !== "aot") return;
+      const extra = [...warned].filter(
+        (asset) =>
+          !assets.includes(asset) &&
+          isInsideDirectory(options.buildRoot, asset) &&
+          existsSync(join(options.buildRoot, asset)),
+      );
+      if (extra.length === 0) return;
+      assets = [...assets, ...extra];
+      options.log(`embedding app assets: ${assets.join(", ")}`);
+    }
+  }
+
   private async installProductionDependencies(
     appDir: string,
     workspace: string,
@@ -1320,6 +1445,27 @@ async function fetchWithTimeout(
 
 function checkAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new Error("Deploy aborted");
+}
+
+// AOT compiles warn "This reads ..., but the executable has no file at that
+// path. Embed it with --asset <path>" for files an app reads from its own tree
+// (import.meta.dir in a compiled program is /$bunfs). Embed them so `bun run
+// start` and the compiled release see the same files.
+function assetWarningPaths(line: string): string[] {
+  const paths: string[] = [];
+  for (const match of line.matchAll(
+    /Embed (?:it |the folder )?with --asset (\S+)/g,
+  )) {
+    const path = match[1];
+    if (path !== undefined) paths.push(path.replace(/[,;]+$/, ""));
+  }
+  return paths;
+}
+
+function isInsideDirectory(root: string, candidate: string): boolean {
+  const base = resolve(root);
+  const prefix = base.endsWith(sep) ? base : `${base}${sep}`;
+  return resolve(base, candidate).startsWith(prefix);
 }
 
 function describeSnapshot(snapshot: SnapshotInfo): string {

@@ -14,8 +14,8 @@ All v1 items are built; there is no open tracker.
   services (`apps`, `env-vars`, `deploy-tokens`, `releases`, `logs`,
   `runtime-logs`, `runtimes`, `snapshots`, `backups`, `schedules`,
   `notifications`, `storage`, `system-health`, `deploy-queue`). `deploy/` has
-  the pipeline/runtime (`pipeline`, `builder`,
-  `build-config`, `frontdoor`, `static-files`, `source`, `supervisor`,
+  the pipeline/runtime (`pipeline`, `builder`, `build-config`,
+  `artifact-script`, `frontdoor`, `static-files`, `source`, `supervisor`,
   `systemd`).
   `integrations/` has `cloudflare`, `cloudflared`, `github`.
 - `apps/agent/test/`: `bun:test` suites with fake fetch/run/scheduler/systemd;
@@ -93,17 +93,25 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   `.output/server/index.mjs|js` (Nitro) → server; else `outputDirectory` →
   static site; else package/default entry → server. A static site's build
   output is copied to `releases/<id>/public` (`artifactPath` is that folder,
-  manifest `artifact: "public"`) and the agent's `FrontDoor` serves it
-  (`static-files.ts`, health-checked on a temporary listener before switching,
-  no child process or unit). A server release moves the build tree to
-  `releases/<id>/app`, drops dev deps and runs `bun install --production`
-  (frozen when `bun.lock` exists) there, copies `outputDirectory` to
-  `releases/<id>/public` when set; manifest `artifact: "entry"` and
-  `artifactPath` is the entry file. Manifest + release row → activate → health
-  check → rollback → prune releases. Logs stored (last 2000) and streamed over
-  SSE (`deployments/:id/logs/stream`, `Last-Event-ID` resume, ends on
-  terminal). One active deploy per app-env; newer queued supersedes;
-  `recoverInterrupted` fails interrupted deploys.
+  manifest `artifact: "public"`, `artifactMode: "source"`) and the agent's
+  `FrontDoor` serves it (`static-files.ts`, health-checked on a temporary
+  listener before switching, no child process or unit). A server release
+  follows the app's `artifactMode` (default `source`): `source` moves the build
+  tree to `releases/<id>/app`, drops dev deps and runs `bun install
+--production` (frozen when `bun.lock` exists) there, copies `outputDirectory`
+  to `releases/<id>/public` when set; manifest `artifact: "entry"` and
+  `artifactPath` is the entry file. `bundle` runs `artifact-script.ts` with
+  `Bun.build` (minify, `app-[name].[ext]`, `[serve.static]` plugins from
+  bunfig) and renames the entry output to `releases/<id>/app.js` (`app.html`
+  for an HTML entry), copying `public/` or `outputDirectory` to
+  `releases/<id>/public` (`artifact: "bundle"`). `aot` runs the same script
+  with `compile: { aot: true, runtime: false, assets }`, embeds `public/` plus
+  files the compiler warns are read (retrying once) and writes
+  `releases/<id>/app.aot` (`artifact: "app.aot"`). Manifest + release row →
+  activate → health check → rollback → prune releases. Logs stored (last 2000)
+  and streamed over SSE (`deployments/:id/logs/stream`, `Last-Event-ID`
+  resume, ends on terminal). One active deploy per app-env; newer queued
+  supersedes; `recoverInterrupted` fails interrupted deploys.
 - **Runtime logs:** `RuntimeLogService` keeps the last 500 stdout/stderr lines
   per app + environment in memory (production keyed by blue/green slot) and
   streams them over SSE at `GET /apps/:appId/environments/:env/logs/stream`
@@ -118,12 +126,17 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   env. An app may set `outputDirectory` (e.g. `dist`, `build/client`): after
   the build that folder is copied to `releases/<id>/public`, passed to the app
   as `PUBLIC_DIR`, and the release dir stays read-only to the app. Server apps
-  run from `releases/<id>/app` with the shared Bun runtime (`appCommand` in
-  `supervisor.ts`: `bun --smol [--config=<release>/app/bunfig.toml] <entry>`,
-  legacy `.aot` releases with `--aot-program-file`; `--smol` keeps each app's
-  memory floor low), as the unprivileged app user,
-  cwd `DATA_DIR`; `PUBLIC_DIR` is `releases/<id>/public` or
-  `releases/<id>/app/.output/public` when present. Without an explicit `entry`,
+  run with the shared Bun runtime (`appCommand` in `supervisor.ts`:
+  `bun --smol [--config=<release>/app/bunfig.toml] <entry>`, legacy `.aot`
+  releases with `--aot-program-file`; `--smol` keeps each app's memory floor
+  low), as the unprivileged app user. `App.artifactMode` (`source` default,
+  `bundle`, `aot`; validated in `AppService`, `INVALID_ARTIFACT_MODE`, column
+  `apps.artifact_mode` added with `ensureColumn`) picks the release layout:
+  `source` runs from `releases/<id>/app` with cwd `DATA_DIR`; `bundle` runs
+  `releases/<id>/app.js` with cwd at the release dir (its HTML manifest paths
+  resolve from there); `aot` runs `releases/<id>/app.aot` with cwd `DATA_DIR`.
+  `PUBLIC_DIR` is `releases/<id>/public` or `releases/<id>/app/.output/public`
+  when present. Without an explicit `entry`,
   a build that writes `.output/server/index.mjs|js` (Nitro) runs that entry; an
   `outputDirectory` otherwise is a static site served by the agent's front door
   directly from `releases/<id>/public` (no process, `index.html` fallback for

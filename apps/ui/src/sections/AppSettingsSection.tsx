@@ -1,9 +1,19 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import type { AppWithEnvironments } from "@bunstation/shared";
+import {
+  ARTIFACT_MODES,
+  type AppWithEnvironments,
+  type ArtifactMode,
+} from "@bunstation/shared";
 import { api } from "../lib/api.ts";
 import { Dialog } from "../components/Dialog.tsx";
 import { errorMessage } from "../lib/format.ts";
+
+const ARTIFACT_LABELS: Record<ArtifactMode, string> = {
+  source: "Source",
+  bundle: "Bundled app.js",
+  aot: "AOT program file",
+};
 
 interface AppSettingsSectionProps {
   app: AppWithEnvironments;
@@ -20,6 +30,7 @@ export function AppSettingsSection({
   const [outputDirectory, setOutputDirectory] = useState("");
   const [healthPath, setHealthPath] = useState("/");
   const [stagingBranch, setStagingBranch] = useState("main");
+  const [artifactMode, setArtifactMode] = useState<ArtifactMode>("source");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -30,6 +41,7 @@ export function AppSettingsSection({
     setOutputDirectory(app.outputDirectory ?? "");
     setHealthPath(app.healthPath);
     setStagingBranch(app.stagingBranch);
+    setArtifactMode(app.artifactMode);
     setError(null);
     setBusy(false);
   }, [editOpen, app]);
@@ -51,6 +63,7 @@ export function AppSettingsSection({
         healthPath: healthPath.trim() === "" ? "/" : healthPath.trim(),
         stagingBranch:
           stagingBranch.trim() === "" ? "main" : stagingBranch.trim(),
+        artifactMode,
       });
       setEditOpen(false);
       await onAppsChanged();
@@ -81,7 +94,7 @@ export function AppSettingsSection({
           Edit settings
         </button>
       </div>
-      <dl className="facts grid-cols-5 gap-16 card p-16 px-20 pb-18 lt-1020:grid-cols-2 lt-520:grid-cols-1 lt-520:gap-12">
+      <dl className="facts grid-cols-6 gap-16 card p-16 px-20 pb-18 lt-1020:grid-cols-2 lt-520:grid-cols-1 lt-520:gap-12">
         <SpecItem
           label="Root"
           value={app.rootDirectory ?? "Repository root"}
@@ -102,6 +115,7 @@ export function AppSettingsSection({
           value={app.outputDirectory ?? "None"}
           mono={app.outputDirectory !== null}
         />
+        <SpecItem label="Artifact" value={ARTIFACT_LABELS[app.artifactMode]} />
         <SpecItem label="Health path" value={app.healthPath} mono />
         <SpecItem label="Staging branch" value={app.stagingBranch} mono />
       </dl>
@@ -193,6 +207,28 @@ export function AppSettingsSection({
                 />
                 <span className="field__hint">
                   The path that must return 2xx before a deploy goes live.
+                </span>
+              </label>
+
+              <label className="field">
+                <span className="field__label">Artifact</span>
+                <select
+                  className="field__input"
+                  value={artifactMode}
+                  onChange={(event) =>
+                    setArtifactMode(event.target.value as ArtifactMode)
+                  }
+                >
+                  {ARTIFACT_MODES.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {ARTIFACT_LABELS[mode]}
+                    </option>
+                  ))}
+                </select>
+                <span className="field__hint">
+                  Source runs build output with the shared Bun (native modules,
+                  relative files). Bundle ships one app.js; AOT compiles an
+                  experimental program file.
                 </span>
               </label>
 

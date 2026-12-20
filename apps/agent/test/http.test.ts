@@ -225,6 +225,7 @@ describe("management API", () => {
       name,
       repoUrl: "https://github.com/acme/api",
       rootDirectory: "apps/api",
+      artifactMode: "source",
     });
     expect(app.environments.map((env) => env.name)).toEqual([
       "staging",
@@ -238,11 +239,16 @@ describe("management API", () => {
       managementBase,
       `/api/v1/apps/${app.id}`,
       "PUT",
-      { outputDirectory: "build/client", entry: "server.ts" },
+      {
+        outputDirectory: "build/client",
+        entry: "server.ts",
+        artifactMode: "bundle",
+      },
     );
     expect(updated.body.app).toMatchObject({
       outputDirectory: "build/client",
       entry: "server.ts",
+      artifactMode: "bundle",
     });
     expectError(
       await send(managementBase, `/api/v1/apps/${app.id}`, "PUT", {
@@ -250,6 +256,13 @@ describe("management API", () => {
       }),
       400,
       "INVALID_OUTPUT_DIRECTORY",
+    );
+    expectError(
+      await send(managementBase, `/api/v1/apps/${app.id}`, "PUT", {
+        artifactMode: "native",
+      }),
+      400,
+      "INVALID_ARTIFACT_MODE",
     );
     const list = await send<{ apps: AppWithEnvironments[] }>(
       managementBase,

@@ -108,6 +108,7 @@ function createRunSpec(
       extraEnv: { LOG_LEVEL: "debug", PORT: "9999" },
       bunfigPath: null,
       publicDir: null,
+      workingDir: join(dir, "apps", "api", "data"),
     },
   };
 }
