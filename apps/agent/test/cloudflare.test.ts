@@ -514,7 +514,12 @@ describe("CloudflareService", () => {
         environment: "staging",
         hostname: "conflict.other.org",
       }),
-    ).rejects.toThrow("DNS record for conflict.other.org already exists");
+    ).rejects.toMatchObject({
+      code: "DNS_RECORD_CONFLICT",
+      status: 409,
+      message:
+        "DNS record for conflict.other.org already exists (A to 203.0.113.10). Remove that record in Cloudflare first.",
+    });
     expect(service.listCustomDomains(api.id)).toEqual([domain]);
     expect(
       service.status().hostnames.map((item) => item.hostname),
@@ -550,6 +555,277 @@ describe("CloudflareService", () => {
     expect(
       service.status().hostnames.map((item) => item.hostname),
     ).not.toContain("staging.other.org");
+  });
+
+  test("custom domains ignore TXT and MX records at the same name", async () => {
+    const { apps, fake, service } = createHarness();
+    const api = apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await service.connect({
+      apiToken: "good-token",
+      zoneName: "example.com",
+    });
+    fake.seedRecord({
+      type: "TXT",
+      name: "example.com",
+      content: "v=spf1 -all",
+      proxied: false,
+    });
+    fake.seedRecord({
+      type: "MX",
+      name: "example.com",
+      content: "mx.example.com",
+      proxied: false,
+    });
+
+    const domain = await service.addCustomDomain(api.id, {
+      appId: api.id,
+      environment: "production",
+      hostname: "example.com",
+    });
+    expect(domain.hostname).toBe("example.com");
+    expect(domain.url).toBe("https://example.com");
+    expect(domain.zoneName).toBe("example.com");
+    expect(fake.recordsFor("example.com")).toHaveLength(3);
+    expect(
+      fake.recordsFor("example.com").find((record) => record.type === "CNAME"),
+    ).toMatchObject({
+      name: "example.com",
+      content: "tunnel-1.cfargotunnel.com",
+      proxied: true,
+    });
+    expect(service.status().lastSyncError).toBeNull();
+
+    await service.removeCustomDomain(domain.id);
+    expect(fake.recordsFor("example.com").map((record) => record.type)).toEqual(
+      ["TXT", "MX"],
+    );
+  });
+
+  test("renames generated hostnames and removes the old records", async () => {
+    const { apps, fake, service } = createHarness();
+    const api = apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await service.connect({
+      apiToken: "good-token",
+      zoneName: "example.com",
+    });
+    const staging = api.environments.find((env) => env.name === "staging")!;
+    const production = api.environments.find(
+      (env) => env.name === "production",
+    )!;
+
+    const renamed = await service.setSubdomain(api.id, "production", {
+      subdomain: " WWW ",
+    });
+    expect(renamed).toMatchObject({ name: "production", subdomain: "www" });
+    expect(apps.findEnvironment(api.id, "production")?.subdomain).toBe("www");
+    expect(fake.recordsFor("www.example.com")).toEqual([
+      expect.objectContaining({
+        type: "CNAME",
+        content: "tunnel-1.cfargotunnel.com",
+        proxied: true,
+      }),
+    ]);
+    expect(fake.recordsFor("api.example.com")).toHaveLength(0);
+    expect(
+      fake.ingress.find((rule) => rule.hostname === "www.example.com"),
+    ).toEqual({
+      hostname: "www.example.com",
+      service: `http://127.0.0.1:${production.port}`,
+      originRequest: {},
+    });
+    expect(
+      fake.ingress.some((rule) => rule.hostname === "api.example.com"),
+    ).toBe(false);
+    expect(service.status().lastSyncError).toBeNull();
+    expect(service.status().hostnames.map((item) => item.hostname)).toEqual([
+      "api-staging.example.com",
+      "www.example.com",
+    ]);
+
+    fake.seedRecord({
+      type: "TXT",
+      name: "example.com",
+      content: "v=spf1 -all",
+      proxied: false,
+    });
+    const apex = await service.setSubdomain(api.id, "staging", {
+      subdomain: "@",
+    });
+    expect(apex.subdomain).toBe("@");
+    expect(fake.recordsFor("example.com")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "TXT", content: "v=spf1 -all" }),
+        expect.objectContaining({
+          type: "CNAME",
+          content: "tunnel-1.cfargotunnel.com",
+          proxied: true,
+        }),
+      ]),
+    );
+    expect(fake.recordsFor("api-staging.example.com")).toHaveLength(0);
+    expect(
+      service.status().hostnames.find((item) => item.environment === "staging"),
+    ).toMatchObject({
+      hostname: "example.com",
+      url: "https://example.com",
+      target: `127.0.0.1:${staging.port}`,
+    });
+
+    const reset = await service.setSubdomain(api.id, "production", {
+      subdomain: null,
+    });
+    expect(reset.subdomain).toBeNull();
+    expect(fake.recordsFor("www.example.com")).toHaveLength(0);
+    expect(fake.recordsFor("api.example.com")).toHaveLength(1);
+    expect(service.status().hostnames.map((item) => item.hostname)).toEqual([
+      "example.com",
+      "api.example.com",
+    ]);
+
+    const current = apps.get(api.id);
+    await service.beforeAppDeleted(current);
+    apps.delete(api.id);
+    await service.afterAppDeleted(current);
+    expect(fake.recordsFor("example.com").map((record) => record.type)).toEqual(
+      ["TXT"],
+    );
+  });
+
+  test("rejects invalid and conflicting subdomains", async () => {
+    const { apps, service } = createHarness();
+    const api = apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    apps.create({ name: "web", repoUrl: "https://github.com/acme/web" });
+    await service.connect({
+      apiToken: "good-token",
+      zoneName: "example.com",
+    });
+    await service.addCustomDomain(api.id, {
+      appId: api.id,
+      environment: "staging",
+      hostname: "shop.example.com",
+    });
+
+    for (const subdomain of [
+      "Bad Label",
+      "-dash",
+      "dash-",
+      "a.b",
+      "hooks!",
+      "x".repeat(64),
+    ]) {
+      await expect(
+        service.setSubdomain(api.id, "production", { subdomain }),
+      ).rejects.toMatchObject({ code: "INVALID_SUBDOMAIN", status: 400 });
+    }
+    await expect(
+      service.setSubdomain(api.id, "production", { subdomain: 7 }),
+    ).rejects.toMatchObject({ code: "INVALID_SUBDOMAIN", status: 400 });
+    await expect(
+      service.setSubdomain("missing", "production", { subdomain: "www" }),
+    ).rejects.toMatchObject({ code: "APP_NOT_FOUND", status: 404 });
+
+    await expect(
+      service.setSubdomain(api.id, "production", { subdomain: "hooks" }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+    await expect(
+      service.setSubdomain(api.id, "production", { subdomain: "web" }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+    await expect(
+      service.setSubdomain(api.id, "production", { subdomain: "api-staging" }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+    await expect(
+      service.setSubdomain(api.id, "production", { subdomain: "shop" }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+    await expect(
+      service.setSubdomain(api.id, "staging", { subdomain: "api" }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+    expect(apps.findEnvironment(api.id, "production")?.subdomain).toBeNull();
+    expect(apps.findEnvironment(api.id, "staging")?.subdomain).toBeNull();
+    expect(service.status().lastSyncError).toBeNull();
+  });
+
+  test("a DNS conflict rolls a subdomain change back", async () => {
+    const { apps, fake, service } = createHarness();
+    const api = apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await service.connect({
+      apiToken: "good-token",
+      zoneName: "example.com",
+    });
+    fake.seedRecord({
+      type: "A",
+      name: "www.example.com",
+      content: "203.0.113.10",
+      proxied: true,
+    });
+
+    await expect(
+      service.setSubdomain(api.id, "production", { subdomain: "www" }),
+    ).rejects.toMatchObject({
+      code: "DNS_RECORD_CONFLICT",
+      status: 409,
+      message:
+        "DNS record for www.example.com already exists (A to 203.0.113.10). Remove that record in Cloudflare first.",
+    });
+    expect(apps.findEnvironment(api.id, "production")?.subdomain).toBeNull();
+    expect(
+      fake.recordsFor("www.example.com").map((record) => record.type),
+    ).toEqual(["A"]);
+    expect(fake.recordsFor("api.example.com")).toHaveLength(1);
+    expect(fake.ingress.map((rule) => rule.hostname).filter(Boolean)).toEqual([
+      "api-staging.example.com",
+      "api.example.com",
+      "hooks.example.com",
+    ]);
+    expect(service.status().lastSyncError).toBeNull();
+    expect(service.status().hostnames.map((item) => item.hostname)).toEqual([
+      "api-staging.example.com",
+      "api.example.com",
+    ]);
+  });
+
+  test("saves a subdomain without a Cloudflare API connection", async () => {
+    const disconnected = createHarness();
+    const api = disconnected.apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    const saved = await disconnected.service.setSubdomain(api.id, "staging", {
+      subdomain: "preview",
+    });
+    expect(saved.subdomain).toBe("preview");
+    expect(
+      disconnected.apps.findEnvironment(api.id, "staging")?.subdomain,
+    ).toBe("preview");
+
+    const token = createHarness();
+    const tokenApp = token.apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await token.service.connect({
+      mode: "token",
+      tunnelToken: "my-tunnel-token",
+    });
+    const tokenSaved = await token.service.setSubdomain(
+      tokenApp.id,
+      "production",
+      { subdomain: "www" },
+    );
+    expect(tokenSaved.subdomain).toBe("www");
+    expect(token.fake.records).toHaveLength(0);
+    expect(token.fake.ingress).toHaveLength(0);
   });
 
   test("custom domains need an API connection and unknown apps fail", async () => {

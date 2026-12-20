@@ -1,18 +1,28 @@
 import type { Database } from "bun:sqlite";
 import {
+  APEX_SUBDOMAIN,
   ENVIRONMENT_NAMES,
   hooksHostnameFor,
   hostnameFor,
+  subdomainLabelFor,
   type App,
+  type AppWithEnvironments,
   type CloudflareHostname,
   type CloudflareStatus,
   type CustomDomainInfo,
+  type Environment,
   type EnvironmentName,
 } from "@bunstation/shared";
 import type { AppService } from "../services/apps.ts";
 import type { Cloudflared } from "./cloudflared.ts";
 import { LocalCloudflared } from "./cloudflared.ts";
-import { badRequest, errorMessage, HttpError } from "../lib/errors.ts";
+import {
+  badRequest,
+  conflict,
+  errorMessage,
+  HttpError,
+  notFound,
+} from "../lib/errors.ts";
 import { newId, nowIso } from "../lib/ids.ts";
 import type { SecretBox } from "../lib/secrets.ts";
 import { asRecord, getString, parseEnvironment } from "../lib/validation.ts";
@@ -445,7 +455,7 @@ export class CloudflareService {
     }
   }
 
-  async afterAppDeleted(app: App): Promise<void> {
+  async afterAppDeleted(app: AppWithEnvironments): Promise<void> {
     const row = this.getRow();
     if (!row) return;
     if (row.mode === "token") {
@@ -456,11 +466,16 @@ export class CloudflareService {
     try {
       const apiToken = this.secrets.decrypt(row.api_token_encrypted);
       const tunnelHost = `${row.tunnel_id}.cfargotunnel.com`;
-      for (const environment of ENVIRONMENT_NAMES) {
+      for (const environment of app.environments) {
         await this.deleteCnameRecord(
           apiToken,
           row.zone_id,
-          hostnameFor(app.name, environment, row.zone_name),
+          hostnameFor(
+            app.name,
+            environment.name,
+            row.zone_name,
+            environment.subdomain,
+          ),
           tunnelHost,
         );
       }
@@ -489,6 +504,142 @@ export class CloudflareService {
       );
     }
     this.db.query("DELETE FROM custom_domains WHERE app_id = ?").run(appId);
+  }
+
+  async setSubdomain(
+    appId: string,
+    environmentName: EnvironmentName,
+    input: unknown,
+  ): Promise<Environment> {
+    const app = this.apps.get(appId);
+    const environment = app.environments.find(
+      (entry) => entry.name === environmentName,
+    );
+    if (!environment) {
+      throw notFound("Environment not found", "ENVIRONMENT_NOT_FOUND");
+    }
+    const record = asRecord(input);
+    const raw = record.subdomain;
+    if (raw !== undefined && raw !== null && typeof raw !== "string") {
+      throw badRequest(
+        "subdomain must be a string or null",
+        "INVALID_SUBDOMAIN",
+      );
+    }
+    const subdomain = normalizeSubdomain(raw ?? null);
+    if (
+      subdomain !== null &&
+      subdomain !== APEX_SUBDOMAIN &&
+      !SUBDOMAIN_RE.test(subdomain)
+    ) {
+      throw badRequest(
+        "subdomain must be one DNS label like app, or @ for the zone root",
+        "INVALID_SUBDOMAIN",
+      );
+    }
+
+    const label = subdomainLabelFor(app.name, environmentName, subdomain);
+    if (label === "hooks") {
+      throw conflict(
+        "'hooks' is reserved for the deploy API hostname.",
+        "SUBDOMAIN_CONFLICT",
+      );
+    }
+    for (const other of this.apps.list()) {
+      for (const otherEnvironment of other.environments) {
+        if (other.id === app.id && otherEnvironment.name === environmentName) {
+          continue;
+        }
+        const otherLabel = subdomainLabelFor(
+          other.name,
+          otherEnvironment.name,
+          otherEnvironment.subdomain,
+        );
+        if (otherLabel === label) {
+          throw conflict(
+            `The subdomain '${label}' is already used by ${other.name} (${otherEnvironment.name}).`,
+            "SUBDOMAIN_CONFLICT",
+          );
+        }
+      }
+    }
+    const cloudflareRow = this.getRow();
+    const zoneName =
+      cloudflareRow !== null && cloudflareRow.mode === "api"
+        ? cloudflareRow.zone_name
+        : null;
+    if (zoneName !== null) {
+      const hostname = hostnameFor(
+        app.name,
+        environmentName,
+        zoneName,
+        subdomain,
+      );
+      const custom = this.db
+        .query("SELECT id FROM custom_domains WHERE hostname = ?")
+        .get(hostname) as { id: string } | null;
+      if (custom) {
+        throw conflict(
+          `'${hostname}' is already added as a custom domain.`,
+          "SUBDOMAIN_CONFLICT",
+        );
+      }
+    }
+
+    if (environment.subdomain === subdomain) return environment;
+
+    const now = nowIso();
+    this.db
+      .query(
+        "UPDATE environments SET subdomain = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(subdomain, now, environment.id);
+    const updated: Environment = {
+      ...environment,
+      subdomain,
+      updatedAt: now,
+    };
+    if (cloudflareRow === null || zoneName === null) return updated;
+
+    const oldHostname = hostnameFor(
+      app.name,
+      environmentName,
+      zoneName,
+      environment.subdomain,
+    );
+    const newHostname = hostnameFor(
+      app.name,
+      environmentName,
+      zoneName,
+      subdomain,
+    );
+    try {
+      await this.syncRow(cloudflareRow);
+    } catch (error) {
+      this.db
+        .query(
+          "UPDATE environments SET subdomain = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(environment.subdomain, environment.updatedAt, environment.id);
+      await this.trySync();
+      throw error;
+    }
+    if (oldHostname !== newHostname) {
+      try {
+        const apiToken = this.secrets.decrypt(
+          cloudflareRow.api_token_encrypted,
+        );
+        await this.deleteCnameRecord(
+          apiToken,
+          cloudflareRow.zone_id,
+          oldHostname,
+          `${cloudflareRow.tunnel_id}.cfargotunnel.com`,
+        );
+      } catch (error) {
+        this.setSyncError(errorMessage(error));
+      }
+    }
+    return updated;
   }
 
   listCustomDomains(appId: string): CustomDomainInfo[] {
@@ -715,7 +866,9 @@ export class CloudflareService {
       `/zones/${zoneId}/dns_records?name=${encodeURIComponent(hostname)}&per_page=50`,
     );
     const existing = records.find(
-      (record) => (record.name ?? "").toLowerCase() === hostname.toLowerCase(),
+      (record) =>
+        (record.name ?? "").toLowerCase() === hostname.toLowerCase() &&
+        isAddressRecord(record.type),
     );
 
     if (!existing) {
@@ -732,11 +885,12 @@ export class CloudflareService {
     }
 
     if (
-      existing.type !== "CNAME" ||
+      (existing.type ?? "").toUpperCase() !== "CNAME" ||
       (existing.content ?? "").toLowerCase() !== tunnelHost.toLowerCase()
     ) {
-      throw new Error(
-        `DNS record for ${hostname} already exists (${existing.type ?? "unknown"} to ${existing.content ?? "unknown"}). Rename the app or remove that record first.`,
+      throw conflict(
+        `DNS record for ${hostname} already exists (${existing.type ?? "unknown"} to ${existing.content ?? "unknown"}). Remove that record in Cloudflare first.`,
+        "DNS_RECORD_CONFLICT",
       );
     }
 
@@ -791,8 +945,15 @@ export class CloudflareService {
   private generatedHostnames(zoneName: string): string[] {
     const hostnames: string[] = [];
     for (const app of this.apps.list()) {
-      for (const environment of ENVIRONMENT_NAMES) {
-        hostnames.push(hostnameFor(app.name, environment, zoneName));
+      for (const environment of app.environments) {
+        hostnames.push(
+          hostnameFor(
+            app.name,
+            environment.name,
+            zoneName,
+            environment.subdomain,
+          ),
+        );
       }
     }
     return hostnames;
@@ -825,7 +986,12 @@ export class CloudflareService {
       for (const environment of ENVIRONMENT_NAMES) {
         const entry = app.environments.find((env) => env.name === environment);
         if (!entry) continue;
-        const hostname = hostnameFor(app.name, environment, zoneName);
+        const hostname = hostnameFor(
+          app.name,
+          environment,
+          zoneName,
+          entry.subdomain,
+        );
         hostnames.push({
           appId: app.id,
           appName: app.name,
@@ -935,9 +1101,21 @@ export class CloudflareService {
 
 const CUSTOM_DOMAIN_RE =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 function normalizeDomain(raw: string): string {
   return raw.trim().toLowerCase().replace(/\.+$/, "");
+}
+
+function normalizeSubdomain(raw: string | null): string | null {
+  if (raw === null) return null;
+  const trimmed = raw.trim().toLowerCase();
+  return trimmed === "" ? null : trimmed;
+}
+
+function isAddressRecord(type: string | undefined): boolean {
+  const normalized = (type ?? "").toUpperCase();
+  return normalized === "A" || normalized === "AAAA" || normalized === "CNAME";
 }
 
 function toPublicHostname(entry: DesiredHostname): CloudflareHostname {

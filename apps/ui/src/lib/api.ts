@@ -268,6 +268,16 @@ export const api = {
       body: { vars },
     }),
 
+  setSubdomain: (
+    appId: string,
+    environment: EnvironmentName,
+    subdomain: string | null,
+  ) =>
+    request("PUT /apps/:appId/environments/:env/subdomain", {
+      params: { appId, env: environment },
+      body: { subdomain },
+    }),
+
   snapshots: (appId: string) =>
     request("GET /apps/:appId/snapshots", { params: { appId } }),
 

@@ -12,12 +12,25 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024 / 1024).toFixed(1)} TB`;
 }
 
+export const APEX_SUBDOMAIN = "@";
+
+export function subdomainLabelFor(
+  appName: string,
+  environment: EnvironmentName,
+  subdomain: string | null = null,
+): string {
+  if (subdomain !== null) return subdomain;
+  return environment === "staging" ? `${appName}-staging` : appName;
+}
+
 export function hostnameFor(
   appName: string,
   environment: EnvironmentName,
   zoneName: string,
+  subdomain: string | null = null,
 ): string {
-  return `${appName}${environment === "staging" ? "-staging" : ""}.${zoneName}`;
+  if (subdomain === APEX_SUBDOMAIN) return zoneName;
+  return `${subdomainLabelFor(appName, environment, subdomain)}.${zoneName}`;
 }
 
 export function hooksHostnameFor(zoneName: string): string {

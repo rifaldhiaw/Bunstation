@@ -10,6 +10,7 @@ import type {
   CustomDomainInfo,
   Deployment,
   DeployTokenMeta,
+  Environment,
   EnvVar,
   NotificationStatus,
   RuntimeInfo,
@@ -1216,6 +1217,63 @@ describe("Agent backups, runtimes and domains API", () => {
     );
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe("CUSTOM_DOMAIN_NOT_FOUND");
+  });
+
+  test("renames and resets an app environment subdomain", async () => {
+    const app = await createApp();
+    const saved = await request<{ environment: Environment }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/production/subdomain`,
+      { method: "PUT", body: JSON.stringify({ subdomain: " WWW " }) },
+    );
+    expect(saved.status).toBe(200);
+    expect(saved.body.environment.name).toBe("production");
+    expect(saved.body.environment.subdomain).toBe("www");
+
+    const listed = await request<AppResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}`,
+    );
+    expect(
+      listed.body.app.environments.find((env) => env.name === "production")
+        ?.subdomain,
+    ).toBe("www");
+    expect(
+      listed.body.app.environments.find((env) => env.name === "staging")
+        ?.subdomain,
+    ).toBeNull();
+
+    const reset = await request<{ environment: Environment }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/production/subdomain`,
+      { method: "PUT", body: JSON.stringify({ subdomain: null }) },
+    );
+    expect(reset.status).toBe(200);
+    expect(reset.body.environment.subdomain).toBeNull();
+
+    const invalid = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/production/subdomain`,
+      { method: "PUT", body: JSON.stringify({ subdomain: "bad domain" }) },
+    );
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe("INVALID_SUBDOMAIN");
+
+    const badEnv = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/environments/qa/subdomain`,
+      { method: "PUT", body: JSON.stringify({ subdomain: "www" }) },
+    );
+    expect(badEnv.status).toBe(400);
+    expect(badEnv.body.error.code).toBe("INVALID_ENVIRONMENT");
+
+    const missing = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/apps/missing/environments/staging/subdomain",
+      { method: "PUT", body: JSON.stringify({ subdomain: "www" }) },
+    );
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe("APP_NOT_FOUND");
   });
 });
 

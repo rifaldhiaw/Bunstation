@@ -122,11 +122,19 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
 - **Cloudflare:** API mode manages one zone + tunnel `bunstation-<zone>` with
   ingress for generated hostnames, `hooks`, custom domains and proxied CNAMEs.
   Token mode stores only the tunnel token, runs cloudflared and reports
-  `mode: "token"`. Custom domains require API mode, match the longest zone
-  suffix in the same account, reject duplicates/generated/`hooks` hostnames, and
-  are deleted in `beforeAppDeleted` before the cascade. Non-matching DNS records
-  fail sync naming the hostname. Cloudflare/GitHub tokens are encrypted with
-  `SecretBox`; cloudflared runs locally or via `SystemdCloudflared`.
+  `mode: "token"`. Each app environment's generated hostname is
+  `<subdomain>.<zone>`: the default label is the app name (production) or
+  `<app>-staging` (staging), and `PUT /apps/:appId/environments/:env/subdomain`
+  renames it (`@` puts it on the zone apex; conflicts with other generated
+  hostnames, `hooks` or custom domains are `409 SUBDOMAIN_CONFLICT`; the old
+  CNAME is removed on rename). Custom domains require API mode, match the
+  longest zone suffix in the same account, reject duplicates/generated/`hooks`
+  hostnames, and are deleted in `beforeAppDeleted` before the cascade. Only
+  A/AAAA/CNAME records at a hostname conflict with the tunnel's proxied CNAME
+  (TXT/MX at an apex are left alone); a conflicting record fails with
+  `409 DNS_RECORD_CONFLICT` and leaves the old hostname serving. Cloudflare/
+  GitHub tokens are encrypted with `SecretBox`; cloudflared runs locally or via
+  `SystemdCloudflared`.
 - **GitHub:** encrypted token; one webhook per app at
   `https://hooks.<zone>/github` via API (adopt existing, update on sync/zone
   change, delete on app delete/disconnect). `POST /github` verifies HMAC-SHA-256

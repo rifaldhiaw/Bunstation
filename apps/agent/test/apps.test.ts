@@ -41,6 +41,7 @@ describe("AppService", () => {
       "production",
     ]);
     expect(app.environments.every((env) => env.releaseId === null)).toBe(true);
+    expect(app.environments.every((env) => env.subdomain === null)).toBe(true);
     expect(app.environments.map((env) => env.port)).toEqual([20000, 20001]);
     expect(apps.findEnvironment(app.id, "staging")?.port).toBe(20000);
     expect(apps.findEnvironment(app.id, "production")?.port).toBe(20001);

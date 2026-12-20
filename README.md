@@ -128,10 +128,15 @@ allows any ref.
 
 For Cloudflare, open **Cloudflare** and connect with an API token (Account
 Cloudflare Tunnel: Edit, Zone DNS: Edit, Zone: Read) plus zone name, or paste a
-tunnel token from Zero Trust. Custom domains (API mode only) are added per app in
+tunnel token from Zero Trust. In API mode each app environment gets a generated
+hostname one level under the zone (production `<app>.<zone>`, staging
+`<app>-staging.<zone>`); name its subdomain per environment in the app's
+Settings, or use `@` for the zone root (for example `acme.com` and
+`staging.acme.com`). Custom domains (API mode only) are added per app in
 Settings; the longest matching zone in the account gets the proxied CNAME and
-tunnel ingress. Existing hostname records that do not match a proxied CNAME to the
-tunnel fail sync with the hostname named.
+tunnel ingress. Only existing A/AAAA/CNAME records at a hostname that do not
+match a proxied CNAME to the tunnel fail with `409 DNS_RECORD_CONFLICT`, naming
+the record; TXT and MX records at an apex are left alone.
 
 ## App data and migrations
 

@@ -27,6 +27,7 @@ export interface Environment {
   appId: string;
   name: EnvironmentName;
   port: number;
+  subdomain: string | null;
   releaseId: string | null;
   activeColor: ColorSlot;
   blueReleaseId: string | null;

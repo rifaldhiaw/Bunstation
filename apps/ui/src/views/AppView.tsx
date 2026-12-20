@@ -15,6 +15,7 @@ import { DeploymentsTable } from "../sections/DeploymentsTable.tsx";
 import { Dialog } from "../components/Dialog.tsx";
 import { EnvSection } from "../sections/EnvSection.tsx";
 import { EnvironmentStrip } from "../components/EnvironmentStrip.tsx";
+import { HostnamesSection } from "../sections/HostnamesSection.tsx";
 import {
   errorMessage,
   isActiveDeployment,
@@ -242,7 +243,12 @@ export function AppView({
                   }
                   hostname={
                     zoneName !== null
-                      ? publicHostname(app.name, "staging", zoneName)
+                      ? publicHostname(
+                          app.name,
+                          "staging",
+                          zoneName,
+                          stagingEnvironment.subdomain,
+                        )
                       : null
                   }
                   actionLabel={
@@ -264,7 +270,12 @@ export function AppView({
                   }
                   hostname={
                     zoneName !== null
-                      ? publicHostname(app.name, "production", zoneName)
+                      ? publicHostname(
+                          app.name,
+                          "production",
+                          zoneName,
+                          productionEnvironment.subdomain,
+                        )
                       : null
                   }
                   actionLabel={productionActionLabel(
@@ -364,6 +375,12 @@ export function AppView({
           </section>
 
           <EnvSection app={app} />
+
+          <HostnamesSection
+            app={app}
+            cloudflare={cloudflare}
+            onAppsChanged={onAppsChanged}
+          />
 
           <CustomDomainsSection app={app} cloudflare={cloudflare} />
 

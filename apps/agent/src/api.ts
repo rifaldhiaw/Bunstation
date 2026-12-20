@@ -186,6 +186,19 @@ export function buildManagementApi(
       }
       return { vars, applied };
     },
+    "PUT /apps/:appId/environments/:env/subdomain": async ({
+      params,
+      input,
+    }) => {
+      const environment = parseEnvironment(params.env);
+      return {
+        environment: await core.cloudflare.setSubdomain(
+          params.appId,
+          environment,
+          input,
+        ),
+      };
+    },
     "GET /apps/:appId/deployments": ({ params, input }) => {
       core.apps.get(params.appId);
       const environmentField = getString(asRecord(input), "environment");

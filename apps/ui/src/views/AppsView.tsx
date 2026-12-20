@@ -164,7 +164,12 @@ function AppRowEnv({
   const hostname =
     zoneName === null
       ? null
-      : publicHostname(appName, environment.name, zoneName);
+      : publicHostname(
+          appName,
+          environment.name,
+          zoneName,
+          environment.subdomain,
+        );
 
   return (
     <span className="app-row__env" data-env={environment.name}>

@@ -8,10 +8,12 @@ import {
 } from "@bunstation/shared";
 
 export {
+  APEX_SUBDOMAIN,
   errorMessage,
   formatBytes,
   hooksHostnameFor as hooksHostname,
   hostnameFor as publicHostname,
+  subdomainLabelFor,
 } from "@bunstation/shared";
 
 export type StatusTone =

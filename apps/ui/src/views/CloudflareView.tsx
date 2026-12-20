@@ -173,7 +173,7 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
             <p className="section-note">
               {status.mode === "token"
                 ? "Public hostname rules live on the tunnel in Cloudflare in token mode. Point them at each app environment's 127.0.0.1 port."
-                : "Created and kept in sync by BunStation. One hostname per app environment, one level under the zone."}
+                : "Created and kept in sync by BunStation. One hostname per app environment; set its subdomain in the app's Settings, or use @ for the zone root."}
             </p>
           </div>
         </div>

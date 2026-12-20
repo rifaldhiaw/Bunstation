@@ -28,6 +28,7 @@ const SCHEMA: string[] = [
     app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     name TEXT NOT NULL CHECK (name IN ('staging', 'production')),
     port INTEGER NOT NULL UNIQUE,
+    subdomain TEXT,
     release_id TEXT REFERENCES releases(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -164,6 +165,7 @@ export function openDatabase(path: string): Database {
   );
   ensureColumn(db, "environments", "blue_release_id", "TEXT");
   ensureColumn(db, "environments", "green_release_id", "TEXT");
+  ensureColumn(db, "environments", "subdomain", "TEXT");
   migrateSnapshotReasons(db);
   ensureColumn(
     db,

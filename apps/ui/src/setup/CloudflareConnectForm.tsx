@@ -172,11 +172,11 @@ export function CloudflareConnectForm({
         </div>
 
         <p className="body-note mt-14">
-          In API mode hostnames stay one level under the zone so Cloudflare's
-          Universal SSL covers them. In token mode you add public hostnames on
-          the tunnel in Cloudflare, pointing at each app environment's{" "}
-          <span className="mono">127.0.0.1:&lt;port&gt;</span>. The management
-          dashboard is not exposed; it stays on your SSH tunnel.
+          In API mode hostnames live at the zone root or one level under the
+          zone so Cloudflare's Universal SSL covers them. In token mode you add
+          public hostnames on the tunnel in Cloudflare, pointing at each app
+          environment's <span className="mono">127.0.0.1:&lt;port&gt;</span>.
+          The management dashboard is not exposed; it stays on your SSH tunnel.
         </p>
       </form>
     </>

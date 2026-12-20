@@ -63,6 +63,13 @@ export function CustomDomainsSection({
   const connected = cloudflare?.connected === true;
   const apiMode = connected && cloudflare?.mode === "api";
   const zoneName = apiMode ? (cloudflare?.zoneName ?? null) : null;
+  const generatedHostname = publicHostname(
+    app.name,
+    environment,
+    zoneName ?? "example.org",
+    app.environments.find((entry) => entry.name === environment)?.subdomain ??
+      null,
+  );
 
   async function handleAdd(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -191,14 +198,7 @@ export function CustomDomainsSection({
                 </>
               ) : null}
               . The generated hostname{" "}
-              <span className="mono">
-                {zoneName !== null
-                  ? publicHostname(app.name, environment, zoneName)
-                  : `${app.name}${
-                      environment === "staging" ? "-staging" : ""
-                    }.example.org`}
-              </span>{" "}
-              stays available.
+              <span className="mono">{generatedHostname}</span> stays available.
             </span>
           </label>
 

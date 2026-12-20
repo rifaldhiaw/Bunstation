@@ -17,8 +17,8 @@ const APP_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 const APP_COLUMNS = `id, name, repo_url, root_directory, entry, health_path,
   staging_branch, created_at`;
-const ENVIRONMENT_COLUMNS = `id, app_id, name, port, release_id, active_color,
-  blue_release_id, green_release_id, created_at, updated_at`;
+const ENVIRONMENT_COLUMNS = `id, app_id, name, port, subdomain, release_id,
+  active_color, blue_release_id, green_release_id, created_at, updated_at`;
 
 interface AppRow {
   id: string;
@@ -36,6 +36,7 @@ interface EnvironmentRow {
   app_id: string;
   name: string;
   port: number;
+  subdomain: string | null;
   release_id: string | null;
   active_color: string;
   blue_release_id: string | null;
@@ -159,6 +160,7 @@ export class AppService {
         appId,
         name: environmentName,
         port: ports[index]!,
+        subdomain: null,
         releaseId: null,
         activeColor: "blue",
         blueReleaseId: null,
@@ -189,14 +191,15 @@ export class AppService {
         this.db
           .query(
             `INSERT INTO environments
-              (id, app_id, name, port, release_id, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              (id, app_id, name, port, subdomain, release_id, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             environment.id,
             environment.appId,
             environment.name,
             environment.port,
+            environment.subdomain,
             environment.releaseId,
             environment.createdAt,
             environment.updatedAt,
@@ -365,6 +368,7 @@ function mapEnvironment(row: EnvironmentRow): Environment {
     appId: row.app_id,
     name,
     port: row.port,
+    subdomain: row.subdomain,
     releaseId: row.release_id,
     activeColor: row.active_color === "green" ? "green" : "blue",
     blueReleaseId: row.blue_release_id,

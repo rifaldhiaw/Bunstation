@@ -206,6 +206,28 @@ describe("dashboard api client", () => {
       expect(missingDomain.status).toBe(404);
       expect(missingDomain.code).toBe("CUSTOM_DOMAIN_NOT_FOUND");
 
+      const renamedSubdomain = await api.setSubdomain(
+        app.id,
+        "production",
+        "www",
+      );
+      expect(renamedSubdomain.environment).toMatchObject({
+        name: "production",
+        subdomain: "www",
+      });
+      expect(
+        (await api.apps()).apps
+          .find((item) => item.id === app.id)
+          ?.environments.find((item) => item.name === "production")?.subdomain,
+      ).toBe("www");
+      const invalidSubdomain = await expectApiError(() =>
+        api.setSubdomain(app.id, "production", "bad subdomain"),
+      );
+      expect(invalidSubdomain.status).toBe(400);
+      expect(invalidSubdomain.code).toBe("INVALID_SUBDOMAIN");
+      const resetSubdomain = await api.setSubdomain(app.id, "production", null);
+      expect(resetSubdomain.environment.subdomain).toBeNull();
+
       const cloudflareError = await expectApiError(() =>
         api.connectCloudflare("token", "example.com"),
       );

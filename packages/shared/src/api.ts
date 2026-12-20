@@ -8,6 +8,7 @@ import type {
   CustomDomainInfo,
   Deployment,
   DeployTokenMeta,
+  Environment,
   EnvironmentName,
   EnvVar,
   GitHubStatus,
@@ -100,6 +101,11 @@ export interface ManagementRoutes {
     params: { appId: string; env: EnvironmentName };
     body: { vars: EnvVar[] };
     response: { vars: EnvVar[]; applied: boolean };
+  };
+  "PUT /apps/:appId/environments/:env/subdomain": {
+    params: { appId: string; env: EnvironmentName };
+    body: { subdomain: string | null };
+    response: { environment: Environment };
   };
   "GET /apps/:appId/deployments": {
     params: { appId: string };
