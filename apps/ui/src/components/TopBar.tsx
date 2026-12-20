@@ -25,6 +25,7 @@ export function TopBar({
   const destinations: Destination[] = [
     { id: "apps", label: "Apps", hash: "#/apps" },
     { id: "activity", label: "Activity", hash: "#/activity" },
+    { id: "health", label: "Health", hash: "#/health" },
     {
       id: "cloudflare",
       label: "Cloudflare",

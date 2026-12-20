@@ -24,6 +24,7 @@ import type {
   SnapshotDrillResult,
   SnapshotRestoreResult,
   SnapshotUploadResult,
+  SystemHealthStatus,
   VersionInfo,
 } from "@bunstation/shared";
 
@@ -46,6 +47,10 @@ interface MetaOutput {
   dataDir: string;
   managementPort: number;
   deployPort: number;
+}
+
+interface SystemHealthOutput {
+  health: SystemHealthStatus;
 }
 
 interface AppInput {
@@ -253,6 +258,11 @@ export const contract = {
   meta: oc
     .meta(openapi({ method: "GET", path: "/meta" }))
     .output(orpcType<MetaOutput>()),
+  system: {
+    health: oc
+      .meta(openapi({ method: "GET", path: "/system/health" }))
+      .output(orpcType<SystemHealthOutput>()),
+  },
   apps: {
     list: oc
       .meta(openapi({ method: "GET", path: "/apps" }))

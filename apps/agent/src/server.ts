@@ -49,6 +49,10 @@ import {
   StorageService,
   type StorageServiceOptions,
 } from "./services/storage.ts";
+import {
+  SystemHealthService,
+  type SystemHealthServiceOptions,
+} from "./services/system-health.ts";
 import { asRecord, getString, isRecord } from "./lib/validation.ts";
 import uiIndex from "../../ui/src/index.html";
 
@@ -64,6 +68,7 @@ export interface AgentCore {
   notifications: NotificationsService;
   runtimes: RuntimesService;
   backups: BackupsService;
+  systemHealth: SystemHealthService;
   queue: DeployQueue;
   rebuildOnRuntime: (version: string) => Deployment[];
   cleanupApp: ((app: AppWithEnvironments) => Promise<void>) | null;
@@ -111,6 +116,7 @@ export function createCore(
     backups?: BackupsServiceOptions;
     runtimes?: RuntimesServiceOptions;
     storage?: StorageServiceOptions;
+    systemHealth?: SystemHealthServiceOptions;
   } = {},
 ): AgentCore {
   const apps = new AppService(db);
@@ -130,6 +136,11 @@ export function createCore(
     retention: options.backupRetention ?? options.backups?.retention,
     log: options.backups?.log,
   });
+  const systemHealth = new SystemHealthService(
+    apps,
+    options.dataDir ?? ".data",
+    options.systemHealth,
+  );
   const cloudflare = new CloudflareService(
     db,
     secrets,
@@ -181,6 +192,7 @@ export function createCore(
     notifications,
     runtimes,
     backups,
+    systemHealth,
     queue,
     rebuildOnRuntime: (version) =>
       rebuildAppsOnRuntime(runtimes, apps, releases, queue, version),

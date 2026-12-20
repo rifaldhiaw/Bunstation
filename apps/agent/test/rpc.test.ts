@@ -185,11 +185,22 @@ describe("oRPC API", () => {
     expect(meta.managementPort).toBe(0);
     expect(meta.deployPort).toBe(0);
 
+    const health = await client.system.health();
+    expect(health.health.sample.cpu.cores).toBeGreaterThan(0);
+    expect(health.health.sample.memory.totalBytes).toBeGreaterThan(0);
+    expect(health.health.sample.disk.totalBytes).toBeGreaterThan(0);
+    expect(health.health.sample.disk.path).toBe(testDataDir);
+    expect(health.health.history.length).toBeGreaterThan(0);
+
     const { app } = await client.apps.create({
       name: "rpc-full",
       repoUrl: "https://github.com/acme/full",
     });
     expect((await client.apps.get({ appId: app.id })).app.id).toBe(app.id);
+    const healthy = await client.system.health();
+    expect(healthy.health.sample.apps.map((item) => item.appName)).toContain(
+      "rpc-full",
+    );
 
     expect((await client.apps.env.get({ appId: app.id })).env).toEqual({
       staging: [],
@@ -560,6 +571,9 @@ describe("oRPC API", () => {
       expect(meta.dataDir).toBe(":memory:");
       expect((await ui.api.apps()).apps.length).toBeGreaterThan(0);
       expect((await ui.api.cloudflare()).cloudflare.connected).toBe(false);
+      const health = await ui.api.systemHealth();
+      expect(health.health.sample.cpu.cores).toBeGreaterThan(0);
+      expect(health.health.sample.disk.path).toBeTruthy();
 
       const { app } = await ui.api.createApp({
         name: "ui-rpc-app",

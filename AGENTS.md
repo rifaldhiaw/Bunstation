@@ -10,9 +10,9 @@ All v1 items are built; there is no open tracker.
   (`createCore`/servers) first. `rpc.ts` holds the oRPC/OpenAPI handlers.
   `lib/` has shared helpers (`config`, `db`, `errors`, `http`, `ids`, `paths`,
   `secrets`, `stream`, `validation`, `command-runner`). `services/` has the
-  DB-backed services (`apps`, `env-vars`, `deploy-tokens`, `releases`, `logs`,
+  services (`apps`, `env-vars`, `deploy-tokens`, `releases`, `logs`,
   `runtimes`, `snapshots`, `backups`, `schedules`, `notifications`, `storage`,
-  `deploy-queue`). `deploy/` has the pipeline/runtime (`pipeline`, `builder`,
+  `system-health`, `deploy-queue`). `deploy/` has the pipeline/runtime (`pipeline`, `builder`,
   `build-config`, `frontdoor`, `source`, `supervisor`, `systemd`).
   `integrations/` has `cloudflare`, `cloudflared`, `github`.
 - `apps/agent/test/`: `bun:test` suites with fake fetch/run/scheduler/systemd;
@@ -142,6 +142,12 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
   POST `{ event: "deploy.failed", deploymentId, appId, environment, ref, sha,
 trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   failures logged, never fail the deploy. Test posts `{ event: "test", ... }`.
+- **VPS health:** `SystemHealthService` (`services/system-health.ts`) samples
+  CPU (`/proc/stat` deltas, `os.cpus()` fallback), memory (`/proc/meminfo`
+  MemAvailable, `os` fallback), `statfs` on `DATA_DIR` and the bytes under
+  each `apps/<app>/`. `GET /system/health` returns the latest sample plus an
+  in-memory ring buffer of the last 100 points (no DB writes, no timers); the
+  dashboard polls every 3 s while the Health view is open.
 - **Secrets:** `SecretBox` AES-256-GCM (`secrets.key`, 0600) encrypts Cloudflare
   API/tunnel tokens, GitHub token/secret and app env values. Deploy tokens are
   random, stored only as SHA-256 hashes, shown once. Never log/return raw secrets.

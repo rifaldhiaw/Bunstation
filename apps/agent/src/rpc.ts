@@ -156,6 +156,11 @@ export function buildManagementApiHandler(
       managementPort: config.managementPort,
       deployPort: config.publicPort,
     })),
+    system: {
+      health: implementer.system.health.handler(() => ({
+        health: core.systemHealth.sample(),
+      })),
+    },
     apps: {
       list: implementer.apps.list.handler(() => ({ apps: core.apps.list() })),
       create: implementer.apps.create.handler(async ({ input }) => {

@@ -127,6 +127,8 @@ export const api = {
 
   cloudflare: () => call(() => client.cloudflare.status()),
 
+  systemHealth: () => call(() => client.system.health()),
+
   github: () => call(() => client.github.status()),
 
   connectGitHub: (token: string) =>

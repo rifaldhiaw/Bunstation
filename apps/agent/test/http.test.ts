@@ -190,6 +190,36 @@ describe("management API", () => {
     expect(meta.body.dataDir).toBe(":memory:");
   });
 
+  test("reports VPS health from GET /system/health", async () => {
+    const health = await request<{
+      health: {
+        sample: {
+          cpu: { cores: number; usagePercent: number };
+          memory: { totalBytes: number; percent: number };
+          disk: { path: string; totalBytes: number; percent: number };
+        };
+        history: Array<{ at: string; cpuPercent: number }>;
+      };
+    }>(managementBase, "/api/v1/system/health");
+    expect(health.status).toBe(200);
+    expect(health.body.health.sample.cpu.cores).toBeGreaterThan(0);
+    expect(health.body.health.sample.cpu.usagePercent).toBeGreaterThanOrEqual(
+      0,
+    );
+    expect(health.body.health.sample.memory.totalBytes).toBeGreaterThan(0);
+    expect(health.body.health.sample.disk.path).toBe(snapshotDataDir);
+    expect(health.body.health.sample.disk.totalBytes).toBeGreaterThan(0);
+    expect(health.body.health.history.length).toBeGreaterThan(0);
+
+    const wrongMethod = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/system/health",
+      { method: "POST" },
+    );
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.body.error.code).toBe("METHOD_NOT_ALLOWED");
+  });
+
   test("creates, reads, lists and deletes apps", async () => {
     const name = nextAppName();
     const created = await request<AppResponse>(managementBase, "/api/v1/apps", {

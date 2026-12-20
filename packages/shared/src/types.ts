@@ -235,6 +235,56 @@ export interface GitHubStatus {
   lastSyncError: string | null;
 }
 
+export interface SystemCpuHealth {
+  cores: number;
+  usagePercent: number;
+  load1: number;
+  load5: number;
+  load15: number;
+}
+
+export interface SystemMemoryHealth {
+  totalBytes: number;
+  usedBytes: number;
+  availableBytes: number;
+  percent: number;
+}
+
+export interface SystemDiskHealth {
+  path: string;
+  totalBytes: number;
+  usedBytes: number;
+  availableBytes: number;
+  percent: number;
+}
+
+export interface AppStorageInfo {
+  appId: string;
+  appName: string;
+  bytes: number;
+}
+
+export interface SystemHealthSample {
+  at: string;
+  uptimeSeconds: number;
+  cpu: SystemCpuHealth;
+  memory: SystemMemoryHealth;
+  disk: SystemDiskHealth;
+  apps: AppStorageInfo[];
+}
+
+export interface SystemHealthPoint {
+  at: string;
+  cpuPercent: number;
+  memoryPercent: number;
+  diskPercent: number;
+}
+
+export interface SystemHealthStatus {
+  sample: SystemHealthSample;
+  history: SystemHealthPoint[];
+}
+
 export interface ApiErrorBody {
   error: {
     code: string;

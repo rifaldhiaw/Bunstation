@@ -6,12 +6,13 @@ export type Route =
   | { view: "apps" }
   | { view: "app"; appId: string; tab: AppTab }
   | { view: "activity" }
+  | { view: "health" }
   | { view: "cloudflare" }
   | { view: "github" }
   | { view: "runtime" };
 
 export type StationSection =
-  "apps" | "activity" | "cloudflare" | "github" | "runtime";
+  "apps" | "activity" | "health" | "cloudflare" | "github" | "runtime";
 
 export const APPS_HASH = "#/apps";
 
@@ -32,6 +33,7 @@ export function parseRoute(hash: string): Route {
   const [first, second, third] = parts;
   if (parts.length === 1) {
     if (first === "activity") return { view: "activity" };
+    if (first === "health") return { view: "health" };
     if (first === "cloudflare") return { view: "cloudflare" };
     if (first === "github") return { view: "github" };
     if (first === "runtime") return { view: "runtime" };

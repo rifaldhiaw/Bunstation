@@ -20,9 +20,9 @@ so it is a focused control desk, not a marketing page.
 - **Top bar:** a slim sticky bar on paper with a hairline below it, max
   1240px and aligned with the sheet. The ink and tangerine mark and the
   wordmark sit at the left; the brand goes to the Apps screen. On the right
-  are **Apps**, **Activity**, **Cloudflare** and **GitHub**, each connection
-  with its dot, **Runtime**, and the orange **New app** pill. There is no
-  permanent side column, so the sheet gets the full width.
+  are **Apps**, **Activity**, **Health**, **Cloudflare** and **GitHub**, each
+  connection with its dot, **Runtime**, and the orange **New app** pill. There
+  is no permanent side column, so the sheet gets the full width.
 - **Apps screen:** the home view lists every app as a white row in one
   hairline card: name and repo on the left, and the Preview and Public
   sides with their lamp, hostname, release and port on the right. Choosing
@@ -31,8 +31,8 @@ so it is a focused control desk, not a marketing page.
   stack the environment sides under the name.
 - **Routes:** navigation lives in the hash, so refresh, Back/Forward and
   bookmarks work: `#/apps`, `#/apps/<id>`, `#/apps/<id>/settings`,
-  `#/activity`, `#/cloudflare`, `#/github` and `#/runtime`. An unknown app
-  id lands back on `#/apps`.
+  `#/activity`, `#/health`, `#/cloudflare`, `#/github` and `#/runtime`. An
+  unknown app id lands back on `#/apps`.
 - **Signals:** orange is reserved for actions that move something (New
   app, promote, deploy, create, save) and for focus rings. Green marks
   health: live lamps, the production edge and the Public sign. Amber is
@@ -135,10 +135,12 @@ Type:
 
 The window is one column: a sticky top bar over a working sheet, max
 1240px wide, sharing the same gutter. The bar holds the mark and
-wordmark, then Apps, Activity, Cloudflare, GitHub, Runtime and New app.
-The sheet holds the Apps screen, the app header with the sticky
+wordmark, then Apps, Activity, Health, Cloudflare, GitHub, Runtime and New
+app. The sheet holds the Apps screen, the app header with the sticky
 Overview/Settings tabs and the active panel, or the selected station
-view. **Activity** is a global newest-first deploy table; **Cloudflare**
+view. **Activity** is a global newest-first deploy table; **Health** holds
+the live CPU, memory and data-disk cards with a short trend and the
+storage-by-app list, polled every 3 seconds; **Cloudflare**
 holds the connect form or the zone plate, hostnames table and deploy
 ingress; **GitHub** holds the token connect form or the account plate,
 webhook URL, webhook table and sync/disconnect actions.
@@ -147,7 +149,7 @@ Below 1020px the environment cards stack, and the Apps rows put the
 environment sides under the app name. Below 900px the bar is 56px, the
 gutter 16px, and the bar links tighten. Below 720px the top bar keeps
 the brand and **New app**, and the destinations move to a fixed bottom
-tab bar (Apps, Activity, Cloudflare, GitHub, Runtime) with the same
+tab bar (Apps, Activity, Health, Cloudflare, GitHub, Runtime) with the same
 active pill; the sheet leaves room for it. Below 520px the Apps row
 sides stack one per line and below 380px the wordmark hides to keep the
 bar room. Tables scroll inside their rounded card; forms go single

@@ -12,6 +12,7 @@ import { ErrorBanner } from "./components/Banner.tsx";
 import { CloudflareView } from "./views/CloudflareView.tsx";
 import { errorMessage } from "./lib/format.ts";
 import { GitHubView } from "./views/GitHubView.tsx";
+import { HealthView } from "./views/HealthView.tsx";
 import { StationMark } from "./components/icons.tsx";
 import { NewAppDialog } from "./setup/NewAppDialog.tsx";
 import { APPS_HASH, appHash, sectionOf, useRoute } from "./lib/route.ts";
@@ -97,6 +98,8 @@ export function App() {
   useEffect(() => {
     if (route.view === "activity") {
       document.title = "Activity | Bunstation";
+    } else if (route.view === "health") {
+      document.title = "Health | Bunstation";
     } else if (route.view === "cloudflare") {
       document.title = "Cloudflare | Bunstation";
     } else if (route.view === "github") {
@@ -164,6 +167,8 @@ export function App() {
 
         {route.view === "activity" ? (
           <ActivityView apps={apps} />
+        ) : route.view === "health" ? (
+          <HealthView />
         ) : route.view === "cloudflare" ? (
           <CloudflareView status={cloudflare} onStatus={setCloudflare} />
         ) : route.view === "github" ? (
