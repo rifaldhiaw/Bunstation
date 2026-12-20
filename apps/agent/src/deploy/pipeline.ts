@@ -848,7 +848,7 @@ function checkAborted(signal: AbortSignal): void {
 }
 
 function describeSnapshot(snapshot: SnapshotInfo): string {
-  if (snapshot.files.length === 0) return "no SQLite databases in DATA_DIR";
+  if (snapshot.files.length === 0) return "no SQLite databases in app data";
   const count = snapshot.files.length;
   return `${count} SQLite file${count === 1 ? "" : "s"}, ${formatBytes(snapshot.totalBytes)}`;
 }

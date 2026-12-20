@@ -64,7 +64,7 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
       ]);
       setNote(
         snapshot.files.length === 0
-          ? `Snapshot ${shortId(snapshot.id)} taken; there were no SQLite databases in DATA_DIR.`
+          ? `Snapshot ${shortId(snapshot.id)} taken; there were no SQLite databases in the app data directory.`
           : `Snapshot ${shortId(snapshot.id)} taken: ${
               snapshot.files.length
             } SQLite file${
@@ -150,8 +150,8 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
             Data snapshots
           </h2>
           <p className="section-note">
-            Copies of every <span className="mono">*.db</span> in{" "}
-            <span className="mono">DATA_DIR</span>, taken with SQLite{" "}
+            Copies of every <span className="mono">*.db</span> in the app data
+            directory, production and staging, taken with SQLite{" "}
             <span className="mono">VACUUM INTO</span> while the app runs.
             Bunstation takes one before production switches releases and keeps
             the last few. Restoring replaces those databases and restarts the
@@ -293,14 +293,13 @@ export function SnapshotsSection({ app }: SnapshotsSectionProps) {
                 {pendingRestore.files.length === 0 ? (
                   <>
                     This snapshot has no SQLite files. Restoring removes every{" "}
-                    <span className="mono">*.db</span> from{" "}
-                    <span className="mono">DATA_DIR</span> and restarts{" "}
-                    {app.name}.
+                    <span className="mono">*.db</span> from the app data
+                    directory, production and staging, and restarts {app.name}.
                   </>
                 ) : (
                   <>
-                    Every SQLite database in{" "}
-                    <span className="mono">DATA_DIR</span> is replaced with the{" "}
+                    Every SQLite database in the app data directory, production
+                    and staging, is replaced with the{" "}
                     {pendingRestore.files.length} file
                     {pendingRestore.files.length === 1 ? "" : "s"} from this
                     snapshot, and databases created since are removed. Running
