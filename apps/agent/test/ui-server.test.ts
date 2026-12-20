@@ -1,34 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { openDatabase } from "../src/lib/db.ts";
-import { createCore, createServers } from "../src/server.ts";
+import { startTestStation } from "./helpers.ts";
 
 async function withServers(
   uiDev: boolean,
   run: (base: string) => Promise<void>,
 ): Promise<void> {
-  const db = openDatabase(":memory:");
-  const core = createCore(db, () => ({
-    async run() {
-      return { releaseId: null };
-    },
-  }));
-  const servers = createServers(
-    {
-      hostname: "127.0.0.1",
-      managementPort: 0,
-      publicPort: 0,
-      dataDir: ":memory:",
-      dbPath: ":memory:",
-      uiDev,
-    },
-    core,
-  );
-  const base = `http://127.0.0.1:${servers.management.port}`;
+  const station = await startTestStation({ config: { uiDev } });
   try {
-    await run(base);
+    await run(station.managementBase);
   } finally {
-    await servers.stop();
-    db.close();
+    await station.close();
   }
 }
 

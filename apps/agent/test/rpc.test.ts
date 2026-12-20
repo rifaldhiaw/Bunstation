@@ -1,9 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { Database } from "bun:sqlite";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   contract,
   deployContract,
@@ -11,73 +7,37 @@ import {
   type ApiContractClient,
   type DeployContractClient,
 } from "@bunstation/api";
-import type { EnvVar } from "@bunstation/shared";
 import { createORPCClient, ORPCError } from "@orpc/client";
 import type { JsonifiedClient } from "@orpc/openapi";
 import { OpenAPILink } from "@orpc/openapi/fetch";
-import { openDatabase } from "../src/lib/db.ts";
-import {
-  createCore,
-  createServers,
-  type AgentCore,
-  type AgentServers,
-} from "../src/server.ts";
 import { FakeGitHubApi } from "./fake-github.ts";
+import { startTestStation, type TestStation } from "./helpers.ts";
 
-let db: Database;
-let core: AgentCore;
-let servers: AgentServers;
+let station: TestStation;
+let core: TestStation["core"];
 let base: string;
 let deployBase: string;
 let fakeGithub: FakeGitHubApi;
 let fakeGithubUrl: string;
-let testDataDir: string;
 
-beforeAll(() => {
-  db = openDatabase(":memory:");
-  testDataDir = mkdtempSync(join(tmpdir(), "bunstation-rpc-"));
+beforeAll(async () => {
   fakeGithub = new FakeGitHubApi();
   fakeGithubUrl = "https://hooks.example.com/github";
-  core = createCore(
-    db,
-    () => ({
-      async run() {
-        return { releaseId: null };
-      },
-      async restoreSnapshot(appId, snapshotId) {
-        return {
-          snapshot: core.snapshots.get(appId, snapshotId),
-          preRestoreSnapshot: null,
-          restarted: [],
-        };
-      },
-    }),
-    {
-      dataDir: testDataDir,
+  station = await startTestStation({
+    core: {
       github: {
         fetch: fakeGithub.fetch,
         webhookUrl: () => fakeGithubUrl,
       },
     },
-  );
-  servers = createServers(
-    {
-      hostname: "127.0.0.1",
-      managementPort: 0,
-      publicPort: 0,
-      dataDir: ":memory:",
-      dbPath: ":memory:",
-    },
-    core,
-  );
-  base = `http://127.0.0.1:${servers.management.port}`;
-  deployBase = `http://127.0.0.1:${servers.deploy.port}`;
+  });
+  core = station.core;
+  base = station.managementBase;
+  deployBase = station.deployBase;
 });
 
 afterAll(async () => {
-  await servers.stop();
-  db.close();
-  rmSync(testDataDir, { recursive: true, force: true });
+  await station.close();
 });
 
 const decoder = (
@@ -173,254 +133,6 @@ describe("oRPC API", () => {
       }),
     );
     expect(invalid.code).toBe("INVALID_APP_NAME");
-  });
-
-  test("covers the rest of the management API through the typed client", async () => {
-    const client = createClient();
-
-    expect((await client.github.status()).github.connected).toBe(false);
-
-    const meta = await client.meta();
-    expect(meta.dataDir).toBe(":memory:");
-    expect(meta.managementPort).toBe(0);
-    expect(meta.deployPort).toBe(0);
-
-    const health = await client.system.health();
-    expect(health.health.sample.cpu.cores).toBeGreaterThan(0);
-    expect(health.health.sample.memory.totalBytes).toBeGreaterThan(0);
-    expect(health.health.sample.disk.totalBytes).toBeGreaterThan(0);
-    expect(health.health.sample.disk.path).toBe(testDataDir);
-    expect(health.health.history.length).toBeGreaterThan(0);
-
-    const { app } = await client.apps.create({
-      name: "rpc-full",
-      repoUrl: "https://github.com/acme/full",
-    });
-    expect((await client.apps.get({ appId: app.id })).app.id).toBe(app.id);
-    const healthy = await client.system.health();
-    expect(healthy.health.sample.apps.map((item) => item.appName)).toContain(
-      "rpc-full",
-    );
-
-    expect((await client.apps.env.get({ appId: app.id })).env).toEqual({
-      staging: [],
-      production: [],
-    });
-    expect(
-      await client.apps.env.replace({
-        appId: app.id,
-        env: "staging",
-        vars: [{ key: "CUSTOM_KEY", value: "one" }],
-      }),
-    ).toEqual({
-      vars: [{ key: "CUSTOM_KEY", value: "one" }],
-      applied: false,
-    });
-    expect((await client.apps.env.get({ appId: app.id })).env.staging).toEqual([
-      { key: "CUSTOM_KEY", value: "one" },
-    ]);
-    const badEnv = await expectError(() =>
-      client.apps.env.replace({
-        appId: app.id,
-        env: "staging",
-        vars: "nope" as unknown as EnvVar[],
-      }),
-    );
-    expect(badEnv.code).toBe("INVALID_ENV_VARS");
-
-    expect((await client.apps.versions({ appId: app.id })).versions).toEqual(
-      [],
-    );
-    const nothing = await expectError(() =>
-      client.apps.promote({ appId: app.id }),
-    );
-    expect(nothing.code).toBe("NOTHING_TO_PROMOTE");
-
-    const createdToken = await client.apps.deployTokens.create({
-      appId: app.id,
-      label: "CI",
-    });
-    expect(createdToken.token).toContain(".");
-    expect(createdToken.deployToken.label).toBe("CI");
-    expect(createdToken.deployToken.refPrefix).toBe("refs/heads/main");
-    expect(
-      (await client.apps.deployTokens.list({ appId: app.id })).deployTokens,
-    ).toHaveLength(1);
-    const revoked = await client.deployTokens.revoke({
-      tokenId: createdToken.deployToken.id,
-    });
-    expect(revoked.deployToken.revokedAt).not.toBeNull();
-
-    expect(
-      (await client.apps.snapshots.list({ appId: app.id })).snapshots,
-    ).toEqual([]);
-    const { snapshot } = await client.apps.snapshots.create({
-      appId: app.id,
-    });
-    expect(snapshot.environment).toBe("production");
-    expect(snapshot.files).toEqual([]);
-    const { snapshot: stagingSnapshot } = await client.apps.snapshots.create({
-      appId: app.id,
-      environment: "staging",
-    });
-    expect(stagingSnapshot.environment).toBe("staging");
-    const restored = await client.apps.snapshots.restore({
-      appId: app.id,
-      snapshotId: snapshot.id,
-    });
-    expect(restored.snapshot.id).toBe(snapshot.id);
-
-    expect(
-      (await client.apps.deployments.list({ appId: app.id })).deployments,
-    ).toEqual([]);
-    expect(
-      (
-        await client.apps.deployments.list({
-          appId: app.id,
-          environment: "staging",
-        })
-      ).deployments,
-    ).toEqual([]);
-    const { deployment } = await client.apps.deployments.create({
-      appId: app.id,
-      env: "staging",
-      ref: "refs/heads/main",
-      sha: "a".repeat(40),
-    });
-    expect(deployment.status).toBe("queued");
-    expect(deployment.trigger).toBe("dashboard");
-    expect(
-      (await client.apps.deployments.list({ appId: app.id })).deployments.map(
-        (item) => item.id,
-      ),
-    ).toEqual([deployment.id]);
-    expect(
-      (await client.deployments.get({ deploymentId: deployment.id })).deployment
-        .id,
-    ).toBe(deployment.id);
-    expect(
-      (await client.deployments.logs({ deploymentId: deployment.id })).lines,
-    ).toEqual([]);
-    expect(
-      (await client.deployments.list()).deployments.map((item) => item.id),
-    ).toContain(deployment.id);
-
-    const missingDeployment = await expectError(() =>
-      client.deployments.get({ deploymentId: "missing" }),
-    );
-    expect(missingDeployment.code).toBe("DEPLOYMENT_NOT_FOUND");
-
-    expect((await client.cloudflare.status()).cloudflare.connected).toBe(false);
-    expect((await client.apps.domains.list({ appId: app.id })).domains).toEqual(
-      [],
-    );
-    const domainWithoutCloudflare = await expectError(() =>
-      client.apps.domains.add({
-        appId: app.id,
-        environment: "staging",
-        hostname: "api.other.org",
-      }),
-    );
-    expect(domainWithoutCloudflare.code).toBe("CLOUDFLARE_NOT_CONNECTED");
-    const missingDomain = await expectError(() =>
-      client.domains.remove({ domainId: "missing" }),
-    );
-    expect(missingDomain.code).toBe("CUSTOM_DOMAIN_NOT_FOUND");
-
-    const runtimes = (await client.runtimes.list()).runtimes;
-    expect(runtimes).toContainEqual(
-      expect.objectContaining({
-        version: process.versions.bun,
-        base: true,
-        default: true,
-        inUse: true,
-      }),
-    );
-    const badRuntime = await expectError(() =>
-      client.runtimes.install({ version: "nope" }),
-    );
-    expect(badRuntime.code).toBe("INVALID_BUN_VERSION");
-    const missingRuntime = await expectError(() =>
-      client.runtimes.rebuild({ version: "9.9.9" }),
-    );
-    expect(missingRuntime.code).toBe("RUNTIME_NOT_FOUND");
-    const baseRemoval = await expectError(() =>
-      client.runtimes.remove({ version: process.versions.bun }),
-    );
-    expect(baseRemoval.code).toBe("RUNTIME_IN_USE");
-
-    expect((await client.notifications.status()).notifications).toEqual({
-      webhookUrl: null,
-      provider: null,
-    });
-    const badWebhook = await expectError(() =>
-      client.notifications.configure({ webhookUrl: "ftp://example.org" }),
-    );
-    expect(badWebhook.code).toBe("INVALID_NOTIFICATION_URL");
-    const unconfiguredTest = await expectError(() =>
-      client.notifications.test(),
-    );
-    expect(unconfiguredTest.code).toBe("NOTIFICATIONS_NOT_CONFIGURED");
-    expect(
-      (
-        await client.notifications.configure({
-          webhookUrl: "https://hooks.example.org/abc",
-        })
-      ).notifications,
-    ).toEqual({
-      webhookUrl: "https://hooks.example.org/abc",
-      provider: "json",
-    });
-    expect(
-      (
-        await client.notifications.configure({
-          webhookUrl: "https://hooks.slack.com/services/T000/B000/XXXX",
-        })
-      ).notifications,
-    ).toEqual({
-      webhookUrl: "https://hooks.slack.com/services/T000/B000/XXXX",
-      provider: "slack",
-    });
-    expect(
-      (await client.notifications.configure({ webhookUrl: null }))
-        .notifications,
-    ).toEqual({ webhookUrl: null, provider: null });
-
-    expect((await client.agentBackups.list()).backups).toEqual([]);
-    const { backup } = await client.agentBackups.create();
-    expect(backup.reason).toBe("manual");
-    expect(backup.dbBytes).toBeGreaterThan(0);
-    expect(
-      (await client.agentBackups.list()).backups.map((item) => item.id),
-    ).toEqual([backup.id]);
-    expect(
-      await client.agentBackups.remove({ backupId: backup.id }),
-    ).toBeUndefined();
-    const missingBackup = await expectError(() =>
-      client.agentBackups.remove({ backupId: backup.id }),
-    );
-    expect(missingBackup.code).toBe("AGENT_BACKUP_NOT_FOUND");
-
-    const { snapshot: drillTarget } = await client.apps.snapshots.create({
-      appId: app.id,
-    });
-    const { drill } = await client.apps.snapshots.drill({
-      appId: app.id,
-      snapshotId: drillTarget.id,
-    });
-    expect(drill.snapshot.id).toBe(drillTarget.id);
-    expect(drill.files).toEqual([]);
-    const noStorage = await expectError(() =>
-      client.apps.snapshots.upload({
-        appId: app.id,
-        snapshotId: drillTarget.id,
-      }),
-    );
-    expect(noStorage.code).toBe("STORAGE_NOT_CONFIGURED");
-
-    expect(await client.apps.delete({ appId: app.id })).toBeUndefined();
-    const deleted = await expectError(() => client.apps.get({ appId: app.id }));
-    expect(deleted.code).toBe("APP_NOT_FOUND");
   });
 
   test("serves the deploy API through the typed client with bearer auth", async () => {

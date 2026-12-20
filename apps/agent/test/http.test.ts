@@ -1,31 +1,24 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
+  AgentBackupInfo,
   AppEnv,
   AppWithEnvironments,
   CloudflareStatus,
+  CustomDomainInfo,
   Deployment,
   DeployTokenMeta,
   EnvVar,
+  NotificationStatus,
+  RuntimeInfo,
+  SnapshotDrillResult,
   SnapshotInfo,
   SnapshotRestoreResult,
   VersionInfo,
 } from "@bunstation/shared";
-import { openDatabase } from "../src/lib/db.ts";
-import {
-  createCore,
-  createServers,
-  type AgentCore,
-  type AgentServers,
-} from "../src/server.ts";
+import { startTestStation, type TestStation } from "./helpers.ts";
 
 interface AppResponse {
   app: AppWithEnvironments;
@@ -53,51 +46,23 @@ interface ErrorResponse {
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
 
-let db: Database;
-let core: AgentCore;
-let servers: AgentServers;
+let station: TestStation;
+let core: TestStation["core"];
 let managementBase: string;
 let deployBase: string;
 let appCounter = 0;
 let snapshotDataDir: string;
 
-beforeAll(() => {
-  snapshotDataDir = mkdtempSync(join(process.cwd(), ".data-test-"));
-  db = openDatabase(":memory:");
-  core = createCore(
-    db,
-    () => ({
-      async run(deployment) {
-        return { releaseId: deployment.releaseId };
-      },
-      async restoreSnapshot(appId, snapshotId) {
-        return {
-          snapshot: core.snapshots.get(appId, snapshotId),
-          preRestoreSnapshot: null,
-          restarted: [],
-        };
-      },
-    }),
-    { dataDir: snapshotDataDir, snapshotRetention: 3 },
-  );
-  servers = createServers(
-    {
-      hostname: "127.0.0.1",
-      managementPort: 0,
-      publicPort: 0,
-      dataDir: ":memory:",
-      dbPath: ":memory:",
-    },
-    core,
-  );
-  managementBase = `http://127.0.0.1:${servers.management.port}`;
-  deployBase = `http://127.0.0.1:${servers.deploy.port}`;
+beforeAll(async () => {
+  station = await startTestStation({ core: { snapshotRetention: 3 } });
+  core = station.core;
+  managementBase = station.managementBase;
+  deployBase = station.deployBase;
+  snapshotDataDir = station.dataDir;
 });
 
 afterAll(async () => {
-  await servers.stop();
-  db.close();
-  rmSync(snapshotDataDir, { recursive: true, force: true });
+  await station.close();
 });
 
 function nextAppName(): string {
@@ -1011,6 +976,24 @@ describe("Snapshots API", () => {
       snapshot.id,
     ]);
 
+    const drilled = await request<{ drill: SnapshotDrillResult }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots/${snapshot.id}/drill`,
+      { method: "POST" },
+    );
+    expect(drilled.status).toBe(200);
+    expect(drilled.body.drill.snapshot.id).toBe(snapshot.id);
+    expect(drilled.body.drill.files[0]?.path).toBe("app.db");
+    expect(drilled.body.drill.files[0]?.tables).toBe(1);
+
+    const upload = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/snapshots/${snapshot.id}/upload`,
+      { method: "POST" },
+    );
+    expect(upload.status).toBe(409);
+    expect(upload.body.error.code).toBe("STORAGE_NOT_CONFIGURED");
+
     const restored = await request<SnapshotRestoreResult>(
       managementBase,
       `/api/v1/apps/${app.id}/snapshots/${snapshot.id}/restore`,
@@ -1043,5 +1026,195 @@ describe("Snapshots API", () => {
     );
     expect(createMissing.status).toBe(404);
     expect(createMissing.body.error.code).toBe("APP_NOT_FOUND");
+  });
+});
+
+describe("Notifications API", () => {
+  test("reports status, validates URLs and configures JSON and Slack webhooks", async () => {
+    const initial = await request<{ notifications: NotificationStatus }>(
+      managementBase,
+      "/api/v1/notifications",
+    );
+    expect(initial.status).toBe(200);
+    expect(initial.body.notifications).toEqual({
+      webhookUrl: null,
+      provider: null,
+    });
+
+    const badWebhook = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/notifications",
+      {
+        method: "PUT",
+        body: JSON.stringify({ webhookUrl: "ftp://example.org" }),
+      },
+    );
+    expect(badWebhook.status).toBe(400);
+    expect(badWebhook.body.error.code).toBe("INVALID_NOTIFICATION_URL");
+
+    const unconfiguredTest = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/notifications/test",
+      { method: "POST" },
+    );
+    expect(unconfiguredTest.status).toBe(409);
+    expect(unconfiguredTest.body.error.code).toBe(
+      "NOTIFICATIONS_NOT_CONFIGURED",
+    );
+
+    const json = await request<{ notifications: NotificationStatus }>(
+      managementBase,
+      "/api/v1/notifications",
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          webhookUrl: "https://hooks.example.org/abc",
+        }),
+      },
+    );
+    expect(json.status).toBe(200);
+    expect(json.body.notifications).toEqual({
+      webhookUrl: "https://hooks.example.org/abc",
+      provider: "json",
+    });
+
+    const slack = await request<{ notifications: NotificationStatus }>(
+      managementBase,
+      "/api/v1/notifications",
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          webhookUrl: "https://hooks.slack.com/services/T000/B000/XXXX",
+        }),
+      },
+    );
+    expect(slack.status).toBe(200);
+    expect(slack.body.notifications.provider).toBe("slack");
+
+    const cleared = await request<{ notifications: NotificationStatus }>(
+      managementBase,
+      "/api/v1/notifications",
+      { method: "PUT", body: JSON.stringify({ webhookUrl: null }) },
+    );
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.notifications).toEqual({
+      webhookUrl: null,
+      provider: null,
+    });
+  });
+});
+
+describe("Agent backups, runtimes and domains API", () => {
+  test("lists, creates and removes agent backups", async () => {
+    const empty = await request<{ backups: AgentBackupInfo[] }>(
+      managementBase,
+      "/api/v1/agent-backups",
+    );
+    expect(empty.status).toBe(200);
+    expect(empty.body.backups).toEqual([]);
+
+    const created = await request<{ backup: AgentBackupInfo }>(
+      managementBase,
+      "/api/v1/agent-backups",
+      { method: "POST" },
+    );
+    expect(created.status).toBe(201);
+    expect(created.body.backup.reason).toBe("manual");
+    expect(created.body.backup.dbBytes).toBeGreaterThan(0);
+
+    const listed = await request<{ backups: AgentBackupInfo[] }>(
+      managementBase,
+      "/api/v1/agent-backups",
+    );
+    expect(listed.body.backups.map((item) => item.id)).toEqual([
+      created.body.backup.id,
+    ]);
+
+    const removed = await request<null>(
+      managementBase,
+      `/api/v1/agent-backups/${created.body.backup.id}`,
+      { method: "DELETE" },
+    );
+    expect(removed.status).toBe(204);
+
+    const missing = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/agent-backups/${created.body.backup.id}`,
+      { method: "DELETE" },
+    );
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe("AGENT_BACKUP_NOT_FOUND");
+  });
+
+  test("lists runtimes and rejects bad versions and in-use removal", async () => {
+    const list = await request<{ runtimes: RuntimeInfo[] }>(
+      managementBase,
+      "/api/v1/runtimes",
+    );
+    expect(list.status).toBe(200);
+    expect(list.body.runtimes).toContainEqual(
+      expect.objectContaining({
+        version: process.versions.bun,
+        base: true,
+        default: true,
+        inUse: true,
+      }),
+    );
+
+    const badInstall = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/runtimes",
+      { method: "POST", body: JSON.stringify({ version: "nope" }) },
+    );
+    expect(badInstall.status).toBe(400);
+    expect(badInstall.body.error.code).toBe("INVALID_BUN_VERSION");
+
+    const missingRebuild = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/runtimes/9.9.9/rebuild",
+      { method: "POST" },
+    );
+    expect(missingRebuild.status).toBe(404);
+    expect(missingRebuild.body.error.code).toBe("RUNTIME_NOT_FOUND");
+
+    const inUse = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/runtimes/${process.versions.bun}`,
+      { method: "DELETE" },
+    );
+    expect(inUse.status).toBe(409);
+    expect(inUse.body.error.code).toBe("RUNTIME_IN_USE");
+  });
+
+  test("lists, rejects and removes custom domains", async () => {
+    const app = await createApp();
+    const empty = await request<{ domains: CustomDomainInfo[] }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/domains`,
+    );
+    expect(empty.status).toBe(200);
+    expect(empty.body.domains).toEqual([]);
+
+    const disconnected = await request<ErrorResponse>(
+      managementBase,
+      `/api/v1/apps/${app.id}/domains`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          environment: "staging",
+          hostname: "api.other.org",
+        }),
+      },
+    );
+    expect(disconnected.status).toBe(409);
+    expect(disconnected.body.error.code).toBe("CLOUDFLARE_NOT_CONNECTED");
+
+    const missing = await request<ErrorResponse>(
+      managementBase,
+      "/api/v1/domains/missing",
+      { method: "DELETE" },
+    );
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe("CUSTOM_DOMAIN_NOT_FOUND");
   });
 });

@@ -1,55 +1,28 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import type { Database } from "bun:sqlite";
 import type { Deployment } from "@bunstation/shared";
-import { AppService } from "../src/services/apps.ts";
-import { openDatabase } from "../src/lib/db.ts";
-import {
-  createCore,
-  createServers,
-  type AgentCore,
-  type AgentServers,
-} from "../src/server.ts";
+import { startTestStation, type TestStation } from "./helpers.ts";
 
 const SECRET = "test-webhook-secret";
 const SHA_A = "a".repeat(40);
 
-let db: Database;
-let core: AgentCore;
-let servers: AgentServers;
-let apps: AppService;
+let station: TestStation;
+let core: TestStation["core"];
 let deployBase: string;
 
-beforeAll(() => {
-  db = openDatabase(":memory:");
-  core = createCore(db, () => ({
-    async run(deployment) {
-      return { releaseId: deployment.releaseId };
-    },
-  }));
-  apps = new AppService(db);
-  apps.create({
+beforeAll(async () => {
+  station = await startTestStation({ config: { webhookSecret: SECRET } });
+  core = station.core;
+  deployBase = station.deployBase;
+  core.apps.create({
     name: "hello",
     repoUrl: "https://github.com/acme/hello",
     stagingBranch: "main",
   });
-  servers = createServers(
-    {
-      hostname: "127.0.0.1",
-      managementPort: 0,
-      publicPort: 0,
-      dataDir: ":memory:",
-      dbPath: ":memory:",
-      webhookSecret: SECRET,
-    },
-    core,
-  );
-  deployBase = `http://127.0.0.1:${servers.deploy.port}`;
 });
 
 afterAll(async () => {
-  await servers.stop();
-  db.close();
+  await station.close();
 });
 
 function sign(body: string, secret = SECRET): string {
