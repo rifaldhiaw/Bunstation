@@ -32,9 +32,9 @@ no Docker, SQLite by default.
   S3-compatible upload); agent DB + `apps/<app>/env/*.env` backups (manual and
   daily); old snapshots and releases pruned.
 - **App data:** each environment has its own `DATA_DIR` (production
-  `apps/<app>/data`, staging `apps/<app>/data/staging`), so staging never
-  touches production's SQLite files. Apps migrate their own database at startup
-  (see [App data and migrations](#app-data-and-migrations)).
+  `apps/<app>/data/production`, staging `apps/<app>/data/staging`), so staging
+  never touches production's SQLite files. Apps migrate their own database at
+  startup (see [App data and migrations](#app-data-and-migrations)).
 
 ## Requirements
 
@@ -136,7 +136,7 @@ tunnel fail sync with the hostname named.
 ## App data and migrations
 
 Each environment has its own `DATA_DIR`: production uses
-`/var/lib/bunstation/apps/<app>/data`, staging uses
+`/var/lib/bunstation/apps/<app>/data/production`, staging uses
 `/var/lib/bunstation/apps/<app>/data/staging`. Both sit under the app data
 directory that snapshots cover. Staging and production never share a database
 file.

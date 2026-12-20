@@ -898,7 +898,13 @@ describe("Snapshots API", () => {
     expect(empty.status).toBe(200);
     expect(empty.body.snapshots).toEqual([]);
 
-    const dataDir = join(snapshotDataDir, "apps", app.name, "data");
+    const dataDir = join(
+      snapshotDataDir,
+      "apps",
+      app.name,
+      "data",
+      "production",
+    );
     mkdirSync(dataDir, { recursive: true });
     const appDb = new Database(join(dataDir, "app.db"), { create: true });
     appDb.run("PRAGMA journal_mode = WAL");
@@ -916,7 +922,9 @@ describe("Snapshots API", () => {
     expect(snapshot.appId).toBe(app.id);
     expect(snapshot.reason).toBe("manual");
     expect(snapshot.releaseId).toBeNull();
-    expect(snapshot.files.map((file) => file.path)).toEqual(["app.db"]);
+    expect(snapshot.files.map((file) => file.path)).toEqual([
+      "production/app.db",
+    ]);
     expect(snapshot.files[0]!.bytes).toBeGreaterThan(0);
     expect(snapshot.totalBytes).toBe(snapshot.files[0]!.bytes);
 

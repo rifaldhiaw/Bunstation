@@ -84,11 +84,16 @@ describe("Schedules", () => {
       name: "good",
       repoUrl: "https://github.com/acme/good",
     });
-    const badData = appPaths(harness.dir, "bad").dataDir;
+    const badData = join(appPaths(harness.dir, "bad").dataDir, "production");
     mkdirSync(badData, { recursive: true });
     writeFileSync(join(badData, "bad.db"), "not a sqlite database");
     seedDatabase(
-      join(appPaths(harness.dir, "good").dataDir, "nested", "app.db"),
+      join(
+        appPaths(harness.dir, "good").dataDir,
+        "production",
+        "nested",
+        "app.db",
+      ),
     );
 
     harness.schedules.start();
@@ -108,7 +113,7 @@ describe("Schedules", () => {
     expect(goodSnapshots).toHaveLength(1);
     expect(goodSnapshots[0]?.reason).toBe("scheduled");
     expect(goodSnapshots[0]?.files.map((file) => file.path)).toEqual([
-      "nested/app.db",
+      "production/nested/app.db",
     ]);
     expect(
       harness.logs.some((line) =>
@@ -128,7 +133,9 @@ describe("Schedules", () => {
       name: "good",
       repoUrl: "https://github.com/acme/good",
     });
-    seedDatabase(join(appPaths(harness.dir, "good").dataDir, "app.db"));
+    seedDatabase(
+      join(appPaths(harness.dir, "good").dataDir, "production", "app.db"),
+    );
     const paths = appPaths(harness.dir, "good");
     mkdirSync(paths.snapshotsDir, { recursive: true });
 

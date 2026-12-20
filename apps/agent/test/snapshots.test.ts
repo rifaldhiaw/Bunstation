@@ -109,22 +109,25 @@ describe("SnapshotsService", () => {
 
   test("snapshots and restores staging and production databases", () => {
     const paths = appPaths(dataDir, "api");
-    mkdirSync(paths.stagingDataDir, { recursive: true });
-    const productionDb = createDatabase(join(paths.dataDir, "app.db"), [
+    const productionDir = join(paths.dataDir, "production");
+    const stagingDir = join(paths.dataDir, "staging");
+    mkdirSync(productionDir, { recursive: true });
+    mkdirSync(stagingDir, { recursive: true });
+    const productionDb = createDatabase(join(productionDir, "app.db"), [
       "production kept",
     ]);
-    const stagingDb = createDatabase(join(paths.stagingDataDir, "app.db"), [
+    const stagingDb = createDatabase(join(stagingDir, "app.db"), [
       "staging kept",
     ]);
     const snapshot = snapshots.create(appId, { reason: "pre-production" });
 
     expect(snapshot.files.map((file) => file.path)).toEqual([
-      "app.db",
+      "production/app.db",
       "staging/app.db",
     ]);
-    expect(readNotes(join(paths.snapshotsDir, snapshot.id, "app.db"))).toEqual([
-      "production kept",
-    ]);
+    expect(
+      readNotes(join(paths.snapshotsDir, snapshot.id, "production", "app.db")),
+    ).toEqual(["production kept"]);
     expect(
       readNotes(join(paths.snapshotsDir, snapshot.id, "staging", "app.db")),
     ).toEqual(["staging kept"]);
@@ -133,40 +136,41 @@ describe("SnapshotsService", () => {
     stagingDb.run("INSERT INTO notes (text) VALUES ('staging dropped')");
     productionDb.close();
     stagingDb.close();
-    createDatabase(join(paths.stagingDataDir, "new.db"), [
-      "staging newer",
-    ]).close();
+    createDatabase(join(stagingDir, "new.db"), ["staging newer"]).close();
 
     snapshots.restoreData(snapshot);
 
-    expect(readNotes(join(paths.dataDir, "app.db"))).toEqual([
+    expect(readNotes(join(productionDir, "app.db"))).toEqual([
       "production kept",
     ]);
-    expect(readNotes(join(paths.stagingDataDir, "app.db"))).toEqual([
-      "staging kept",
-    ]);
-    expect(existsSync(join(paths.stagingDataDir, "new.db"))).toBe(false);
-    expect(existsSync(join(paths.stagingDataDir, "new.db-wal"))).toBe(false);
-    expect(existsSync(join(paths.stagingDataDir, "app.db-wal"))).toBe(false);
+    expect(readNotes(join(stagingDir, "app.db"))).toEqual(["staging kept"]);
+    expect(existsSync(join(stagingDir, "new.db"))).toBe(false);
+    expect(existsSync(join(stagingDir, "new.db-wal"))).toBe(false);
+    expect(existsSync(join(stagingDir, "app.db-wal"))).toBe(false);
   });
 
-  test("restores snapshots taken before staging had its own DATA_DIR", () => {
+  test("removes databases created since the snapshot in either environment", () => {
     const paths = appPaths(dataDir, "api");
-    mkdirSync(paths.stagingDataDir, { recursive: true });
-    const productionDb = createDatabase(join(paths.dataDir, "app.db"), [
+    const productionDir = join(paths.dataDir, "production");
+    const stagingDir = join(paths.dataDir, "staging");
+    mkdirSync(productionDir, { recursive: true });
+    mkdirSync(stagingDir, { recursive: true });
+    const productionDb = createDatabase(join(productionDir, "app.db"), [
       "kept",
     ]);
     const snapshot = snapshots.create(appId, { reason: "manual" });
-    expect(snapshot.files.map((file) => file.path)).toEqual(["app.db"]);
+    expect(snapshot.files.map((file) => file.path)).toEqual([
+      "production/app.db",
+    ]);
 
     productionDb.run("INSERT INTO notes (text) VALUES ('dropped')");
     productionDb.close();
-    createDatabase(join(paths.stagingDataDir, "app.db"), ["staging"]).close();
+    createDatabase(join(stagingDir, "app.db"), ["staging"]).close();
 
     snapshots.restoreData(snapshot);
 
-    expect(readNotes(join(paths.dataDir, "app.db"))).toEqual(["kept"]);
-    expect(existsSync(join(paths.stagingDataDir, "app.db"))).toBe(false);
+    expect(readNotes(join(productionDir, "app.db"))).toEqual(["kept"]);
+    expect(existsSync(join(stagingDir, "app.db"))).toBe(false);
   });
 
   test("rejects files that are not SQLite databases and leaves no snapshot behind", () => {

@@ -161,7 +161,7 @@ async function addNote(port: number, text: string): Promise<void> {
 function snapshotNotes(
   harness: Harness,
   snapshotId: string,
-  path = "app.db",
+  path = "production/app.db",
 ): string[] {
   const db = new Database(
     join(
@@ -592,7 +592,16 @@ describe("DeployPipeline", () => {
         ),
       ).toBe(true);
       expect(
-        existsSync(join(harness.dataDir, "apps", "hello", "data", "app.db")),
+        existsSync(
+          join(
+            harness.dataDir,
+            "apps",
+            "hello",
+            "data",
+            "production",
+            "app.db",
+          ),
+        ),
       ).toBe(true);
     } finally {
       await disposeHarness(harness);
@@ -692,7 +701,7 @@ describe("DeployPipeline", () => {
       expect(secondSnapshot.reason).toBe("pre-production");
       expect(secondSnapshot.releaseId).toBe(firstReleaseId);
       expect(secondSnapshot.files.map((file) => file.path)).toEqual([
-        "app.db",
+        "production/app.db",
         "staging/app.db",
       ]);
       expect(snapshotNotes(harness, secondSnapshot.id)).toEqual([
@@ -818,7 +827,14 @@ describe("DeployPipeline", () => {
       expect(harness.snapshots.list(harness.app.id)).toHaveLength(1);
 
       writeFileSync(
-        join(harness.dataDir, "apps", "hello", "data", "broken.db"),
+        join(
+          harness.dataDir,
+          "apps",
+          "hello",
+          "data",
+          "production",
+          "broken.db",
+        ),
         "this is not a database",
       );
 

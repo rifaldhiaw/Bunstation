@@ -81,8 +81,8 @@ app.aot` → manifest + release row → activate → health check → rollback �
   One active deploy per app-env; newer queued supersedes; `recoverInterrupted`
   fails interrupted deploys.
 - **Staging vs production:** each environment runs with its own `DATA_DIR`
-  (`envDataDir` in `lib/paths.ts`: production `apps/<app>/data`, staging
-  `apps/<app>/data/staging`). Staging restarts in place on its port. Production is
+  (`envDataDir` in `lib/paths.ts`: production `apps/<app>/data/production`,
+  staging `apps/<app>/data/staging`). Staging restarts in place on its port. Production is
   blue-green: `FrontDoor` (`deploy/frontdoor.ts`) listens on the environment
   port and proxies to the active colour port; deploy/promote/rollback/env change
   starts the idle colour, waits for health, flips, records `activeColor` +
