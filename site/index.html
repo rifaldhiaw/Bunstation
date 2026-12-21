@@ -6,13 +6,13 @@
     <title>Bunstation — a deploy button for the apps you build alone</title>
     <meta
       name="description"
-      content="Push-to-deploy for Bun apps, Vite, Nitro and React Router SPAs on your own VPS. Push to main and staging goes live; promote the same release to production in one click. Bun 1.5, SQLite, systemd and Cloudflare Tunnel. No Docker."
+      content="Push-to-deploy for Bun apps, Vite, Nitro and React Router SPAs on your own VPS. Staging goes live on push; promote the same release to production in one click. Env vars found from .env.example, Bun 1.5, SQLite, systemd, Cloudflare Tunnel. No Docker."
     />
     <meta name="theme-color" content="#f3f4ef" />
     <meta property="og:title" content="Bunstation" />
     <meta
       property="og:description"
-      content="A deploy button for the apps you build alone. Push-to-deploy on your own VPS for Bun 1.5 apps. No Docker."
+      content="A deploy button for the apps you build alone. Push-to-deploy for Bun 1.5 apps on your own VPS, with env vars read from .env.example. No Docker."
     />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles.css" />
@@ -45,21 +45,24 @@
         </a>
         <nav class="top__nav" aria-label="Main">
           <a class="top__link top__link--wide" href="#how">How it works</a>
+          <a class="top__link top__link--wide" href="#env">Env vars</a>
           <a class="top__link" href="https://github.com/rifaldhiaw/Bunstation"
             >GitHub</a
           >
           <a class="top__cta" href="#install">Install</a>
         </nav>
       </div>
+      <span class="top__rail" data-progress aria-hidden="true"></span>
     </header>
 
     <main id="main">
       <section class="hero" aria-labelledby="hero-title">
+        <div class="hero__backdrop" aria-hidden="true"></div>
         <div class="wrap hero__inner">
           <div class="hero__intro">
             <a class="hero__tag" href="#built">
               <span class="dot" aria-hidden="true"></span>
-              <strong>v0.1.0</strong>
+              <strong>v0.2.2</strong>
               <span class="hero__tag-note">open source, built in public</span>
             </a>
 
@@ -113,6 +116,14 @@
                   <dt>Ingress</dt>
                   <dd>Cloudflare Tunnel</dd>
                 </div>
+                <div>
+                  <dt>Env vars</dt>
+                  <dd>Detected from <code>.env.example</code></dd>
+                </div>
+                <div>
+                  <dt>Artifact</dt>
+                  <dd>Source, bundle or AOT</dd>
+                </div>
               </dl>
             </div>
           </div>
@@ -120,12 +131,18 @@
             <div
               class="console"
               data-console
+              role="group"
               aria-label="Interactive deploy demo for a sample app"
             >
               <div class="console__bar">
                 <span class="console__name">notes</span>
                 <span class="console__path mono">apps/notes</span>
-                <span class="console__try">
+                <button
+                  class="console__try"
+                  type="button"
+                  data-action="replay"
+                  aria-label="Run the deploy demo"
+                >
                   <svg
                     viewBox="0 0 16 16"
                     width="12"
@@ -137,8 +154,8 @@
                       fill="currentColor"
                     />
                   </svg>
-                  Try it
-                </span>
+                  <span>Try it</span>
+                </button>
               </div>
 
               <div class="lane" data-lane="staging" data-status="live">
@@ -170,7 +187,32 @@
                     <span data-state>Live</span>
                   </span>
                 </div>
-                <p class="lane__host mono">notes-staging.yourzone.dev</p>
+                <div class="lane__hostrow">
+                  <p class="lane__host mono">notes-staging.yourzone.dev</p>
+                  <a
+                    class="lane__open"
+                    href="https://notes-staging.yourzone.dev"
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Open staging URL"
+                    title="Quick open staging URL"
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="12"
+                      height="12"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M5.5 10.5 10.5 5.5" />
+                      <path d="M6.5 5.5h4v4" />
+                    </svg>
+                  </a>
+                </div>
                 <p class="lane__facts mono">
                   <span>127.0.0.1:20000</span>
                   <span>release <strong data-sha>8f2a1c04</strong></span>
@@ -205,7 +247,32 @@
                     <span data-state>Live</span>
                   </span>
                 </div>
-                <p class="lane__host mono">notes.yourzone.dev</p>
+                <div class="lane__hostrow">
+                  <p class="lane__host mono">notes.yourzone.dev</p>
+                  <a
+                    class="lane__open"
+                    href="https://notes.yourzone.dev"
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Open production URL"
+                    title="Quick open production URL"
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="12"
+                      height="12"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M5.5 10.5 10.5 5.5" />
+                      <path d="M6.5 5.5h4v4" />
+                    </svg>
+                  </a>
+                </div>
                 <p class="lane__facts mono">
                   <span>127.0.0.1:20001</span>
                   <span>release <strong data-sha>3c91e7aa</strong></span>
@@ -231,6 +298,7 @@
               <div
                 class="console__log"
                 data-log
+                role="log"
                 aria-live="polite"
                 aria-label="Deploy log"
               >
@@ -238,6 +306,13 @@
                   <span class="log__tag">[push]</span>
                   <span class="log__text"
                     >main 8f2a1c04 · rifaldhiaw/notes</span
+                  >
+                </p>
+                <p class="log">
+                  <span class="log__tag">[env]</span>
+                  <span class="log__text"
+                    >env template: .env.example suggests BETTER_AUTH_SECRET,
+                    BETTER_AUTH_URL</span
                   >
                 </p>
                 <p class="log">
@@ -275,37 +350,220 @@
               moves unless you say so.
             </p>
           </div>
-          <ol class="steps__list">
-            <li>
+          <ol class="steps__list" data-route>
+            <li class="stop" data-stop="push">
+              <span class="stop__mark" aria-hidden="true"
+                ><span class="stop__dot"></span
+              ></span>
               <span class="chip mono">git push</span>
               <h3>Push to main</h3>
               <p>
                 The GitHub webhook queues a staging deploy for the app's branch.
                 Tags are ignored.
               </p>
+              <p class="stop__meta mono">webhook · refs/heads/main</p>
             </li>
-            <li>
+            <li class="stop" data-stop="build">
+              <span class="stop__mark" aria-hidden="true"
+                ><span class="stop__dot"></span
+              ></span>
               <span class="chip mono">bun run build</span>
               <h3>Staging comes up</h3>
               <p>
-                Bunstation installs, runs <code>bun run build</code> when the
-                package has one, then starts the release on its own port and
-                waits for the health check. Bun server apps and Nitro builds run
-                with the shared Bun runtime; static sites are served directly by
-                the agent, no process to start. If it fails, the last release
-                comes back.
+                Bunstation installs, runs <code>bun run build</code> when there
+                is one, then starts the release on its own port and waits for
+                health. Bun servers and Nitro use the shared Bun runtime; static
+                sites are served by the agent. It also rescans the env template
+                and logs missing keys as a warning. If it fails, the last
+                release comes back.
               </p>
+              <p class="stop__meta mono">env check · health 200 · rollback</p>
             </li>
-            <li>
+            <li class="stop" data-stop="flip">
+              <span class="stop__mark" aria-hidden="true"
+                ><span class="stop__dot"></span
+              ></span>
               <span class="chip mono">promote</span>
               <h3>You promote</h3>
               <p>
                 One click starts the same artifact in production with no
-                rebuild. Rolling back picks an older release that was live in
+                rebuild, after a pre-production snapshot and a passing health
+                check. Rolling back picks an older release that was live in
                 production.
               </p>
+              <p class="stop__meta mono">snapshot · health · flip</p>
             </li>
           </ol>
+        </div>
+      </section>
+
+      <section class="envsec" id="env" aria-labelledby="env-title">
+        <div class="wrap">
+          <div class="sec-head">
+            <h2 id="env-title">Env vars are found, not copied.</h2>
+            <p>
+              Add an app and Bunstation checks the repo through the GitHub API
+              for <code>.env.example</code>, <code>.env.sample</code> or
+              <code>.env.template</code> — never your <code>.env</code>. Secret
+              keys get a 32-byte <strong>Generate</strong>, URL keys suggest
+              that environment's public hostname, and the keys Bunstation sets
+              itself are skipped. Leave a value empty to skip it for now. The
+              Env vars section keeps the latest template as a checklist, with
+              Add missing, Copy from staging and warnings for placeholder or
+              localhost values.
+            </p>
+          </div>
+
+          <div class="envsec__grid">
+            <div class="envfile" data-scan>
+              <div class="envfile__bar">
+                <span class="envfile__file mono">.env.example</span>
+                <span class="envfile__found"
+                  ><span class="lamp" aria-hidden="true"></span>found</span
+                >
+              </div>
+              <pre
+                class="envfile__code"
+              ><code><span class="envline"># Generate one with `bun x auth@latest secret`</span><span class="envline envline--hit">BETTER_AUTH_SECRET=replace-with-a-random-secret-at-least-32-characters</span><span class="envline envline--hit">BETTER_AUTH_URL=http://localhost:3000</span><span class="envline envline--skip">PORT=3000</span><span class="envline"># SQLite file location (optional). Default: ./data/app.db</span><span class="envline envline--opt"># DATABASE_PATH=./data/app.db</span></code></pre>
+              <span class="envfile__beam" aria-hidden="true"></span>
+              <p class="envfile__note">
+                Checked through the GitHub API with the connected token; a
+                committed <span class="mono">.env</span> is never read.
+              </p>
+              <dl class="envfile__legend">
+                <div>
+                  <dt>BETTER_AUTH_SECRET</dt>
+                  <dd>secret, gets a Generate button</dd>
+                </div>
+                <div>
+                  <dt>BETTER_AUTH_URL</dt>
+                  <dd>URL, suggests the env hostname</dd>
+                </div>
+                <div>
+                  <dt>PORT</dt>
+                  <dd>injected by Bunstation, skipped</dd>
+                </div>
+                <div>
+                  <dt>DATABASE_PATH</dt>
+                  <dd>optional, add in one click</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div
+              class="envcheck"
+              data-envcheck
+              role="group"
+              aria-label="Example env checklist"
+            >
+              <div class="envcheck__head">
+                <h3 class="envcheck__title">Env vars</h3>
+                <span class="envcheck__status" data-env-status>
+                  <span class="lamp" aria-hidden="true"></span>
+                  <span class="status-text">1 missing from template</span>
+                </span>
+              </div>
+              <div class="envcheck__tabs">
+                <span class="env-tab"
+                  >Staging <span class="env-tab__count">2</span></span
+                >
+                <span class="env-tab" data-active="true"
+                  >Production
+                  <span class="env-tab__count" data-env-prod-count
+                    >1</span
+                  ></span
+                >
+              </div>
+              <div class="envcheck__notice">
+                <p class="envcheck__from">
+                  From <span class="mono">.env.example</span
+                  ><span class="envcheck__commit">
+                    · commit <span class="mono">8f2a1c0</span></span
+                  >
+                </p>
+                <p class="envcheck__note" data-env-note>
+                  2 suggested vars · Staging 0 missing · Production 1 missing.
+                </p>
+                <p class="envcheck__opt">
+                  Optional in <span class="mono">.env.example</span>:
+                  <span class="mono">DATABASE_PATH</span>
+                </p>
+              </div>
+              <div class="envcheck__rows">
+                <div class="envrow envrow--missing" data-env-secret-row>
+                  <span class="envrow__key mono">BETTER_AUTH_SECRET</span>
+                  <span class="envrow__val mono" data-env-secret
+                    >not set yet</span
+                  >
+                  <button
+                    class="envrow__btn"
+                    type="button"
+                    data-generate-secret
+                    aria-label="Generate BETTER_AUTH_SECRET"
+                  >
+                    Generate
+                  </button>
+                </div>
+                <div class="envrow">
+                  <span class="envrow__key mono">BETTER_AUTH_URL</span>
+                  <span class="envrow__val mono"
+                    >https://notes.yourzone.dev</span
+                  >
+                </div>
+                <div class="envrow envrow--skip">
+                  <span class="envrow__key mono">PORT</span>
+                  <span class="envrow__val">set by Bunstation</span>
+                </div>
+              </div>
+              <div class="envcheck__log mono" aria-live="polite">
+                <p>
+                  <span class="log__tag">[env]</span> env template: .env.example
+                  suggests BETTER_AUTH_SECRET, BETTER_AUTH_URL (optional:
+                  DATABASE_PATH)
+                </p>
+                <p data-env-check>
+                  <span class="log__tag">[env]</span> env check: missing
+                  BETTER_AUTH_SECRET on production
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <ul class="envsec__facts">
+            <li>
+              <span class="envfact__tag mono">on add</span>
+              <p>
+                Step 2 of the add-app dialog shows the suggested keys prefilled
+                with safe defaults. Optional <code># KEY=…</code> lines can be
+                added in one click.
+              </p>
+            </li>
+            <li>
+              <span class="envfact__tag mono">every deploy</span>
+              <p>
+                The checked-out source is rescanned and the template is logged.
+                Missing keys appear as <code>env check:</code> warnings; they
+                never fail the deploy.
+              </p>
+            </li>
+            <li>
+              <span class="envfact__tag mono">when it fails</span>
+              <p>
+                Common failures become <code>Hint:</code> lines on the error and
+                in its log — write to <code>DATA_DIR</code>, set
+                <code>BETTER_AUTH_SECRET</code>, set
+                <code>BETTER_AUTH_URL</code>.
+              </p>
+            </li>
+            <li>
+              <span class="envfact__tag mono">stored safely</span>
+              <p>
+                Values are stored per environment, encrypted at rest and
+                injected at runtime; only key names and defaults come from the
+                template. A committed <code>.env</code> is ignored.
+              </p>
+            </li>
+          </ul>
         </div>
       </section>
 
@@ -315,9 +573,9 @@
             <h2 id="server-title">It all lives on the VPS you already have.</h2>
             <p>
               One agent and its dashboard, compiled to a single program file on
-              a pinned Bun 1.5 runtime. Your apps run on that same Bun runtime
-              (static sites are served by the agent itself), and the tunnel is
-              one systemd unit beside them.
+              a pinned Bun 1.5 runtime. Your apps run on that same Bun runtime —
+              servers start with <code>--smol</code>, static sites are served by
+              the agent itself — and the tunnel is one systemd unit beside them.
             </p>
             <ul class="server__list">
               <li>
@@ -326,8 +584,13 @@
               </li>
               <li>
                 Each app runs as its own user, <code>app-&lt;name&gt;</code>,
-                with a read-only system and write access only to its data
-                folder.
+                with a read-only release tree and write access only to
+                <code>DATA_DIR</code>.
+              </li>
+              <li>
+                A <code>data/</code> folder beside your code maps to
+                <code>DATA_DIR</code>; files a release ships there arrive once
+                and never overwrite what is already saved.
               </li>
               <li>
                 Apps and the tunnel keep running when the agent restarts, and
@@ -339,33 +602,85 @@
               </li>
             </ul>
           </div>
-          <div class="server__panel" aria-label="What lives on the VPS">
-            <p class="server__panel-title">On the server</p>
-            <dl class="tree">
-              <div class="tree__row">
-                <dt class="mono">/opt/bun/versions/1.5.0/bun</dt>
-                <dd>one runtime, shared by every app</dd>
+          <div class="server__aside">
+            <div
+              class="server__panel"
+              role="group"
+              aria-label="What lives on the VPS"
+            >
+              <p class="server__panel-title">On the server</p>
+              <dl class="tree">
+                <div class="tree__row">
+                  <dt class="mono">/opt/bun/versions/1.5.0/bun</dt>
+                  <dd>one runtime, shared by every app</dd>
+                </div>
+                <div class="tree__row">
+                  <dt class="mono">/opt/bunstation/bunstation.aot</dt>
+                  <dd>agent and dashboard, one program file</dd>
+                </div>
+                <div class="tree__row">
+                  <dt class="mono">/etc/systemd/system/</dt>
+                  <dd>units for the agent, the tunnel and each app</dd>
+                </div>
+                <div class="tree__row">
+                  <dt class="mono">/etc/bunstation/agent.env</dt>
+                  <dd>0600 config and secrets</dd>
+                </div>
+                <div class="tree__row">
+                  <dt class="mono">/var/lib/bunstation/</dt>
+                  <dd>
+                    control DB, secrets.key and apps/&lt;app&gt;/{releases,
+                    snapshots, env, data, logs}
+                  </dd>
+                </div>
+                <div class="tree__row">
+                  <dt class="mono">
+                    /var/lib/bunstation/apps/&lt;app&gt;/data/&lt;env&gt;/
+                  </dt>
+                  <dd>
+                    DATA_DIR: the only writable path, and what snapshots copy
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <div
+              class="flip"
+              data-flip
+              data-active="green"
+              role="group"
+              aria-label="Production front door switching from blue to green"
+            >
+              <div class="flip__head">
+                <span class="flip__tag mono">production flip</span>
+                <span class="flip__health mono" data-flip-health
+                  >health 200</span
+                >
               </div>
-              <div class="tree__row">
-                <dt class="mono">/opt/bunstation/bunstation.aot</dt>
-                <dd>agent and dashboard, one program file</dd>
+              <div class="flip__front">
+                <span class="flip__front-label">front door</span>
+                <span class="mono">127.0.0.1:20001</span>
               </div>
-              <div class="tree__row">
-                <dt class="mono">/etc/systemd/system/</dt>
-                <dd>units for the agent, the tunnel and each app</dd>
+              <div class="flip__rails">
+                <div class="flip__rail" data-slot="blue">
+                  <span class="flip__dot" aria-hidden="true"></span>
+                  <span class="flip__slot mono">blue</span>
+                  <span class="flip__port mono">127.0.0.1:30001</span>
+                  <span class="flip__state mono" data-slot-state>draining</span>
+                </div>
+                <div class="flip__rail" data-slot="green">
+                  <span class="flip__dot" aria-hidden="true"></span>
+                  <span class="flip__slot mono">green</span>
+                  <span class="flip__port mono">127.0.0.1:40001</span>
+                  <span class="flip__state mono" data-slot-state>active</span>
+                </div>
               </div>
-              <div class="tree__row">
-                <dt class="mono">/etc/bunstation/agent.env</dt>
-                <dd>0600 config and secrets</dd>
-              </div>
-              <div class="tree__row">
-                <dt class="mono">/var/lib/bunstation/</dt>
-                <dd>
-                  control DB, secrets.key and apps/&lt;app&gt;/{releases, env,
-                  data, logs}
-                </dd>
-              </div>
-            </dl>
+              <p class="flip__note">
+                The idle colour starts, migrates and waits for its health check.
+                Then the front door flips and the old colour drains. Fail the
+                check and the old colour keeps serving.
+              </p>
+            </div>
           </div>
         </div>
       </section>
@@ -377,8 +692,8 @@
             <p>
               The installer pins Bun 1.5.0, installs cloudflared, downloads the
               latest Bunstation release and writes the systemd units. Run it
-              again any time to update the agent: your apps and the tunnel keep
-              running.
+              again any time to update the agent, or use the local CLI below:
+              your apps and the tunnel keep running.
             </p>
           </div>
 
@@ -431,15 +746,35 @@ open http://127.0.0.1:7777/</code></pre>
               <span class="chip mono">deploy</span>
               <h3>Add your app</h3>
               <p>
-                Connect GitHub once and point an app at a GitHub repo: a Bun
-                server, a fullstack <code>bun init</code> app, or a Vite / React
-                Router SPA with its build output folder (<code>dist</code>,
-                <code>build/client</code>). Its webhook at
+                Connect GitHub once and point an app at a repo. Pick its shape —
+                static site, Bun server, Nitro, or detect it after the build —
+                and Bunstation prefills presets like <code>dist</code>,
+                <code>build/client</code> or <code>src/server.ts</code>. It also
+                reads <code>.env.example</code> so step 2 can prefill your env
+                vars. Its webhook at
                 <code>https://hooks.&lt;zone&gt;/github</code> is created for
                 you, then push. When staging is live, promote it to production
                 from the dashboard.
               </p>
             </div>
+          </div>
+
+          <div class="cmd cmd--slim">
+            <div class="cmd__bar">
+              <span class="cmd__label"
+                >Already installed? Upgrade the agent from your machine</span
+              >
+              <button
+                class="copy"
+                type="button"
+                data-copy="./bin/bunstation upgrade --host root@<vps>"
+              >
+                Copy
+              </button>
+            </div>
+            <pre
+              class="cmd__code"
+            ><code><span class="cmd__prompt" aria-hidden="true">$</span> ./bin/bunstation upgrade --host root@&lt;vps&gt;</code></pre>
           </div>
 
           <p class="install__more">
@@ -471,12 +806,12 @@ open http://127.0.0.1:7777/</code></pre>
               Small on purpose, honest about where it is.
             </h2>
             <p>
-              Version 0.1.0 is built for one developer's apps on one VPS. Here
-              is the whole list: what works today and what comes next.
+              Version 0.2.2 is built for one developer's apps on one VPS. Here
+              is what works today and what is left out of v1.
             </p>
           </div>
           <div class="ledger">
-            <div class="ledger__col">
+            <div class="ledger__main">
               <h3>
                 <span
                   class="ledger__dot ledger__dot--yes"
@@ -484,111 +819,190 @@ open http://127.0.0.1:7777/</code></pre>
                 ></span>
                 Works today
               </h3>
-              <ul>
-                <li>
-                  Bun fullstack apps from <code>bun init</code> — HTML imports,
-                  <code>[serve.static]</code> plugins such as Tailwind CSS, and
-                  <code>Bun.serve</code> routes — and any Bun server entry, run
-                  with the shared Bun runtime.
-                </li>
-                <li>
-                  Vite + Nitro: <code>bun run build</code> runs first, then
-                  <code>.output/server/index.mjs</code> is detected and run with
-                  its <code>.output/public</code> assets.
-                </li>
-                <li>
-                  Vite and React Router SPAs: <code>bun run build</code> runs
-                  first, then the output folder (<code>dist</code> or
-                  <code>build/client</code>) is served directly by the agent
-                  with an <code>index.html</code> fallback — no extra process.
-                </li>
-                <li>Push to deploy to staging from a GitHub webhook.</li>
-                <li>
-                  Promote the staging release to production without a rebuild.
-                </li>
-                <li>
-                  Blue-green production deploys that flip after health, with the
-                  old colour kept on failure.
-                </li>
-                <li>
-                  Bun runtime upgrades: install a version, rebuild apps onto it,
-                  keep old releases on theirs.
-                </li>
-                <li>Webhook notifications when a deploy fails.</li>
-                <li>Daily backups of the agent DB and app env files.</li>
-                <li>
-                  Builds as a separate builder user in a capped systemd scope.
-                </li>
-                <li>
-                  A local CLI that opens the SSH tunnel or deploys over SSH.
-                </li>
-                <li>Roll back to any release that was live in production.</li>
-                <li>Env vars per app and environment, encrypted at rest.</li>
-                <li>Deploy tokens scoped to one app, staging only.</li>
-                <li>
-                  Cloudflare Tunnel with proxied CNAMEs for each environment,
-                  your own subdomain (or the root domain), or a pasted tunnel
-                  token.
-                </li>
-                <li>Custom domains in any zone of your Cloudflare account.</li>
-                <li>
-                  SQLite snapshots before production switches, on a schedule,
-                  restore from the dashboard, drill with integrity_check, upload
-                  to S3-compatible storage and release pruning.
-                </li>
-                <li>
-                  Separate <code>DATA_DIR</code> per environment, so staging
-                  never touches production's SQLite files.
-                </li>
-                <li>
-                  Optional artifact per app: keep the default source release
-                  with the shared Bun runtime, bundle into one
-                  <code>app.js</code>, or compile an experimental AOT program
-                  file.
-                </li>
-                <li>Live deploy logs over SSE while a deploy runs.</li>
-                <li>
-                  VPS health in the dashboard: CPU, memory, disk and per-app RAM
-                  and storage, sampled every 3 seconds.
-                </li>
-                <li>
-                  Automatic GitHub webhook setup for each app, no copy and
-                  paste.
-                </li>
-                <li>
-                  systemd units that keep your apps up across agent restarts and
-                  reboots.
-                </li>
-              </ul>
+              <div class="ledger__groups">
+                <div class="ledger__group">
+                  <h4 class="ledger__tag mono">deploy</h4>
+                  <ul>
+                    <li>
+                      Bun fullstack apps from <code>bun init</code> — HTML
+                      imports, <code>[serve.static]</code> plugins such as
+                      Tailwind CSS, and <code>Bun.serve</code> routes — and any
+                      Bun server entry, run with the shared Bun runtime.
+                    </li>
+                    <li>
+                      Vite + Nitro: <code>bun run build</code> runs first, then
+                      <code>.output/server/index.mjs</code> is detected and run
+                      with its <code>.output/public</code> assets.
+                    </li>
+                    <li>
+                      Vite and React Router SPAs:
+                      <code>bun run build</code> runs first, then the output
+                      folder (<code>dist</code> or <code>build/client</code>) is
+                      served directly by the agent with an
+                      <code>index.html</code> fallback — no extra process.
+                    </li>
+                    <li>
+                      Push to deploy to staging from a GitHub webhook; promote
+                      the staging release to production without a rebuild.
+                    </li>
+                    <li>
+                      Blue-green production deploys that flip after health, with
+                      the old colour kept on failure; roll back to any release
+                      that was live in production.
+                    </li>
+                    <li>
+                      Bun runtime upgrades: install a version, rebuild apps onto
+                      it, keep old releases on theirs.
+                    </li>
+                    <li>
+                      Optional artifact per app (static sites ignore it): the
+                      default source release with the shared Bun runtime, one
+                      bundled <code>app.js</code>, or an experimental AOT
+                      program file.
+                    </li>
+                  </ul>
+                </div>
+                <div class="ledger__group">
+                  <h4 class="ledger__tag mono">env vars</h4>
+                  <ul>
+                    <li>
+                      Env templates found from <code>.env.example</code>,
+                      <code>.env.sample</code> or <code>.env.template</code>
+                      when you add an app: suggested keys with safe defaults,
+                      <strong>Generate</strong> for secrets, URL keys from the
+                      environment's public hostname, optional keys in one click,
+                      and injected keys skipped.
+                    </li>
+                    <li>
+                      Every deploy rescans the source for the template and logs
+                      missing keys with <code>env check:</code>; missing keys
+                      warn and never fail the deploy, and failures get
+                      <code>Hint:</code> lines.
+                    </li>
+                    <li>
+                      Env vars per app and environment, encrypted at rest
+                      (<code>secrets.key</code>, 0600) and written root-owned
+                      0600; saved changes restart a live staging app or flip
+                      production when it is running.
+                    </li>
+                    <li>
+                      A <code>data/</code> folder beside your code maps to
+                      <code>DATA_DIR</code>; files a release ships there arrive
+                      once without overwriting.
+                    </li>
+                  </ul>
+                </div>
+                <div class="ledger__group">
+                  <h4 class="ledger__tag mono">server and access</h4>
+                  <ul>
+                    <li>
+                      Apps run as unprivileged
+                      <code>app-&lt;name&gt;</code> systemd units with a
+                      read-only release tree and write access only to
+                      <code>DATA_DIR</code>; builds run as a separate
+                      <code>builder</code> user in a capped systemd scope.
+                    </li>
+                    <li>
+                      systemd units keep your apps and the tunnel up across
+                      agent restarts and reboots.
+                    </li>
+                    <li>
+                      Cloudflare Tunnel with proxied CNAMEs for each
+                      environment: a generated subdomain or <code>@</code> for
+                      the zone apex, a pasted tunnel token, or custom domains in
+                      any zone of your Cloudflare account (API mode).
+                    </li>
+                    <li>
+                      Quick-open links beside the staging and production
+                      hostnames.
+                    </li>
+                    <li>
+                      Automatic GitHub webhook setup for each app, no copy and
+                      paste.
+                    </li>
+                    <li>
+                      Deploy API for CI on <code>127.0.0.1:7778</code>, routed
+                      at <code>hooks.&lt;zone&gt;/api/v1/deploy</code>, with
+                      deploy tokens scoped to one app, staging only.
+                    </li>
+                  </ul>
+                </div>
+                <div class="ledger__group">
+                  <h4 class="ledger__tag mono">data and workflow</h4>
+                  <ul>
+                    <li>
+                      SQLite snapshots before production switches, on a
+                      schedule, restore from the dashboard, drill with
+                      <code>integrity_check</code>, upload to S3-compatible
+                      storage and release pruning.
+                    </li>
+                    <li>
+                      Separate <code>DATA_DIR</code> per environment, so staging
+                      never touches production's SQLite files; daily backups of
+                      the agent DB and app env files.
+                    </li>
+                    <li>Webhook notifications when a deploy fails.</li>
+                    <li>
+                      Dashboard: deploy, promote and rollback; live deploy logs
+                      over SSE while a deploy runs and the app's own logs while
+                      it runs; env vars, tokens, snapshots, domains,
+                      connections, runtimes and VPS health (CPU, memory, disk,
+                      and per-app RAM and storage, sampled every 3 seconds).
+                    </li>
+                    <li>
+                      Local CLI: open the dashboard over an SSH tunnel or deploy
+                      over SSH; status, apps and deploy logs; drill and upload
+                      snapshots, back up and <code>upgrade</code> the agent from
+                      your machine.
+                    </li>
+                    <li>
+                      Add-app dialog with shapes and presets (static, Bun,
+                      Nitro, detect it) and an App settings panel for artifact,
+                      root, entry, output, health path and staging branch.
+                    </li>
+                  </ul>
+                </div>
+              </div>
             </div>
-            <div class="ledger__col">
-              <h3>
-                <span
-                  class="ledger__dot ledger__dot--soon"
-                  aria-hidden="true"
-                ></span>
-                Next on the bench
-              </h3>
-              <ul>
-                <li>Container runtimes and managed add-ons.</li>
-                <li>Teams, PR previews and autoscaling.</li>
-              </ul>
+            <div class="ledger__foot">
+              <div class="ledger__side">
+                <h3>
+                  <span
+                    class="ledger__dot ledger__dot--soon"
+                    aria-hidden="true"
+                  ></span>
+                  Out of v1 for now
+                </h3>
+                <ul>
+                  <li>
+                    Container runtimes and managed Postgres/Redis add-ons.
+                  </li>
+                  <li>Direct-domain HTTPS and a one-click app catalog.</li>
+                  <li>Teams and roles, PR previews and autoscaling.</li>
+                  <li>Non-Bun builds and automatic snapshot upload.</li>
+                  <li>Automated agent-backup restore.</li>
+                </ul>
+              </div>
+              <div class="ledger__limits">
+                <p class="ledger__limit">
+                  <strong>Known limit:</strong> Bunstation runs the build's own
+                  output — a static folder, Nitro's <code>.output</code>, or a
+                  Bun entry — with the shared Bun runtime, so no extra artifact
+                  step can fail. A framework whose server build is none of these
+                  needs an <code>entry</code> that starts a server Bun can run.
+                  Static sites ignore the artifact setting.
+                </p>
+                <p class="ledger__more">
+                  This list is the changelog. Every change lands in the repo
+                  first, in the open:
+                  <a
+                    href="https://github.com/rifaldhiaw/Bunstation/commits/main"
+                    >follow the commits</a
+                  >.
+                </p>
+              </div>
             </div>
           </div>
-          <p class="ledger__limit">
-            <strong>Known limit:</strong> Bunstation runs the build's own output
-            — a static folder, Nitro's <code>.output</code>, or a Bun entry —
-            with the shared Bun runtime, so no extra artifact step can fail. A
-            framework whose server build is none of these needs an
-            <code>entry</code> that starts a server Bun can run.
-          </p>
-          <p class="ledger__more">
-            This list is the changelog. Every change lands in the repo first, in
-            the open:
-            <a href="https://github.com/rifaldhiaw/Bunstation/commits/main"
-              >follow the commits</a
-            >.
-          </p>
         </div>
       </section>
     </main>
@@ -610,7 +1024,7 @@ open http://127.0.0.1:7777/</code></pre>
           </svg>
           <div>
             <p class="foot__name">Bunstation</p>
-            <p class="foot__line">Built by one person, in public. v0.1.0.</p>
+            <p class="foot__line">Built by one person, in public. v0.2.2.</p>
           </div>
         </div>
         <nav class="foot__nav" aria-label="Footer">
