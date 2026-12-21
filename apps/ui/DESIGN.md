@@ -43,10 +43,11 @@ so it is a focused control desk, not a marketing page.
 - **Environments are the one bold pair:** staging is a dashed gray card
   with an outlined **Preview** sign (eye); production is a green-edged
   card with a green left marker and a solid green **Public** sign
-  (globe). Each card shows the hostname when Cloudflare is connected,
-  the loopback port and release, the latest deploy, and a full-width
-  action: **Deploy to staging** is quiet, **Promote staging release**
-  turns orange when a staging release can move to production.
+  (globe). Each card shows the hostname with a quiet icon that opens the
+  environment URL in a new tab when Cloudflare is connected, the loopback
+  port and release, the latest deploy, and a full-width action:
+  **Deploy to staging** is quiet, **Promote staging release** turns
+  orange when a staging release can move to production.
 - **First-run setup:** when no app exists and setup has not been skipped,
   the Apps screen is a setup sheet instead of the empty state: a compact
   station-ready strip (Bun version, control port, deploy API port), then

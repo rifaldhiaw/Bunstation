@@ -78,3 +78,24 @@
   padding: 6px 11px;
   font-size: 12.5px;
 }
+
+.icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--ink);
+  transition:
+    border-color 130ms ease,
+    color 130ms ease;
+}
+
+.icon-btn:hover {
+  border-color: var(--ink);
+  color: var(--signal-deep);
+}

@@ -5,12 +5,13 @@ import {
   shortId,
   shortSha,
 } from "../lib/format.ts";
-import { EyeIcon, GlobeIcon } from "./icons.tsx";
+import { EyeIcon, GlobeIcon, OpenIcon } from "./icons.tsx";
 
 interface EnvironmentStripProps {
   environment: Environment;
   latestDeployment: Deployment | null;
   hostname?: string | null;
+  url?: string | null;
   logsHref: string;
   actionLabel: string;
   actionDisabled?: boolean;
@@ -22,6 +23,7 @@ export function EnvironmentStrip({
   environment,
   latestDeployment,
   hostname = null,
+  url = null,
   logsHref,
   actionLabel,
   actionDisabled = false,
@@ -65,7 +67,23 @@ export function EnvironmentStrip({
       </header>
 
       <div className="env-strip__facts">
-        {hostname ? <p className="env-strip__hostname">{hostname}</p> : null}
+        {hostname ? (
+          <div className="env-strip__hostname-row">
+            <p className="env-strip__hostname">{hostname}</p>
+            {url ? (
+              <a
+                className="icon-btn"
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Open ${title} URL in a new tab`}
+                title={`Open ${title} URL`}
+              >
+                <OpenIcon />
+              </a>
+            ) : null}
+          </div>
+        ) : null}
         <p className="env-strip__meta mono">
           <span>127.0.0.1:{environment.port}</span>
           <span>

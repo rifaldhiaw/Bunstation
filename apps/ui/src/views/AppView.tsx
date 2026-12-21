@@ -177,6 +177,24 @@ export function AppView({
     app.environments.find((environment) => environment.name === "production") ??
     null;
   const zoneName = cloudflare?.connected === true ? cloudflare.zoneName : null;
+  const stagingHostname =
+    zoneName !== null && stagingEnvironment !== null
+      ? publicHostname(
+          app.name,
+          "staging",
+          zoneName,
+          stagingEnvironment.subdomain,
+        )
+      : null;
+  const productionHostname =
+    zoneName !== null && productionEnvironment !== null
+      ? publicHostname(
+          app.name,
+          "production",
+          zoneName,
+          productionEnvironment.subdomain,
+        )
+      : null;
   const stagingSha =
     deployments?.find((deployment) => deployment.environment === "staging")
       ?.sha ?? "";
@@ -264,14 +282,10 @@ export function AppView({
                       (deployment) => deployment.environment === "staging",
                     ) ?? null
                   }
-                  hostname={
-                    zoneName !== null
-                      ? publicHostname(
-                          app.name,
-                          "staging",
-                          zoneName,
-                          stagingEnvironment.subdomain,
-                        )
+                  hostname={stagingHostname}
+                  url={
+                    stagingHostname !== null
+                      ? `https://${stagingHostname}`
                       : null
                   }
                   logsHref={appHash(app.id, "logs", "staging")}
@@ -292,14 +306,10 @@ export function AppView({
                       (deployment) => deployment.environment === "production",
                     ) ?? null
                   }
-                  hostname={
-                    zoneName !== null
-                      ? publicHostname(
-                          app.name,
-                          "production",
-                          zoneName,
-                          productionEnvironment.subdomain,
-                        )
+                  hostname={productionHostname}
+                  url={
+                    productionHostname !== null
+                      ? `https://${productionHostname}`
                       : null
                   }
                   logsHref={appHash(app.id, "logs", "production")}
