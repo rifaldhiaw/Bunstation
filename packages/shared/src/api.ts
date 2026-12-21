@@ -10,6 +10,8 @@ import type {
   DeployTokenMeta,
   Environment,
   EnvironmentName,
+  EnvTemplate,
+  EnvTemplateScanResult,
   EnvVar,
   GitHubStatus,
   NotificationStatus,
@@ -102,6 +104,14 @@ export interface ManagementRoutes {
   "GET /apps/:appId/env": {
     params: { appId: string };
     response: { env: AppEnv };
+  };
+  "GET /apps/:appId/env-template": {
+    params: { appId: string };
+    response: { template: EnvTemplate | null };
+  };
+  "POST /apps/env-template/scan": {
+    body: { repoUrl: string; rootDirectory?: string | null };
+    response: EnvTemplateScanResult;
   };
   "PUT /apps/:appId/environments/:env/env": {
     params: { appId: string; env: EnvironmentName };

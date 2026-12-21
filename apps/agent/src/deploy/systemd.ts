@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -27,6 +28,7 @@ import type { RuntimeLogTarget } from "../services/runtime-logs.ts";
 import {
   appCommand,
   buildAppEnv,
+  copyMissingData,
   type RunSpec,
   type Supervisor,
   type SupervisorContext,
@@ -77,6 +79,7 @@ export class SystemdSupervisor implements Supervisor {
     mkdirSync(spec.dataDir, { recursive: true });
     mkdirSync(spec.envDir, { recursive: true });
     mkdirSync(this.unitDir, { recursive: true });
+    const dataMount = prepareDataMount(spec);
 
     ensureSystemUser(this.run, user, spec.dataDir, { label: `user ${user}` });
     runOrThrow(
@@ -86,7 +89,11 @@ export class SystemdSupervisor implements Supervisor {
     );
 
     writeFileAtomic(envFile, formatEnvFile(buildAppEnv(spec)), 0o600);
-    writeFileAtomic(unitPath, buildAppUnit(spec, user, envFile), 0o644);
+    writeFileAtomic(
+      unitPath,
+      buildAppUnit(spec, user, envFile, dataMount),
+      0o644,
+    );
 
     runOrThrow(
       this.run,
@@ -362,7 +369,35 @@ export function appEnvFileName(
   return `${environment}${suffix}.env`;
 }
 
-function buildAppUnit(spec: RunSpec, user: string, envFile: string): string {
+function prepareDataMount(spec: RunSpec): string | null {
+  const target = join(spec.appRoot, "data");
+  mkdirSync(spec.appRoot, { recursive: true });
+  try {
+    const stats = lstatSync(target);
+    if (stats.isSymbolicLink()) {
+      rmSync(target, { force: true });
+    } else if (stats.isDirectory()) {
+      copyMissingData(target, spec.dataDir);
+    } else {
+      return null;
+    }
+  } catch {
+    // data/ is missing from the release tree
+  }
+  mkdirSync(target, { recursive: true });
+  return target;
+}
+
+function buildAppUnit(
+  spec: RunSpec,
+  user: string,
+  envFile: string,
+  dataMount: string | null,
+): string {
+  const bindPaths =
+    dataMount === null
+      ? ""
+      : `BindPaths=${quoteExecArg(spec.dataDir)}:${quoteExecArg(dataMount)}\n`;
   return `[Unit]
 Description=Bunstation ${spec.app.name} (${spec.environment.name})
 After=network.target
@@ -381,7 +416,7 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ReadWritePaths=${quoteExecArg(spec.dataDir)}
-MemoryMax=256M
+${bindPaths}MemoryMax=256M
 CPUQuota=50%
 LimitNOFILE=4096
 

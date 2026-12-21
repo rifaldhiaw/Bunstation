@@ -1,23 +1,17 @@
 import type { Database } from "bun:sqlite";
-import type { AppEnv, EnvVar, EnvironmentName } from "@bunstation/shared";
+import {
+  RESERVED_ENV_KEYS,
+  type AppEnv,
+  type EnvVar,
+  type EnvironmentName,
+} from "@bunstation/shared";
 import type { AppService } from "./apps.ts";
 import { badRequest, notFound } from "../lib/errors.ts";
 import { nowIso } from "../lib/ids.ts";
 import type { SecretBox } from "../lib/secrets.ts";
 import { asRecord, isRecord } from "../lib/validation.ts";
 
-export const RESERVED_ENV_KEYS: readonly string[] = [
-  "PORT",
-  "HOST",
-  "DATA_DIR",
-  "APP_NAME",
-  "APP_ENV",
-  "GIT_SHA",
-  "RELEASE_ID",
-  "NODE_ENV",
-  "HOME",
-  "PATH",
-];
+export { RESERVED_ENV_KEYS };
 
 const RESERVED_SET = new Set(RESERVED_ENV_KEYS);
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;

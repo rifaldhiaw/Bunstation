@@ -121,7 +121,7 @@ bun install
 bun run agent   # dashboard dev server (BUNSTATION_UI_DEV=1), HMR
 bun run build   # -> dist/bunstation.aot (agent + dashboard, ~3.8 MB)
 bun run start   # bun --aot-program-file dist/bunstation.aot
-bun test        # 160 tests across 31 files
+bun test        # 174 tests across 33 files
 bun check --no-script && bun lint && bun fmt --check
 bash -n scripts/install.sh
 ```
@@ -190,6 +190,33 @@ It bumps from the higher of `AGENT_VERSION` in
 workflow, which publishes `bunstation-linux-{x64,arm64}.aot` and
 `SHA256SUMS`.
 
+## Env vars and templates
+
+Env vars are stored per environment, encrypted at rest in the control DB and
+written root-owned (0600) into the app's env file. `PORT`, `HOST`, `DATA_DIR`,
+`APP_NAME`, `APP_ENV`, `GIT_SHA`, `RELEASE_ID`, `NODE_ENV`, `HOME` and `PATH`
+are set by Bunstation. Saved env changes restart a live staging app or flip
+production if the app is running; otherwise they apply on the next deploy.
+
+When you add an app, Bunstation checks the repo (through the GitHub API, with
+the connected token when there is one) for `.env.example`, `.env.sample` or
+`.env.template`. Step 2 shows the suggested keys prefilled with safe defaults:
+secret-looking keys get a **Generate** button (32 random bytes, base64url),
+URL keys suggest the environment's public URL when Cloudflare is connected, and
+keys Bunstation injects (`PORT`, `HOST`, `DATA_DIR`, …) are skipped. Optional
+lines from the template (`# KEY=...`) can be added with one click. Values you
+fill are saved with the app; leave a value empty to skip it for now.
+
+Every deploy rescans the checked-out source for the template, stores it on the
+app and logs `env template:` / `env check: missing … on <env>`. The **Env vars**
+section shows the latest template as a checklist with **Add missing**,
+**Generate**, **Copy from staging** and placeholder/localhost warnings. Missing
+keys only warn by default; they never fail a deploy on their own. When a deploy
+fails, common causes are turned into `Hint:` lines on the deploy error and in
+its log (for example `EROFS` beside the read-only release, better-auth's
+default-secret error, or an origin mismatch). Only template key names and
+defaults are stored — never secret values, and a committed `.env` is ignored.
+
 ## App data and migrations
 
 Each environment has its own `DATA_DIR`: production uses
@@ -209,7 +236,16 @@ tree (with production dependencies only) into `releases/<id>/app` and runs its
 entry with `bun`, passing the app's `bunfig.toml` (`--config`) so
 `[serve.static]` plugins such as Tailwind match `bun run dev`. `import.meta.dir` is the real release directory, so files beside
 your code and `Bun.serve` routes with `{ dir }` work as they do under
-`bun run start`. Without an explicit entry, a build that writes
+`bun run start`. Persistent writes belong in `DATA_DIR`: the release tree is
+read-only to apps. As a compatibility for apps that keep `data/` beside their
+code (`releases/<id>/app/data`, or `releases/<id>/data` for Bundle and AOT),
+Bunstation maps an empty or missing `data/` path (or a folder that only has
+`.gitkeep`-style placeholders) to the environment's `DATA_DIR` (systemd units
+bind-mount it in their own namespace; local dev symlinks it). Files a release
+ships in `data/` are copied into `DATA_DIR` without overwriting existing files
+first, so seeds arrive once and later writes stay. `data/app.db` therefore
+lands in `DATA_DIR` and snapshots cover it.
+Without an explicit entry, a build that writes
 `.output/server/index.mjs` (Nitro) runs that server; otherwise an
 `outputDirectory` makes it a static site, served directly by the agent with an
 `index.html` fallback for paths without a file extension (and passed to the app

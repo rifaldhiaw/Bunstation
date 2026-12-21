@@ -207,6 +207,7 @@ export function App() {
       <NewAppDialog
         open={newAppOpen}
         takenNames={new Set((apps ?? []).map((app) => app.name))}
+        zoneName={cloudflare?.connected === true ? cloudflare.zoneName : null}
         onClose={() => setNewAppOpen(false)}
         onCreated={handleCreated}
       />

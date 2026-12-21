@@ -25,6 +25,29 @@ beforeAll(async () => {
   station = await startTestStation({
     core: {
       github: { fetch: fakeGithub.fetch, webhookUrl: () => fakeGithubUrl },
+      envTemplates: {
+        fetch: async (input) => {
+          const href =
+            typeof input === "string"
+              ? input
+              : input instanceof URL
+                ? input.href
+                : input.url;
+          const url = new URL(href);
+          if (url.pathname === "/repos/acme/template-app") {
+            return Response.json({ default_branch: "main" });
+          }
+          if (url.pathname.endsWith("/contents/.env.example")) {
+            const content = "TEMPLATE_KEY=1\n";
+            return Response.json({
+              encoding: "base64",
+              size: content.length,
+              content: Buffer.from(content).toString("base64"),
+            });
+          }
+          return Response.json({ message: "Not Found" }, { status: 404 });
+        },
+      },
       notifications: { fetch: async () => new Response("ok") },
       cloudflare: {
         fetch: async () =>
@@ -283,6 +306,52 @@ describe("dashboard api client", () => {
       expect(
         await expectApiError(() => api.saveEnv(app.id, "staging", [])),
       ).toMatchObject({ status: 404, code: "APP_NOT_FOUND" });
+    });
+  });
+
+  test("scans env templates and creates apps with env vars", async () => {
+    await withUiFetch(async () => {
+      const scan = await api.scanEnvTemplate(
+        "https://github.com/acme/template-app",
+      );
+      expect(scan.reason).toBeNull();
+      expect(scan.template?.file).toBe(".env.example");
+      expect(scan.template?.keys).toEqual([
+        { key: "TEMPLATE_KEY", defaultValue: "1", optional: false },
+      ]);
+      expect(
+        await api.scanEnvTemplate("https://github.com/acme/missing-template"),
+      ).toMatchObject({ template: null, reason: expect.any(String) });
+
+      const { app } = await api.createApp({
+        name: "ui-env-app",
+        repoUrl: "https://github.com/acme/ui-env-app",
+        env: {
+          staging: [{ key: "TEMPLATE_KEY", value: "staging" }],
+          production: [{ key: "TEMPLATE_KEY", value: "production" }],
+        },
+      });
+      expect((await api.env(app.id)).env).toEqual({
+        staging: [{ key: "TEMPLATE_KEY", value: "staging" }],
+        production: [{ key: "TEMPLATE_KEY", value: "production" }],
+      });
+      expect((await api.envTemplate(app.id)).template).toBeNull();
+      station.core.envTemplates.record(app.id, scan.template!);
+      expect((await api.envTemplate(app.id)).template).toEqual(scan.template);
+
+      expect(
+        await expectApiError(() =>
+          api.createApp({
+            name: "ui-bad-env-app",
+            repoUrl: "https://github.com/acme/ui-bad-env-app",
+            env: { staging: [{ key: "PORT", value: "3000" }] },
+          }),
+        ),
+      ).toMatchObject({ status: 400, code: "RESERVED_ENV_KEY" });
+      expect(
+        (await api.apps()).apps.some((item) => item.name === "ui-bad-env-app"),
+      ).toBe(false);
+      await api.deleteApp(app.id);
     });
   });
 

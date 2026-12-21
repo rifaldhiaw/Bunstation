@@ -109,6 +109,7 @@ function createRunSpec(
       bunfigPath: null,
       publicDir: null,
       workingDir: join(dir, "apps", "api", "data"),
+      appRoot: join(dir, "releases", "release-1", "app"),
     },
   };
 }
@@ -137,10 +138,12 @@ describe("SystemdSupervisor", () => {
       `EnvironmentFile=${envFile}`,
       `ExecStart=/opt/bun/versions/1.5.0/bun --smol ${spec.release.artifactPath}`,
       `ReadWritePaths=${spec.dataDir}`,
+      `BindPaths=${spec.dataDir}:${join(spec.appRoot, "data")}`,
       "ProtectSystem=strict",
     ]) {
       expect(unit).toContain(line);
     }
+    expect(statSync(join(spec.appRoot, "data")).isDirectory()).toBe(true);
     const env = readFileSync(envFile, "utf8");
     expect(statSync(envFile).mode & 0o777).toBe(0o600);
     for (const line of [

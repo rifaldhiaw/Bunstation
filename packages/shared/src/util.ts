@@ -14,6 +14,20 @@ export function formatBytes(bytes: number): string {
 
 export const APEX_SUBDOMAIN = "@";
 
+/** Env names Bunstation injects; apps cannot set them in Env vars. */
+export const RESERVED_ENV_KEYS: readonly string[] = [
+  "PORT",
+  "HOST",
+  "DATA_DIR",
+  "APP_NAME",
+  "APP_ENV",
+  "GIT_SHA",
+  "RELEASE_ID",
+  "NODE_ENV",
+  "HOME",
+  "PATH",
+];
+
 export function subdomainLabelFor(
   appName: string,
   environment: EnvironmentName,

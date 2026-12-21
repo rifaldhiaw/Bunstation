@@ -179,6 +179,25 @@ export interface AppEnv {
   production: EnvVar[];
 }
 
+export interface EnvTemplateKey {
+  key: string;
+  defaultValue: string | null;
+  /** Came from a commented line such as `# DATABASE_PATH=...`. */
+  optional: boolean;
+}
+
+export interface EnvTemplate {
+  file: string;
+  keys: EnvTemplateKey[];
+  detectedAt: string;
+  gitSha: string | null;
+}
+
+export interface EnvTemplateScanResult {
+  template: EnvTemplate | null;
+  reason: string | null;
+}
+
 export interface CloudflareStatus {
   connected: boolean;
   mode: "api" | "token" | null;
@@ -322,6 +341,10 @@ export interface CreateAppInput {
   healthPath?: string;
   stagingBranch?: string;
   artifactMode?: ArtifactMode;
+  env?: {
+    staging?: EnvVar[];
+    production?: EnvVar[];
+  };
 }
 
 export interface UpdateAppInput {

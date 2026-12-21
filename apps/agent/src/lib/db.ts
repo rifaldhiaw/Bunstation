@@ -95,6 +95,13 @@ const SCHEMA: string[] = [
     updated_at TEXT NOT NULL,
     PRIMARY KEY (app_id, environment, key)
   )`,
+  `CREATE TABLE IF NOT EXISTS env_templates (
+    app_id TEXT PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE,
+    file TEXT NOT NULL,
+    keys_json TEXT NOT NULL,
+    git_sha TEXT,
+    detected_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS snapshots (
     id TEXT PRIMARY KEY,
     app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,

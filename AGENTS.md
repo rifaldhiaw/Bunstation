@@ -10,10 +10,11 @@ All v1 items are built; there is no open tracker.
   (`createCore`/servers) first. `api.ts` holds the REST routes and handlers;
   `lib/http.ts` has the small router (params, JSON body, 204/405/404, SSE).
   `lib/` has shared helpers (`config`, `db`, `errors`, `http`, `ids`, `paths`,
-  `secrets`, `stream`, `validation`, `command-runner`). `services/` has the
-  services (`apps`, `env-vars`, `deploy-tokens`, `releases`, `logs`,
-  `runtime-logs`, `runtimes`, `snapshots`, `backups`, `schedules`,
-  `notifications`, `storage`, `system-health`, `deploy-queue`). `deploy/` has
+  `secrets`, `stream`, `validation`, `command-runner`, `env-template`).
+  `services/` has the services (`apps`, `env-vars`, `env-templates`,
+  `deploy-tokens`, `releases`, `logs`, `runtime-logs`, `runtimes`,
+  `snapshots`, `backups`, `schedules`, `notifications`, `storage`,
+  `system-health`, `deploy-queue`). `deploy/` has
   the pipeline/runtime (`pipeline`, `builder`, `build-config`,
   `artifact-script`, `frontdoor`, `static-files`, `source`, `supervisor`,
   `systemd`).
@@ -126,6 +127,21 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   `SystemdSupervisor` follows `journalctl` for the unit while a viewer is
   connected (`followLogs`). Buffers and followers are cleared on app delete,
   agent shutdown and when a new release starts on that slot.
+- **Env templates and deploy hints:** `lib/env-template.ts` parses
+  `.env.example`/`.env.sample`/`.env.template` (dotenv keys, `export`,
+  commented lines as optional, skips `RESERVED_ENV_KEYS`, placeholder
+  defaults; never reads `.env`), detects the template in a build root, computes
+  missing keys and diagnoses common failures. `EnvTemplateService`
+  (`services/env-templates.ts`) stores the latest template per app in
+  `env_templates` (`GET /apps/:appId/env-template`), scans a repo through the
+  GitHub API for the add-app dialog
+  (`POST /apps/env-template/scan`, fail-soft `{ template, reason }`; token from
+  the GitHub connection, no token for public repos) and records the template on
+  every deploy after source fetch. Deploys log `env template:` and
+  `env check: missing … on <env>`; failures append `Hint:` lines to the error
+  and deploy log (`diagnoseDeploymentFailure`). `POST /apps` accepts optional
+  per-env `env` vars atomically (rolls back the new app if env validation
+  fails). `RESERVED_ENV_KEYS` lives in `packages/shared/src/util.ts`.
 - **Apps and build output:** `apps/<app>/` holds releases, snapshots, data and
   env. An app may set `outputDirectory` (e.g. `dist`, `build/client`): after
   the build that folder is copied to `releases/<id>/public`, passed to the app
@@ -139,6 +155,13 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   `source` runs from `releases/<id>/app` with cwd `DATA_DIR`; `bundle` runs
   `releases/<id>/app.js` with cwd at the release dir (its HTML manifest paths
   resolve from there); `aot` runs `releases/<id>/app.aot` with cwd `DATA_DIR`.
+  `RunSpec.appRoot` (`releases/<id>/app` for source, `releases/<id>` for
+  bundle/AOT) gets its `data/` path mapped to the environment's `DATA_DIR`
+  (`BindPaths=<DATA_DIR>:<appRoot>/data` on systemd, a symlink in
+  `LocalSupervisor`), so apps that write `data/app.db` beside their code stay
+  in `DATA_DIR`; files the release ships in `data/` are seed-copied into
+  `DATA_DIR` first (`copyMissingData`, never overwriting existing files). The
+  rest of the release tree stays read-only.
   `PUBLIC_DIR` is `releases/<id>/public` or `releases/<id>/app/.output/public`
   when present. Without an explicit `entry`,
   a build that writes `.output/server/index.mjs|js` (Nitro) runs that entry; an
@@ -169,7 +192,9 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   `bunstation-app-<app>-<env>.service` + `apps/<app>/env/<env>.env`; production
   colours `...-production-blue.service` / `-green` + `production-blue.env` /
   `production-green.env`. Units run as unprivileged `app-<app>` users,
-  `ProtectSystem=strict`, writable only `DATA_DIR`, env file root-owned 0600;
+  `ProtectSystem=strict`, writable only `DATA_DIR` (plus each unit's
+  `BindPaths=<DATA_DIR>:<appRoot>/data` mount, so staging and production can
+  run the same release with separate data), env file root-owned 0600;
   release dirs root-owned and read-only to apps.
 - **Builder:** on a systemd VPS, `SystemdBuilder` creates a `builder` user and
   runs build commands via `systemd-run --scope --quiet -p MemoryMax=512M -p

@@ -22,6 +22,10 @@ import type { AgentConfig } from "./lib/config.ts";
 import { DeployQueue, type DeployRunner } from "./services/deploy-queue.ts";
 import { DeployTokenService } from "./services/deploy-tokens.ts";
 import { EnvVarsService } from "./services/env-vars.ts";
+import {
+  EnvTemplateService,
+  type EnvTemplateServiceOptions,
+} from "./services/env-templates.ts";
 import { HttpError } from "./lib/errors.ts";
 import {
   GitHubService,
@@ -65,6 +69,7 @@ export interface AgentCore {
   logs: LogService;
   runtimeLogs: RuntimeLogService;
   envs: EnvVarsService;
+  envTemplates: EnvTemplateService;
   snapshots: SnapshotsService;
   cloudflare: CloudflareService;
   github: GitHubService;
@@ -95,6 +100,7 @@ interface CoreServices {
   logs: LogService;
   runtimeLogs: RuntimeLogService;
   envs: EnvVarsService;
+  envTemplates: EnvTemplateService;
   snapshots: SnapshotsService;
   runtimes: RuntimesService;
   github: GitHubService;
@@ -114,6 +120,7 @@ export function createCore(
     secrets?: SecretBox;
     cloudflare?: CloudflareServiceOptions;
     github?: GitHubServiceOptions;
+    envTemplates?: EnvTemplateServiceOptions;
     notifications?: NotificationsServiceOptions;
     cleanupApp?: (app: AppWithEnvironments) => Promise<void>;
     dataDir?: string;
@@ -170,6 +177,10 @@ export function createCore(
         return `https://${hooksHostnameFor(status.zoneName)}/github`;
       }),
   });
+  const envTemplates = new EnvTemplateService(db, apps, {
+    ...options.envTemplates,
+    token: options.envTemplates?.token ?? (() => github.accessToken()),
+  });
   const runner = createRunner({
     apps,
     releases,
@@ -177,6 +188,7 @@ export function createCore(
     logs,
     runtimeLogs,
     envs,
+    envTemplates,
     snapshots,
     runtimes,
     github,
@@ -202,6 +214,7 @@ export function createCore(
     logs,
     runtimeLogs,
     envs,
+    envTemplates,
     snapshots,
     cloudflare,
     github,

@@ -282,6 +282,14 @@ export const api = {
   env: (appId: string) =>
     request("GET /apps/:appId/env", { params: { appId } }),
 
+  envTemplate: (appId: string) =>
+    request("GET /apps/:appId/env-template", { params: { appId } }),
+
+  scanEnvTemplate: (repoUrl: string, rootDirectory: string | null = null) =>
+    request("POST /apps/env-template/scan", {
+      body: { repoUrl, rootDirectory },
+    }),
+
   saveEnv: (appId: string, environment: EnvironmentName, vars: EnvVar[]) =>
     request("PUT /apps/:appId/environments/:env/env", {
       params: { appId, env: environment },

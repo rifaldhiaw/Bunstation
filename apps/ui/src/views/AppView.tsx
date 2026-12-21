@@ -385,7 +385,7 @@ export function AppView({
         <div className="min-w-0" role="region" aria-label="Settings">
           <AppSettingsSection app={app} onAppsChanged={onAppsChanged} />
 
-          <EnvSection app={app} />
+          <EnvSection app={app} zoneName={zoneName} />
 
           <HostnamesSection
             app={app}

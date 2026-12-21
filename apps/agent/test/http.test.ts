@@ -37,7 +37,34 @@ let appCounter = 0;
 let dataDir: string;
 
 beforeAll(async () => {
-  station = await startTestStation({ core: { snapshotRetention: 3 } });
+  station = await startTestStation({
+    core: {
+      snapshotRetention: 3,
+      envTemplates: {
+        fetch: async (input) => {
+          const href =
+            typeof input === "string"
+              ? input
+              : input instanceof URL
+                ? input.href
+                : input.url;
+          const url = new URL(href);
+          if (url.pathname === "/repos/acme/api") {
+            return Response.json({ default_branch: "main" });
+          }
+          if (url.pathname.endsWith("/contents/.env.example")) {
+            const content = "EXAMPLE_KEY=1\n";
+            return Response.json({
+              encoding: "base64",
+              size: content.length,
+              content: Buffer.from(content).toString("base64"),
+            });
+          }
+          return Response.json({ message: "Not Found" }, { status: 404 });
+        },
+      },
+    },
+  });
   core = station.core;
   managementBase = station.managementBase;
   deployBase = station.deployBase;
@@ -269,6 +296,50 @@ describe("management API", () => {
       "/api/v1/apps",
     );
     expect(list.body.apps.some((item) => item.id === app.id)).toBe(true);
+
+    const template = await send<{ template: unknown }>(
+      managementBase,
+      `/api/v1/apps/${app.id}/env-template`,
+    );
+    expect(template.status).toBe(200);
+    expect(template.body.template).toBeNull();
+    core.envTemplates.record(app.id, {
+      file: ".env.example",
+      keys: [{ key: "EXAMPLE_KEY", defaultValue: "1", optional: false }],
+      detectedAt: "2026-01-01T00:00:00.000Z",
+      gitSha: null,
+    });
+    const savedTemplate = await send<{
+      template: { file: string; keys: Array<{ key: string }> };
+    }>(managementBase, `/api/v1/apps/${app.id}/env-template`);
+    expect(savedTemplate.body.template).toMatchObject({
+      file: ".env.example",
+      keys: [{ key: "EXAMPLE_KEY" }],
+    });
+    const scanned = await send<{
+      template: {
+        file: string;
+        keys: Array<{
+          key: string;
+          defaultValue: string | null;
+          optional: boolean;
+        }>;
+      } | null;
+      reason: string | null;
+    }>(managementBase, "/api/v1/apps/env-template/scan", "POST", {
+      repoUrl: "https://github.com/acme/api",
+    });
+    expect(scanned.status).toBe(200);
+    expect(scanned.body.reason).toBeNull();
+    expect(scanned.body.template?.keys).toEqual([
+      { key: "EXAMPLE_KEY", defaultValue: "1", optional: false },
+    ]);
+    expectError(
+      await send(managementBase, `/api/v1/apps/${app.id}/env-template`, "POST"),
+      405,
+      "METHOD_NOT_ALLOWED",
+    );
+
     const dir = join(dataDir, "apps", name);
     mkdirSync(dir, { recursive: true });
     expect(
@@ -280,6 +351,65 @@ describe("management API", () => {
       404,
       "APP_NOT_FOUND",
     );
+  });
+
+  test("creates an app with env vars and rolls back on invalid env", async () => {
+    appCounter += 1;
+    const name = `app-env-${appCounter}`;
+    const created = await send<AppResponse>(
+      managementBase,
+      "/api/v1/apps",
+      "POST",
+      {
+        name,
+        repoUrl: "https://github.com/acme/api",
+        env: {
+          staging: [{ key: "API_KEY", value: "secret" }],
+          production: [{ key: "API_KEY", value: "prod-secret" }],
+        },
+      },
+    );
+    expect(created.status).toBe(201);
+    const app = created.body.app;
+    const env = await send<{
+      env: {
+        staging: Array<{ key: string; value: string }>;
+        production: Array<{ key: string; value: string }>;
+      };
+    }>(managementBase, `/api/v1/apps/${app.id}/env`);
+    expect(env.body.env.staging).toEqual([{ key: "API_KEY", value: "secret" }]);
+    expect(env.body.env.production).toEqual([
+      { key: "API_KEY", value: "prod-secret" },
+    ]);
+
+    appCounter += 1;
+    const badName = `app-bad-env-${appCounter}`;
+    expectError(
+      await send(managementBase, "/api/v1/apps", "POST", {
+        name: badName,
+        repoUrl: "https://github.com/acme/api",
+        env: { staging: [{ key: "PORT", value: "3000" }] },
+      }),
+      400,
+      "RESERVED_ENV_KEY",
+    );
+    const apps = await send<{ apps: AppWithEnvironments[] }>(
+      managementBase,
+      "/api/v1/apps",
+    );
+    expect(apps.body.apps.some((item) => item.name === badName)).toBe(false);
+    expectError(
+      await send(managementBase, "/api/v1/apps", "POST", {
+        name: `app-bad-env-${appCounter + 1}`,
+        repoUrl: "https://github.com/acme/api",
+        env: { staging: "not-a-list" },
+      }),
+      400,
+      "INVALID_ENV_VARS",
+    );
+    expect(
+      (await send(managementBase, `/api/v1/apps/${app.id}`, "DELETE")).status,
+    ).toBe(204);
   });
 
   test("refuses env changes and restores while a deploy is active", async () => {

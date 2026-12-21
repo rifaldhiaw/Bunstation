@@ -9,7 +9,7 @@ import {
   type ManagementRoutes,
 } from "@bunstation/shared";
 import type { AgentConfig } from "./lib/config.ts";
-import { errorMessage, HttpError, notFound } from "./lib/errors.ts";
+import { badRequest, errorMessage, HttpError, notFound } from "./lib/errors.ts";
 import {
   createRouter,
   requireBearer,
@@ -53,11 +53,34 @@ export function buildManagementApi(
     "POST /apps": {
       status: 201,
       handler: async ({ input }) => {
-        const app = core.apps.create(requireInput(input));
+        const body = requireInput(input);
+        const record = asRecord(body);
+        const envInput = parseCreateEnv(record.env);
+        const app = core.apps.create(body);
+        try {
+          for (const [environment, vars] of envInput) {
+            core.envs.replace(app.id, environment, { vars });
+          }
+        } catch (error) {
+          core.apps.delete(app.id);
+          throw error;
+        }
         await core.cloudflare.trySync();
         await core.github.trySync();
         return { app };
       },
+    },
+    "POST /apps/env-template/scan": async ({ input }) => {
+      const record = asRecord(requireInput(input));
+      const repoUrl = getString(record, "repoUrl", { required: true })!.trim();
+      const rootDirectory = getString(record, "rootDirectory");
+      return core.envTemplates.scanRepo({
+        repoUrl,
+        rootDirectory:
+          rootDirectory === null || rootDirectory.trim() === ""
+            ? null
+            : rootDirectory.trim(),
+      });
     },
     "GET /apps/:appId": ({ params }) => ({
       app: core.apps.get(params.appId),
@@ -166,6 +189,10 @@ export function buildManagementApi(
     "GET /apps/:appId/env": ({ params }) => ({
       env: core.envs.getAll(params.appId),
     }),
+    "GET /apps/:appId/env-template": ({ params }) => {
+      const app = core.apps.get(params.appId);
+      return { template: core.envTemplates.get(app.id) };
+    },
     "PUT /apps/:appId/environments/:env/env": async ({ params, input }) => {
       const environment = parseEnvironment(params.env);
       const app = core.apps.get(params.appId);
@@ -652,6 +679,24 @@ function parseLastEventId(value: string | undefined): number | null {
   if (!/^\d+$/.test(trimmed)) return null;
   const id = Number(trimmed);
   return Number.isSafeInteger(id) ? id : null;
+}
+
+function parseCreateEnv(value: unknown): Array<[EnvironmentName, unknown]> {
+  if (value === undefined || value === null) return [];
+  const record = asRecord(value);
+  const entries: Array<[EnvironmentName, unknown]> = [];
+  for (const environment of ["staging", "production"] as const) {
+    const vars = record[environment];
+    if (vars === undefined) continue;
+    if (!Array.isArray(vars)) {
+      throw badRequest(
+        `${environment} env must be a list of { key, value }`,
+        "INVALID_ENV_VARS",
+      );
+    }
+    entries.push([environment, vars]);
+  }
+  return entries;
 }
 
 function requireInput<T>(input: T | undefined): T {

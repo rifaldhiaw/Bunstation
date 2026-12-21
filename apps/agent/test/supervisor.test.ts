@@ -75,6 +75,7 @@ describe("LocalSupervisor", () => {
           bunfigPath: null,
           publicDir: null,
           workingDir: join(dir, "data"),
+          appRoot: join(dir, "releases", "release-1", "app"),
         },
         { log: () => {}, signal: new AbortController().signal },
       );

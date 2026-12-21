@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -19,6 +20,7 @@ import {
   type RuntimeLogTarget,
 } from "../src/services/runtime-logs.ts";
 import { ReleaseService } from "../src/services/releases.ts";
+import { EnvTemplateService } from "../src/services/env-templates.ts";
 import type { Builder } from "../src/deploy/builder.ts";
 import type { RuntimesService } from "../src/services/runtimes.ts";
 import { SecretBox } from "../src/lib/secrets.ts";
@@ -42,6 +44,7 @@ const ASSETS_SHA = "1".repeat(40);
 const PLUGIN_SHA = "2".repeat(40);
 const PACKAGED_SHA = "3".repeat(40);
 const NITRO_SHA = "4".repeat(40);
+const APP_DATA_SHA = "5".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -64,7 +67,9 @@ class ByShaSourceFetcher implements SourceFetcher {
                       ? join(FIXTURES, "packaged")
                       : input.sha === NITRO_SHA
                         ? join(FIXTURES, "nitro-site")
-                        : join(FIXTURES, "hello");
+                        : input.sha === APP_DATA_SHA
+                          ? join(FIXTURES, "app-data")
+                          : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -74,6 +79,7 @@ interface Harness {
   apps: AppService;
   releases: ReleaseService;
   envs: EnvVarsService;
+  envTemplates: EnvTemplateService;
   logs: LogService;
   runtimeLogs: RuntimeLogService;
   snapshots: SnapshotsService;
@@ -97,6 +103,7 @@ function createHarness(
   const apps = new AppService(db, { portStart: 24000, portEnd: 24099 });
   const releases = new ReleaseService(db);
   const envs = new EnvVarsService(db, apps, SecretBox.ephemeral());
+  const envTemplates = new EnvTemplateService(db, apps);
   const logs = new LogService(db);
   const runtimeLogs = new RuntimeLogService();
   const snapshots = new SnapshotsService(db, apps, dataDir);
@@ -108,7 +115,7 @@ function createHarness(
     outputDirectory: options.outputDirectory ?? null,
   });
   const pipeline = new DeployPipeline(
-    { db, apps, releases, envs, snapshots, runtimeLogs },
+    { db, apps, releases, envs, envTemplates, snapshots, runtimeLogs },
     {
       dataDir,
       bunPath: process.execPath,
@@ -129,6 +136,7 @@ function createHarness(
     apps,
     releases,
     envs,
+    envTemplates,
     logs,
     runtimeLogs,
     snapshots,
@@ -685,6 +693,184 @@ describe("DeployPipeline", () => {
       expect(await note.text()).toBe("catatan\n");
     } finally {
       await disposeHarness(harness);
+    }
+  });
+
+  test("maps a release data/ directory to DATA_DIR for relative database paths", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      const staging = harness.apps.findEnvironment(appId, "staging")!;
+      const stagingData = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "data",
+        "staging",
+      );
+
+      const firstId = await deployRelease(harness, APP_DATA_SHA);
+      const firstApp = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "releases",
+        firstId,
+        "app",
+      );
+      expect(readlinkSync(join(firstApp, "data"))).toBe(stagingData);
+      expect(existsSync(join(stagingData, "app.db"))).toBe(true);
+      expect(readFileSync(join(stagingData, "seed.txt"), "utf8")).toBe(
+        "seed data\n",
+      );
+      const template = harness.envTemplates.get(appId);
+      expect(template).toMatchObject({
+        file: ".env.example",
+        gitSha: APP_DATA_SHA,
+      });
+      expect(template?.keys).toEqual([
+        {
+          key: "BETTER_AUTH_SECRET",
+          defaultValue: "replace-with-a-random-secret-at-least-32-characters",
+          optional: false,
+        },
+        {
+          key: "BETTER_AUTH_URL",
+          defaultValue: "http://localhost:3000",
+          optional: false,
+        },
+        {
+          key: "DATABASE_PATH",
+          defaultValue: "./data/app.db",
+          optional: true,
+        },
+      ]);
+      await addNote(staging.port, "before redeploy");
+      expect((await fetchSqlite(staging.port)).notes).toEqual([
+        "before redeploy",
+      ]);
+
+      const secondId = await deployRelease(harness, APP_DATA_SHA);
+      expect(secondId).not.toBe(firstId);
+      const secondApp = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "releases",
+        secondId,
+        "app",
+      );
+      expect(readlinkSync(join(secondApp, "data"))).toBe(stagingData);
+      expect((await fetchSqlite(staging.port)).notes).toEqual([
+        "before redeploy",
+      ]);
+      await addNote(staging.port, "after redeploy");
+      expect((await fetchSqlite(staging.port)).notes).toEqual([
+        "before redeploy",
+        "after redeploy",
+      ]);
+
+      const snapshot = harness.snapshots.create(appId, {
+        reason: "manual",
+        environment: "staging",
+      });
+      expect(snapshot.files.map((file) => file.path)).toEqual(["app.db"]);
+
+      await promoteRelease(harness, secondId, "promote", APP_DATA_SHA);
+      const production = harness.apps.findEnvironment(appId, "production")!;
+      const productionData = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "data",
+        "production",
+      );
+      expect(readlinkSync(join(secondApp, "data"))).toBe(productionData);
+      expect((await fetchSqlite(production.port)).notes).toEqual([]);
+      await addNote(production.port, "in production");
+      expect((await fetchSqlite(production.port)).notes).toEqual([
+        "in production",
+      ]);
+      expect((await fetchSqlite(staging.port)).notes).toEqual([
+        "before redeploy",
+        "after redeploy",
+      ]);
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("scans .env.example on deploy and hints missing env vars", async () => {
+    const harness = createHarness(new ByShaSourceFetcher(), {
+      healthTimeoutMs: 700,
+    });
+    try {
+      const app = harness.apps.findByName("hello")!;
+      const deployment = harness.queue.enqueue({
+        appId: app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: APP_DATA_SHA,
+        trigger: "api",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live?.status, live?.error ?? undefined).toBe("live");
+      const logs = harness.logs.list(deployment.id).join("\n");
+      expect(logs).toContain(
+        "env template: .env.example suggests BETTER_AUTH_SECRET, BETTER_AUTH_URL (optional: DATABASE_PATH)",
+      );
+      expect(logs).toContain(
+        "env check: missing BETTER_AUTH_SECRET, BETTER_AUTH_URL on staging",
+      );
+
+      harness.envs.replace(app.id, "staging", {
+        vars: [
+          { key: "BETTER_AUTH_SECRET", value: "s".repeat(32) },
+          { key: "BETTER_AUTH_URL", value: "https://hello.example.com" },
+        ],
+      });
+      const second = harness.queue.enqueue({
+        appId: app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: APP_DATA_SHA,
+        trigger: "api",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const secondLive = harness.queue.getDeployment(second.id);
+      expect(secondLive?.status, secondLive?.error ?? undefined).toBe("live");
+      const secondLogs = harness.logs.list(second.id).join("\n");
+      expect(secondLogs).toContain("env template: .env.example suggests");
+      expect(secondLogs).not.toContain("env check: missing");
+    } finally {
+      await disposeHarness(harness);
+    }
+
+    const failing = createHarness(new ByShaSourceFetcher(), {
+      healthTimeoutMs: 500,
+    });
+    try {
+      const app = failing.apps.findByName("hello")!;
+      failing.apps.update(app.id, { healthPath: "/nope" });
+      const deployment = failing.queue.enqueue({
+        appId: app.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: APP_DATA_SHA,
+        trigger: "api",
+      });
+      expect(await failing.queue.processNext()).toBe(true);
+      const failed = failing.queue.getDeployment(deployment.id);
+      expect(failed?.status).toBe("failed");
+      expect(failed?.error).toContain(
+        "Hint: Missing env vars from the template: BETTER_AUTH_SECRET, BETTER_AUTH_URL",
+      );
+      expect(failing.logs.list(deployment.id).join("\n")).toContain(
+        "hint: Missing env vars from the template",
+      );
+    } finally {
+      await disposeHarness(failing);
     }
   });
 

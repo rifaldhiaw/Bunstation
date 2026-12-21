@@ -116,9 +116,28 @@ function DeploymentRow({ deployment, expanded, onToggle }: DeploymentRowProps) {
   );
 }
 
+function splitDeployError(error: string): {
+  main: string;
+  hints: string[];
+} {
+  const main: string[] = [];
+  const hints: string[] = [];
+  for (const line of error.split("\n")) {
+    if (line.startsWith("Hint: ")) {
+      hints.push(line.slice("Hint: ".length));
+    } else {
+      main.push(line);
+    }
+  }
+  return { main: main.join("\n").trim(), hints };
+}
+
 function DeploymentLogs({ deployment }: { deployment: Deployment }) {
   const [lines, setLines] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { main: failure, hints } = deployment.error
+    ? splitDeployError(deployment.error)
+    : { main: "", hints: [] };
   const preRef = useRef<HTMLPreElement>(null);
   const stickRef = useRef(true);
   const active = isActiveDeployment(deployment.status);
@@ -183,10 +202,22 @@ function DeploymentLogs({ deployment }: { deployment: Deployment }) {
 
   return (
     <div className="logs-wrap">
-      {deployment.error ? (
+      {failure !== "" ? (
         <p className="deploy-error" role="alert">
-          {deployment.error}
+          {failure}
         </p>
+      ) : null}
+      {hints.length > 0 ? (
+        <div className="notice notice--warn mt-8">
+          <p className="text-12 font-medium">Suggested fix</p>
+          <ul className="mt-4 flex flex-col gap-2">
+            {hints.map((hint) => (
+              <li key={hint} className="text-12">
+                {hint}
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       {error ? (
         <p className="form-error" role="alert">

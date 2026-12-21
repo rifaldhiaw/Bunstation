@@ -107,9 +107,18 @@ const cloudflareOptions: CloudflareServiceOptions = systemdEnabled
 
 const core = createCore(
   db,
-  ({ apps, releases, envs, snapshots, runtimes, github, runtimeLogs }) =>
+  ({
+    apps,
+    releases,
+    envs,
+    envTemplates,
+    snapshots,
+    runtimes,
+    github,
+    runtimeLogs,
+  }) =>
     new DeployPipeline(
-      { db, apps, releases, envs, snapshots, runtimeLogs },
+      { db, apps, releases, envs, envTemplates, snapshots, runtimeLogs },
       {
         dataDir: config.dataDir,
         bunPath,

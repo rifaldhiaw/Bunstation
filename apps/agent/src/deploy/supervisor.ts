@@ -1,4 +1,13 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
+import { join } from "node:path";
 import type {
   App,
   AppWithEnvironments,
@@ -27,6 +36,8 @@ export interface RunSpec {
   publicDir: string | null;
   /** Process working directory: DATA_DIR, or the release dir for bundles. */
   workingDir: string;
+  /** Release tree root that gets a writable data/ path to DATA_DIR. */
+  appRoot: string;
 }
 
 /** Runs a release with the shared Bun runtime; older releases are AOT files. */
@@ -42,6 +53,50 @@ export function appCommand(spec: RunSpec): string[] {
   }
   command.push(spec.release.artifactPath);
   return command;
+}
+
+/**
+ * Copies files a release ships in its `data/` folder into DATA_DIR without
+ * overwriting existing files; first-run seeds stay, user data wins.
+ */
+export function copyMissingData(seedDir: string, dataDir: string): void {
+  mkdirSync(dataDir, { recursive: true });
+  cpSync(seedDir, dataDir, {
+    recursive: true,
+    force: false,
+    errorOnExist: false,
+  });
+}
+
+/**
+ * Maps the release's `data/` path to the environment's DATA_DIR so an app
+ * that writes `data/` beside its code keeps databases in the one writable
+ * path (and inside snapshots); the release tree itself stays read-only.
+ * Files a release ships in `data/` are seed-copied into DATA_DIR first.
+ */
+function linkReleaseData(spec: RunSpec): void {
+  mkdirSync(spec.appRoot, { recursive: true });
+  mkdirSync(spec.dataDir, { recursive: true });
+  const link = join(spec.appRoot, "data");
+  try {
+    const stats = lstatSync(link);
+    if (stats.isSymbolicLink()) {
+      if (readlinkSync(link) === spec.dataDir) return;
+      rmSync(link, { force: true });
+    } else if (stats.isDirectory()) {
+      copyMissingData(link, spec.dataDir);
+      rmSync(link, { recursive: true, force: true });
+    } else {
+      return;
+    }
+  } catch {
+    // data/ is missing from the release tree
+  }
+  try {
+    symlinkSync(spec.dataDir, link, "dir");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
 }
 
 export interface SupervisorContext {
@@ -86,6 +141,7 @@ export class LocalSupervisor implements Supervisor {
   async start(spec: RunSpec, context: SupervisorContext): Promise<void> {
     await this.stop(spec.app, spec.environment.name, spec.slot);
     mkdirSync(spec.dataDir, { recursive: true });
+    linkReleaseData(spec);
 
     const proc = Bun.spawn({
       cmd: appCommand(spec),

@@ -19,6 +19,7 @@ import {
   type Deployment,
   type Environment,
   type EnvironmentName,
+  type EnvTemplate,
   type Release,
   type SnapshotInfo,
   type SnapshotRestoreResult,
@@ -38,6 +39,12 @@ import { errorMessage, HttpError } from "../lib/errors.ts";
 import { colorPort, FrontDoor } from "./frontdoor.ts";
 import { newId, nowIso } from "../lib/ids.ts";
 import { appPaths, envDataDir, type AppPaths } from "../lib/paths.ts";
+import {
+  detectEnvTemplate,
+  diagnoseDeploymentFailure,
+  missingTemplateKeys,
+} from "../lib/env-template.ts";
+import type { EnvTemplateService } from "../services/env-templates.ts";
 import type { ReleaseService } from "../services/releases.ts";
 import type { RuntimesService } from "../services/runtimes.ts";
 import type { SnapshotsService } from "../services/snapshots.ts";
@@ -52,6 +59,7 @@ export interface DeployPipelineDeps {
   apps: AppService;
   releases: ReleaseService;
   envs?: EnvVarsService;
+  envTemplates?: EnvTemplateService;
   snapshots: SnapshotsService;
   runtimeLogs?: RuntimeLogService;
 }
@@ -99,6 +107,39 @@ export class DeployPipeline implements DeployRunner {
     deployment: Deployment,
     context: DeployContext,
   ): Promise<DeployRunResult> {
+    const recent: string[] = [];
+    const rawLog = context.log;
+    const log = (line: string): void => {
+      recent.push(line);
+      if (recent.length > 200) recent.shift();
+      rawLog(line);
+    };
+    const deployContext: DeployContext = { log, signal: context.signal };
+    const state = { missingEnvKeys: [] as string[] };
+    try {
+      return await this.runDeployment(deployment, deployContext, state);
+    } catch (error) {
+      const failure = errorMessage(error);
+      const hints = diagnoseDeploymentFailure(recent, failure);
+      if (state.missingEnvKeys.length > 0) {
+        hints.push(
+          `Missing env vars from the template: ${state.missingEnvKeys.join(", ")}. Set them in Env vars.`,
+        );
+      }
+      const unique = [...new Set(hints)];
+      if (unique.length === 0) throw error;
+      for (const hint of unique) log(`hint: ${hint}`);
+      throw new Error(`${failure}\nHint: ${unique.join("\nHint: ")}`, {
+        cause: error,
+      });
+    }
+  }
+
+  private async runDeployment(
+    deployment: Deployment,
+    context: DeployContext,
+    state: { missingEnvKeys: string[] },
+  ): Promise<DeployRunResult> {
     const log = context.log;
     const app = this.deps.apps.findById(deployment.appId);
     if (!app) throw new Error(`App not found: ${deployment.appId}`);
@@ -127,6 +168,13 @@ export class DeployPipeline implements DeployRunner {
       }
       log(
         `using existing release ${release.id} without a build (${deployment.trigger})`,
+      );
+      state.missingEnvKeys = logEnvTemplate(
+        this.deps.envTemplates?.get(app.id) ?? null,
+        app,
+        environment,
+        this.deps.envs,
+        log,
       );
       await this.activate(app, environment, release, paths, context);
       this.pruneReleases(app.id, paths, log);
@@ -159,6 +207,21 @@ export class DeployPipeline implements DeployRunner {
 
       const buildRoot = resolveBuildRoot(sourceRoot, app.rootDirectory);
       log(`build root: ${relative(workspace, buildRoot) || "."}`);
+      const envTemplate =
+        this.deps.envTemplates !== undefined
+          ? this.deps.envTemplates.detectAndRecord(
+              app.id,
+              buildRoot,
+              deployment.sha,
+            )
+          : detectEnvTemplate(buildRoot, deployment.sha);
+      state.missingEnvKeys = logEnvTemplate(
+        envTemplate,
+        app,
+        environment,
+        this.deps.envs,
+        log,
+      );
       // The agent fetches as its own user (root on systemd), so hand the
       // fetched tree to the builder only once it is on disk.
       this.builder.prepareWorkspace(workspace, log);
@@ -836,6 +899,9 @@ export class DeployPipeline implements DeployRunner {
     const bundled =
       !release.artifactPath.endsWith(".aot") &&
       dirname(release.artifactPath) === releaseDir;
+    // Source releases keep the build tree at releases/<id>/app; bundle and
+    // AOT releases put their entry beside the release directory itself.
+    const sourceRelease = !bundled && !release.artifactPath.endsWith(".aot");
     return {
       app,
       environment,
@@ -851,6 +917,7 @@ export class DeployPipeline implements DeployRunner {
       bunfigPath: existsSync(bunfigPath) ? bunfigPath : null,
       publicDir: serverPublicDir(releaseDir),
       workingDir: bundled ? releaseDir : dataDir,
+      appRoot: sourceRelease ? join(releaseDir, "app") : releaseDir,
     };
   }
 
@@ -1252,6 +1319,35 @@ export class DeployPipeline implements DeployRunner {
     }
     return { ...env, ...this.builder.env() };
   }
+}
+
+function logEnvTemplate(
+  template: EnvTemplate | null,
+  app: App,
+  environment: Environment,
+  envs: EnvVarsService | undefined,
+  log: (line: string) => void,
+): string[] {
+  if (template === null) return [];
+  const suggested = template.keys.filter((item) => !item.optional);
+  const optional = template.keys.filter((item) => item.optional);
+  const keys = suggested.map((item) => item.key);
+  const optionalKeys = optional.map((item) => item.key);
+  log(
+    keys.length === 0
+      ? `env template: ${template.file} has no app env keys`
+      : `env template: ${template.file} suggests ${keys.join(", ")}${
+          optionalKeys.length === 0
+            ? ""
+            : ` (optional: ${optionalKeys.join(", ")})`
+        }`,
+  );
+  const values = envs?.valuesFor(app.id, environment.name) ?? {};
+  const missing = missingTemplateKeys(template, values).map((item) => item.key);
+  if (missing.length > 0) {
+    log(`env check: missing ${missing.join(", ")} on ${environment.name}`);
+  }
+  return missing;
 }
 
 function hasBuildScript(buildRoot: string): boolean {
