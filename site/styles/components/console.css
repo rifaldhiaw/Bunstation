@@ -5,19 +5,6 @@
   min-width: 0;
 }
 
-.demo::before {
-  content: "";
-  position: absolute;
-  inset: -10% -8% -12% -8%;
-  z-index: 0;
-  background: radial-gradient(
-    58% 58% at 72% 26%,
-    rgba(255, 90, 42, 0.18),
-    transparent 72%
-  );
-  pointer-events: none;
-}
-
 .console {
   position: relative;
   z-index: 1;

@@ -51,19 +51,6 @@
   line-height: 1.5;
 }
 
-.cmd--slim {
-  margin-top: 28px;
-}
-
-.cmd--slim .cmd__code {
-  padding: 15px 20px;
-  font-size: clamp(11.5px, 1.25vw, 13.5px);
-}
-
-.cmd--slim .cmd__label {
-  font-size: 13px;
-}
-
 .step-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -90,6 +77,31 @@
   color: var(--ink-2);
   font-size: 14.5px;
   line-height: 1.5;
+}
+
+.step__list {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.step__list li {
+  position: relative;
+  padding-left: 16px;
+}
+
+.step__list li::before {
+  content: "";
+  position: absolute;
+  top: 0.55em;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--signal);
 }
 
 .step__code {

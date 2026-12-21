@@ -557,46 +557,42 @@ open http://127.0.0.1:7777/</code></pre>
             <div class="step">
               <span class="chip mono">cloudflare</span>
               <h3>Connect your zone</h3>
-              <p>
-                Paste a Cloudflare API token and your zone name. The token needs
-                a Zone policy for the domain (under DNS &amp; Zones: DNS: Edit
-                and Zone: Read) and an Account policy with Cloudflare Tunnel:
-                Edit. The zone's nameservers must already point at Cloudflare.
-              </p>
+              <p>Paste an API token and your zone name. The token needs:</p>
+              <ul class="step__list">
+                <li>
+                  Zone policy (DNS &amp; Zones): <code>DNS: Edit</code>,
+                  <code>Zone: Read</code>
+                </li>
+                <li>Account policy: <code>Cloudflare Tunnel: Edit</code></li>
+                <li>Nameservers already pointing at Cloudflare</li>
+              </ul>
             </div>
             <div class="step">
               <span class="chip mono">deploy</span>
               <h3>Add your app</h3>
-              <p>
-                Connect GitHub once and point an app at a repo. Pick its shape —
-                static site, Bun server, Nitro, or detect it after the build —
-                and Bunstation prefills presets like <code>dist</code>,
-                <code>build/client</code> or <code>src/server.ts</code>. It also
-                reads <code>.env.example</code> so step 2 can prefill your env
-                vars. Its webhook at
-                <code>https://hooks.&lt;zone&gt;/github</code> is created for
-                you, then push. When staging is live, promote it to production
-                from the dashboard.
-              </p>
+              <p>Connect GitHub once, then point an app at a repo.</p>
+              <ul class="step__list">
+                <li>
+                  Pick a shape: static site, Bun server, Nitro, or detect it
+                  after the build
+                </li>
+                <li>
+                  Presets prefill <code>dist</code>, <code>build/client</code>,
+                  <code>src/server.ts</code>
+                </li>
+                <li>
+                  <code>.env.example</code> is read so step 2 prefills env vars
+                </li>
+                <li>
+                  Webhook at <code>https://hooks.&lt;zone&gt;/github</code> is
+                  created for you
+                </li>
+                <li>
+                  Push to deploy staging, then promote to production from the
+                  dashboard
+                </li>
+              </ul>
             </div>
-          </div>
-
-          <div class="cmd cmd--slim">
-            <div class="cmd__bar">
-              <span class="cmd__label"
-                >Already installed? Upgrade the agent from your machine</span
-              >
-              <button
-                class="copy"
-                type="button"
-                data-copy="./bin/bunstation upgrade --host root@<vps>"
-              >
-                Copy
-              </button>
-            </div>
-            <pre
-              class="cmd__code"
-            ><code><span class="cmd__prompt" aria-hidden="true">$</span> ./bin/bunstation upgrade --host root@&lt;vps&gt;</code></pre>
           </div>
 
           <p class="install__more">

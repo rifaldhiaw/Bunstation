@@ -41,18 +41,6 @@
   }
 }
 
-@keyframes glow-breathe {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.72;
-    transform: scale(1.05) translate(1%, -1%);
-  }
-}
-
 @keyframes console-sweep {
   0% {
     transform: translateX(-120%);
@@ -163,10 +151,6 @@
 
   .demo {
     animation-delay: 0.18s;
-  }
-
-  .demo::before {
-    animation: glow-breathe 9s ease-in-out 1.2s infinite;
   }
 
   .console::after {
