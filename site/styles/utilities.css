@@ -1,0 +1,5 @@
+/* Utilities: single-purpose classes, loaded last so they override components */
+
+.mono {
+  font-family: var(--font-mono);
+}

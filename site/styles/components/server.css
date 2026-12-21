@@ -1,0 +1,126 @@
+/* On the server: copy, list and release tree panel */
+
+.server {
+  margin-top: clamp(60px, 9vw, 112px);
+  background: var(--night);
+  color: var(--cream);
+}
+
+.server__inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: clamp(30px, 5vw, 68px);
+  align-items: start;
+  padding-block: clamp(56px, 8vw, 104px);
+}
+
+.server h2 {
+  font-family: var(--font-display);
+  font-size: clamp(2.2rem, 4.2vw, 3.6rem);
+  font-weight: 720;
+  line-height: 0.96;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.server__copy > p {
+  max-width: 46ch;
+  margin-top: 16px;
+  color: #c3c9bc;
+  font-size: 17px;
+  line-height: 1.55;
+}
+
+.server__list {
+  margin-top: 26px;
+  border-top: 1px solid rgba(238, 240, 230, 0.16);
+}
+
+.server__list li {
+  position: relative;
+  padding: 13px 0 13px 20px;
+  border-bottom: 1px solid rgba(238, 240, 230, 0.1);
+  color: #c8cec1;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.server__list li::before {
+  content: "";
+  position: absolute;
+  top: 1.45em;
+  left: 0;
+  width: 9px;
+  height: 2px;
+  background: var(--signal);
+}
+
+.server p code,
+.server li code {
+  background: rgba(238, 240, 230, 0.11);
+  color: var(--cream);
+}
+
+.server__panel {
+  padding: 6px 22px 8px;
+  border: 1px solid rgba(238, 240, 230, 0.1);
+  border-radius: 20px;
+  background: var(--night-2);
+}
+
+.server__panel-title {
+  display: inline-block;
+  margin: 14px 0 4px;
+  padding: 4px 9px;
+  border: 1px solid rgba(238, 240, 230, 0.2);
+  border-radius: 999px;
+  color: var(--cream-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+
+.tree__row {
+  padding: 13px 0;
+  border-bottom: 1px solid rgba(238, 240, 230, 0.09);
+}
+
+.tree__row:last-child {
+  border-bottom: 0;
+}
+
+.tree__row dt {
+  color: var(--cream);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.tree__row dd {
+  margin-top: 4px;
+  color: var(--cream-2);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.server :focus-visible {
+  outline-color: var(--cream);
+}
+
+.server__aside {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+@media (max-width: 920px) {
+  .server__inner {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .server__panel {
+    padding: 4px 16px 6px;
+  }
+}

@@ -1,0 +1,8 @@
+/* Layout: page frame and container */
+
+.wrap {
+  width: 100%;
+  max-width: var(--wrap);
+  margin-inline: auto;
+  padding-inline: clamp(18px, 4vw, 32px);
+}

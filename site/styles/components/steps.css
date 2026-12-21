@@ -1,0 +1,164 @@
+/* How it works: steps list */
+
+.steps {
+  padding-top: clamp(56px, 8vw, 104px);
+}
+
+.steps__list {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(20px, 3vw, 40px);
+}
+
+.steps__list::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--line-2);
+}
+
+.steps__list::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 0;
+  width: 72px;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--signal-fill),
+    transparent
+  );
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stop {
+  position: relative;
+  min-width: 0;
+  padding-top: 36px;
+}
+
+.stop__mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--paper);
+  transition:
+    border-color 320ms ease,
+    box-shadow 320ms ease;
+}
+
+.stop__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  transition:
+    background-color 320ms ease,
+    transform 320ms ease;
+}
+
+.steps__list.is-lit .stop__mark {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 4px rgba(255, 90, 42, 0.1);
+}
+
+.steps__list.is-lit .stop__dot {
+  background: var(--signal);
+  transform: scale(1.15);
+}
+
+.steps__list.is-lit .stop[data-stop="flip"] .stop__mark {
+  border-color: var(--live);
+  box-shadow: 0 0 0 4px rgba(26, 127, 82, 0.12);
+}
+
+.steps__list.is-lit .stop[data-stop="flip"] .stop__dot {
+  background: var(--live);
+}
+
+.steps__list.is-lit .stop:nth-child(2) .stop__mark,
+.steps__list.is-lit .stop:nth-child(2) .stop__dot {
+  transition-delay: 420ms;
+}
+
+.steps__list.is-lit .stop:nth-child(3) .stop__mark,
+.steps__list.is-lit .stop:nth-child(3) .stop__dot {
+  transition-delay: 840ms;
+}
+
+.stop h3 {
+  margin-top: 14px;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+
+.stop p {
+  max-width: 37ch;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15.5px;
+  line-height: 1.5;
+}
+
+.stop .stop__meta {
+  max-width: none;
+  margin-top: 12px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 920px) {
+  .steps__list {
+    grid-template-columns: 1fr;
+    gap: 26px;
+  }
+
+  .steps__list::before,
+  .steps__list::after {
+    display: none;
+  }
+
+  .stop {
+    padding-top: 4px;
+    padding-left: 34px;
+  }
+
+  .stop__mark {
+    top: 4px;
+  }
+
+  .stop:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    top: 19px;
+    bottom: -30px;
+    left: 7px;
+    width: 1px;
+    background: var(--line-2);
+  }
+
+  .stop p {
+    max-width: 58ch;
+  }
+}

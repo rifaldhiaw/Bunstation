@@ -36,6 +36,11 @@ All v1 items are built; there is no open tracker.
   `apps/agent/src/lib/version.ts`, runs the checks, commits, tags `v*` and
   pushes `main` + the tag.
 - `site/`: GitHub Pages landing page + installer (deployed on push to `main`).
+  `index.html` links only `styles/main.css` (layered: `tokens`, `fonts`,
+  `base`, `layout`, `components/` per landing section, `motion`, `utilities`;
+  plain CSS `@import`, no build step). Edit the section file in
+  `styles/components/` for CSS changes; `main.js` is the copy/progress/demo
+  script; fonts stay in `site/fonts/`.
 - `examples/hello/`: local demo app.
 - `dist/bunstation.aot`: generated, gitignored; do not edit.
 
@@ -323,6 +328,14 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   `Choice.tsx` and `Disclosure.tsx` render them. Follow
   `apps/ui/DESIGN.md` (paper/ink/tangerine, one bold env pair, quiet tables;
   dark only logs/revealed tokens).
+- Landing page CSS: plain CSS under `site/styles/`, linked only through
+  `site/styles/main.css` (layered: `tokens`, `fonts`/`base`, `layout`,
+  `components/*` per section, `motion`, `utilities`; no build step). Edit the
+  matching `site/styles/components/` file for a `site/index.html` section and
+  keep its states and responsive `@media` rules in that same file (shared
+  pieces: `buttons.css`, `sections.css`, `lamp.css`; keyframes and
+  reduced-motion in `motion.css`; fonts stay in `site/fonts/`, referenced as
+  `../fonts/` from `fonts.css`).
 - Adding an API route: add the entry to `ManagementRoutes`/`DeployRoutes` in
   `packages/shared/src/api.ts` → register it in the `api.ts` route table with
   validation in the service → `apps/ui/src/lib/api.ts` method using the same

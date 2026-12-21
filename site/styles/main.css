@@ -1,0 +1,54 @@
+/*
+  Bunstation landing page styles.
+
+  Split by layer, imported in cascade order in main.css:
+  - tokens.css        design tokens (custom properties) only
+  - fonts.css         self-hosted @font-face declarations
+  - base.css          reset, element defaults, focus, selection and skip link
+  - layout.css        page frame and container
+  - components/       shared primitives and one file per landing section,
+                      each with its own states and responsive rules
+  - utilities.css     single-purpose helpers (override components)
+  - components/motion.css is imported last among components so keyframes,
+    entrance motion and reduced-motion overrides win.
+
+  Editing:
+  - Find the section in site/index.html, then edit its file in
+    components/: header, hero, console (the deploy demo), steps, env,
+    server, flip, install, built, footer.
+  - Keep a section's base rules, states and @media overrides at the bottom
+    of its own file, so one change touches one section.
+  - Shared pieces live in buttons.css (.btn*, .copy*), sections.css
+    (.sec-head, .chip) and lamp.css (.lamp).
+  - Tokens live in tokens.css; fonts stay in site/fonts/ and fonts.css
+    uses ../fonts/.
+  - Keyframes, animation assignments and prefers-reduced-motion rules live
+    in components/motion.css.
+  - index.html links only styles/main.css; there is no build step, just
+    plain CSS @import with cascade layers.
+
+  Layer order does the overriding: utilities beat components, components
+  beat layout and base, so no !important is needed.
+*/
+
+@layer tokens, base, layout, components, utilities;
+
+@import "./tokens.css" layer(tokens);
+@import "./fonts.css" layer(base);
+@import "./base.css" layer(base);
+@import "./layout.css" layer(layout);
+@import "./components/buttons.css" layer(components);
+@import "./components/sections.css" layer(components);
+@import "./components/lamp.css" layer(components);
+@import "./components/header.css" layer(components);
+@import "./components/hero.css" layer(components);
+@import "./components/console.css" layer(components);
+@import "./components/steps.css" layer(components);
+@import "./components/env.css" layer(components);
+@import "./components/server.css" layer(components);
+@import "./components/flip.css" layer(components);
+@import "./components/install.css" layer(components);
+@import "./components/built.css" layer(components);
+@import "./components/footer.css" layer(components);
+@import "./components/motion.css" layer(components);
+@import "./utilities.css" layer(utilities);

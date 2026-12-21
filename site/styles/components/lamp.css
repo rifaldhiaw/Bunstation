@@ -1,0 +1,10 @@
+/* Status lamp shared by the deploy demo and env checklist */
+
+.lamp {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--live-bright);
+  box-shadow: 0 0 0 4px rgba(127, 227, 171, 0.14);
+}

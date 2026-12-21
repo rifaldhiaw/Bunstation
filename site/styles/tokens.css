@@ -1,0 +1,30 @@
+/* Design tokens */
+
+:root {
+  --paper: #f3f4ef;
+  --white: #ffffff;
+  --ink: #12130f;
+  --ink-2: #55594f;
+  --ink-3: #7d8175;
+  --line: #dde0d5;
+  --line-2: #c3c8ba;
+  --signal: #ff5a2a;
+  --signal-fill: #ff7a52;
+  --signal-deep: #c4350d;
+  --night: #10140f;
+  --night-2: #171d16;
+  --night-3: #0a0d09;
+  --cream: #eef0e6;
+  --cream-2: #9aa294;
+  --live: #1a7f52;
+  --live-bright: #7fe3ab;
+  --build-bright: #ffb15c;
+  --radius-lg: 22px;
+  --radius-md: 14px;
+  --radius-sm: 10px;
+  --wrap: 1200px;
+  --font-display:
+    "Archivo", "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-body: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
