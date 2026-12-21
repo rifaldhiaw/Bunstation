@@ -14,7 +14,7 @@
 
   Editing:
   - Find the section in site/index.html, then edit its file in
-    components/: header, hero, console (the deploy demo), steps, env,
+    components/: header, hero, console (the deploy demo), steps,
     server, flip, install, built, footer.
   - Keep a section's base rules, states and @media overrides at the bottom
     of its own file, so one change touches one section.
@@ -44,7 +44,6 @@
 @import "./components/hero.css" layer(components);
 @import "./components/console.css" layer(components);
 @import "./components/steps.css" layer(components);
-@import "./components/env.css" layer(components);
 @import "./components/server.css" layer(components);
 @import "./components/flip.css" layer(components);
 @import "./components/install.css" layer(components);

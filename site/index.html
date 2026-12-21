@@ -45,7 +45,6 @@
         </a>
         <nav class="top__nav" aria-label="Main">
           <a class="top__link top__link--wide" href="#how">How it works</a>
-          <a class="top__link top__link--wide" href="#env">Env vars</a>
           <a class="top__link" href="https://github.com/rifaldhiaw/Bunstation"
             >GitHub</a
           >
@@ -60,12 +59,6 @@
         <div class="hero__backdrop" aria-hidden="true"></div>
         <div class="wrap hero__inner">
           <div class="hero__intro">
-            <a class="hero__tag" href="#built">
-              <span class="dot" aria-hidden="true"></span>
-              <strong>v0.2.2</strong>
-              <span class="hero__tag-note">open source, built in public</span>
-            </a>
-
             <h1 id="hero-title">
               <span>A deploy button</span> <span>for the apps you</span>
               <span>build alone.</span>
@@ -90,11 +83,11 @@
                 >
               </div>
               <div class="snippet">
-                <pre><code>curl -fsSL https://rifaldhiaw.github.io/<wbr>bunstation/<wbr>install.sh | ssh root@&lt;vps&gt; bash</code></pre>
+                <pre><code>curl -fsSL https://rifaldhiaw.github.io/<wbr>bunstation/<wbr>install.sh | bash</code></pre>
                 <button
                   class="copy"
                   type="button"
-                  data-copy="curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@<vps> bash"
+                  data-copy="curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | bash"
                 >
                   Copy
                 </button>
@@ -397,176 +390,6 @@
         </div>
       </section>
 
-      <section class="envsec" id="env" aria-labelledby="env-title">
-        <div class="wrap">
-          <div class="sec-head">
-            <h2 id="env-title">Env vars are found, not copied.</h2>
-            <p>
-              Add an app and Bunstation checks the repo through the GitHub API
-              for <code>.env.example</code>, <code>.env.sample</code> or
-              <code>.env.template</code> — never your <code>.env</code>. Secret
-              keys get a 32-byte <strong>Generate</strong>, URL keys suggest
-              that environment's public hostname, and the keys Bunstation sets
-              itself are skipped. Leave a value empty to skip it for now. The
-              Env vars section keeps the latest template as a checklist, with
-              Add missing, Copy from staging and warnings for placeholder or
-              localhost values.
-            </p>
-          </div>
-
-          <div class="envsec__grid">
-            <div class="envfile" data-scan>
-              <div class="envfile__bar">
-                <span class="envfile__file mono">.env.example</span>
-                <span class="envfile__found"
-                  ><span class="lamp" aria-hidden="true"></span>found</span
-                >
-              </div>
-              <pre
-                class="envfile__code"
-              ><code><span class="envline"># Generate one with `bun x auth@latest secret`</span><span class="envline envline--hit">BETTER_AUTH_SECRET=replace-with-a-random-secret-at-least-32-characters</span><span class="envline envline--hit">BETTER_AUTH_URL=http://localhost:3000</span><span class="envline envline--skip">PORT=3000</span><span class="envline"># SQLite file location (optional). Default: ./data/app.db</span><span class="envline envline--opt"># DATABASE_PATH=./data/app.db</span></code></pre>
-              <span class="envfile__beam" aria-hidden="true"></span>
-              <p class="envfile__note">
-                Checked through the GitHub API with the connected token; a
-                committed <span class="mono">.env</span> is never read.
-              </p>
-              <dl class="envfile__legend">
-                <div>
-                  <dt>BETTER_AUTH_SECRET</dt>
-                  <dd>secret, gets a Generate button</dd>
-                </div>
-                <div>
-                  <dt>BETTER_AUTH_URL</dt>
-                  <dd>URL, suggests the env hostname</dd>
-                </div>
-                <div>
-                  <dt>PORT</dt>
-                  <dd>injected by Bunstation, skipped</dd>
-                </div>
-                <div>
-                  <dt>DATABASE_PATH</dt>
-                  <dd>optional, add in one click</dd>
-                </div>
-              </dl>
-            </div>
-
-            <div
-              class="envcheck"
-              data-envcheck
-              role="group"
-              aria-label="Example env checklist"
-            >
-              <div class="envcheck__head">
-                <h3 class="envcheck__title">Env vars</h3>
-                <span class="envcheck__status" data-env-status>
-                  <span class="lamp" aria-hidden="true"></span>
-                  <span class="status-text">1 missing from template</span>
-                </span>
-              </div>
-              <div class="envcheck__tabs">
-                <span class="env-tab"
-                  >Staging <span class="env-tab__count">2</span></span
-                >
-                <span class="env-tab" data-active="true"
-                  >Production
-                  <span class="env-tab__count" data-env-prod-count
-                    >1</span
-                  ></span
-                >
-              </div>
-              <div class="envcheck__notice">
-                <p class="envcheck__from">
-                  From <span class="mono">.env.example</span
-                  ><span class="envcheck__commit">
-                    · commit <span class="mono">8f2a1c0</span></span
-                  >
-                </p>
-                <p class="envcheck__note" data-env-note>
-                  2 suggested vars · Staging 0 missing · Production 1 missing.
-                </p>
-                <p class="envcheck__opt">
-                  Optional in <span class="mono">.env.example</span>:
-                  <span class="mono">DATABASE_PATH</span>
-                </p>
-              </div>
-              <div class="envcheck__rows">
-                <div class="envrow envrow--missing" data-env-secret-row>
-                  <span class="envrow__key mono">BETTER_AUTH_SECRET</span>
-                  <span class="envrow__val mono" data-env-secret
-                    >not set yet</span
-                  >
-                  <button
-                    class="envrow__btn"
-                    type="button"
-                    data-generate-secret
-                    aria-label="Generate BETTER_AUTH_SECRET"
-                  >
-                    Generate
-                  </button>
-                </div>
-                <div class="envrow">
-                  <span class="envrow__key mono">BETTER_AUTH_URL</span>
-                  <span class="envrow__val mono"
-                    >https://notes.yourzone.dev</span
-                  >
-                </div>
-                <div class="envrow envrow--skip">
-                  <span class="envrow__key mono">PORT</span>
-                  <span class="envrow__val">set by Bunstation</span>
-                </div>
-              </div>
-              <div class="envcheck__log mono" aria-live="polite">
-                <p>
-                  <span class="log__tag">[env]</span> env template: .env.example
-                  suggests BETTER_AUTH_SECRET, BETTER_AUTH_URL (optional:
-                  DATABASE_PATH)
-                </p>
-                <p data-env-check>
-                  <span class="log__tag">[env]</span> env check: missing
-                  BETTER_AUTH_SECRET on production
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <ul class="envsec__facts">
-            <li>
-              <span class="envfact__tag mono">on add</span>
-              <p>
-                Step 2 of the add-app dialog shows the suggested keys prefilled
-                with safe defaults. Optional <code># KEY=…</code> lines can be
-                added in one click.
-              </p>
-            </li>
-            <li>
-              <span class="envfact__tag mono">every deploy</span>
-              <p>
-                The checked-out source is rescanned and the template is logged.
-                Missing keys appear as <code>env check:</code> warnings; they
-                never fail the deploy.
-              </p>
-            </li>
-            <li>
-              <span class="envfact__tag mono">when it fails</span>
-              <p>
-                Common failures become <code>Hint:</code> lines on the error and
-                in its log — write to <code>DATA_DIR</code>, set
-                <code>BETTER_AUTH_SECRET</code>, set
-                <code>BETTER_AUTH_URL</code>.
-              </p>
-            </li>
-            <li>
-              <span class="envfact__tag mono">stored safely</span>
-              <p>
-                Values are stored per environment, encrypted at rest and
-                injected at runtime; only key names and defaults come from the
-                template. A committed <code>.env</code> is ignored.
-              </p>
-            </li>
-          </ul>
-        </div>
-      </section>
-
       <section class="server" id="server" aria-labelledby="server-title">
         <div class="wrap server__inner">
           <div class="server__copy">
@@ -699,24 +522,23 @@
 
           <div class="cmd">
             <div class="cmd__bar">
-              <span class="cmd__label">On your machine</span>
+              <span class="cmd__label">On your VPS</span>
               <button
                 class="copy copy--ink"
                 type="button"
-                data-copy="curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@<vps> bash"
+                data-copy="curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | bash"
               >
                 Copy
               </button>
             </div>
             <pre
               class="cmd__code"
-            ><code><span class="cmd__prompt" aria-hidden="true">$</span> curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@&lt;vps&gt; bash</code></pre>
+            ><code><span class="cmd__prompt" aria-hidden="true">$</span> curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | bash</code></pre>
           </div>
           <p class="cmd__hint">
-            Replace <code>&lt;vps&gt;</code> with your server's address; if SSH
-            runs on a custom port, add <code>-p &lt;port&gt;</code> to the ssh
-            commands (the installer prints the exact tunnel command). You need a
-            Linux VPS with systemd (x86_64 or aarch64) and root SSH.
+            Run it as root on the VPS itself, for example over SSH. You need a
+            Linux VPS with systemd (x86_64 or aarch64) and root access; the
+            installer prints the exact tunnel command for your dashboard.
           </p>
 
           <div class="step-grid">

@@ -26,46 +26,6 @@
   pointer-events: none;
 }
 
-.hero__tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 10px 4px 8px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  background: var(--white);
-  color: var(--ink-2);
-  font-size: 12px;
-  line-height: 1.2;
-  text-decoration: none;
-  transition: border-color 120ms ease;
-}
-
-.hero__tag:hover {
-  border-color: var(--ink);
-}
-
-.hero__tag strong {
-  color: var(--ink);
-  font-weight: 700;
-}
-
-.hero__tag-note {
-  padding-left: 9px;
-  border-left: 1px solid var(--line-2);
-  font-weight: 500;
-  color: var(--ink-3);
-}
-
-.dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--signal);
-  box-shadow: 0 0 0 4px rgba(255, 90, 42, 0.18);
-}
-
 .hero h1 {
   margin-top: clamp(18px, 2.4vw, 28px);
   font-family: var(--font-display);
