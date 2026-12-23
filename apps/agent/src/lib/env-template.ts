@@ -93,24 +93,39 @@ export function diagnoseDeploymentFailure(
   lines: string[],
   errorText: string,
 ): string[] {
-  const text = [errorText, ...lines].join("\n");
+  // Info lines that merely list template/env keys are not error evidence:
+  // matching them made every BETTER_AUTH_* app get env hints on any failure.
+  const evidence = lines.filter(
+    (line) =>
+      !line.startsWith("env template:") && !line.startsWith("env check:"),
+  );
+  const text = [errorText, ...evidence].join("\n");
   const hints: string[] = [];
   if (
     /(EROFS|read-only file system)/i.test(text) &&
     /releases[\\/]/i.test(text)
   ) {
     hints.push(
-      "The app writes beside its code in the read-only release. Write to DATA_DIR (cwd is DATA_DIR), or keep it in data/ beside the code, which maps to DATA_DIR.",
+      "The app writes beside its code in the read-only release. Write to DATA_DIR, or keep it in data/ beside the code, which maps to DATA_DIR.",
     );
   }
-  if (/default secret|BETTER_AUTH_SECRET/i.test(text)) {
+  if (
+    /Can't find meta\/_journal\.json|Can't find migration folder|migrations folder/i.test(
+      text,
+    )
+  ) {
+    hints.push(
+      "The migrations folder wasn't found. Resolve app files (drizzle/, public/) from import.meta.dir, and write runtime files to DATA_DIR.",
+    );
+  }
+  if (/default secret|missing secret|secret is required/i.test(text)) {
     hints.push(
       "Set BETTER_AUTH_SECRET in Env vars (use Generate for a random secret).",
     );
   }
   if (
-    /Invalid origin|trusted origin|BETTER_AUTH_URL/i.test(text) ||
-    /http:\/\/localhost:3000[^\n]*origin/i.test(text)
+    /Invalid origin|trusted origin/i.test(text) ||
+    /BETTER_AUTH_URL[^\n]*(invalid|missing|required)/i.test(text)
   ) {
     hints.push(
       "Set BETTER_AUTH_URL in Env vars to this environment's public URL.",

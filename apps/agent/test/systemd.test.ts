@@ -108,7 +108,7 @@ function createRunSpec(
       extraEnv: { LOG_LEVEL: "debug", PORT: "9999" },
       bunfigPath: null,
       publicDir: null,
-      workingDir: join(dir, "apps", "api", "data"),
+      workingDir: join(dir, "releases", "release-1", "app"),
       appRoot: join(dir, "releases", "release-1", "app"),
     },
   };
@@ -134,7 +134,7 @@ describe("SystemdSupervisor", () => {
     const unit = readFileSync(unitPath, "utf8");
     for (const line of [
       "User=app-api",
-      `WorkingDirectory=${spec.dataDir}`,
+      `WorkingDirectory=${spec.workingDir}`,
       `EnvironmentFile=${envFile}`,
       `ExecStart=/opt/bun/versions/1.5.0/bun --smol ${spec.release.artifactPath}`,
       `ReadWritePaths=${spec.dataDir}`,
@@ -190,6 +190,40 @@ describe("SystemdSupervisor", () => {
     expect(existsSync(unitPath)).toBe(false);
     expect(existsSync(envFile)).toBe(false);
     expect(appUserName("a".repeat(40)).length).toBeLessThanOrEqual(32);
+  });
+
+  test("reads the unit's journal output for failed starts", () => {
+    const dir = makeDir();
+    const calls: string[][] = [];
+    const { app } = createRunSpec(dir);
+    const supervisor = new SystemdSupervisor({
+      unitDir: join(dir, "systemd"),
+      dataDir: dir,
+      run: (argv) => {
+        calls.push(argv);
+        return {
+          code: 0,
+          stdout: "Can't find meta/_journal.json file\n\n-- No entries --\n",
+          stderr: "",
+        };
+      },
+    });
+    expect(supervisor.failureLogs(app, "staging", undefined, 30)).toEqual([
+      "Can't find meta/_journal.json file",
+    ]);
+    expect(calls).toEqual([
+      [
+        "journalctl",
+        "-q",
+        "-u",
+        "bunstation-app-api-staging.service",
+        "-n",
+        "30",
+        "-o",
+        "cat",
+        "--no-pager",
+      ],
+    ]);
   });
 
   test("stops units the current agent process did not start", async () => {

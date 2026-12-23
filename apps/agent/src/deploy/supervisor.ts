@@ -34,7 +34,7 @@ export interface RunSpec {
   bunfigPath: string | null;
   /** Build output the app may serve itself (outputDirectory or Nitro public). */
   publicDir: string | null;
-  /** Process working directory: DATA_DIR, or the release dir for bundles. */
+  /** Process working directory: the app root (same layout as local dev). */
   workingDir: string;
   /** Release tree root that gets a writable data/ path to DATA_DIR. */
   appRoot: string;
@@ -118,6 +118,13 @@ export interface Supervisor {
     target: RuntimeLogTarget,
     onLine: (line: string) => void,
   ): () => void;
+  /** Runtime output from a failed start, when the supervisor can read it. */
+  failureLogs?(
+    app: Pick<App, "id" | "name">,
+    environment: EnvironmentName,
+    slot?: ColorSlot,
+    lines?: number,
+  ): string[];
   measureMemory?(app: Pick<App, "id" | "name">): number;
 }
 

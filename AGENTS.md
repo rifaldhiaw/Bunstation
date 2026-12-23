@@ -130,8 +130,10 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   ends when the app is deleted or the client disconnects. `LocalSupervisor`
   forwards process output to both the deploy log and the runtime buffer;
   `SystemdSupervisor` follows `journalctl` for the unit while a viewer is
-  connected (`followLogs`). Buffers and followers are cleared on app delete,
-  agent shutdown and when a new release starts on that slot.
+  connected (`followLogs`) and reads the last journal lines on failed starts
+  (`failureLogs`), which the pipeline appends to the deploy log before
+  rollback. Buffers and followers are cleared on app delete, agent shutdown
+  and when a new release starts on that slot.
 - **Env templates and deploy hints:** `lib/env-template.ts` parses
   `.env.example`/`.env.sample`/`.env.template` (dotenv keys, `export`,
   commented lines as optional, skips `RESERVED_ENV_KEYS`, placeholder
@@ -144,7 +146,8 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   the GitHub connection, no token for public repos) and records the template on
   every deploy after source fetch. Deploys log `env template:` and
   `env check: missing … on <env>`; failures append `Hint:` lines to the error
-  and deploy log (`diagnoseDeploymentFailure`). `POST /apps` accepts optional
+  and deploy log (`diagnoseDeploymentFailure`, which ignores those info lines
+  and matches only real error evidence). `POST /apps` accepts optional
   per-env `env` vars atomically (rolls back the new app if env validation
   fails). `RESERVED_ENV_KEYS` lives in `packages/shared/src/util.ts`.
 - **Apps and build output:** `apps/<app>/` holds releases, snapshots, data and
@@ -157,9 +160,11 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   low), as the unprivileged app user. `App.artifactMode` (`source` default,
   `bundle`, `aot`; validated in `AppService`, `INVALID_ARTIFACT_MODE`, column
   `apps.artifact_mode` added with `ensureColumn`) picks the release layout:
-  `source` runs from `releases/<id>/app` with cwd `DATA_DIR`; `bundle` runs
+  `source` runs from `releases/<id>/app` with cwd its app root; `bundle` runs
   `releases/<id>/app.js` with cwd at the release dir (its HTML manifest paths
-  resolve from there); `aot` runs `releases/<id>/app.aot` with cwd `DATA_DIR`.
+  resolve from there); `aot` runs `releases/<id>/app.aot` with cwd its release
+  dir. `RunSpec.workingDir` is always `appRoot` so relative app files
+  (`drizzle/`, `public/`, `data/app.db`) behave like local `bun <entry>`;
   `RunSpec.appRoot` (`releases/<id>/app` for source, `releases/<id>` for
   bundle/AOT) gets its `data/` path mapped to the environment's `DATA_DIR`
   (`BindPaths=<DATA_DIR>:<appRoot>/data` on systemd, a symlink in

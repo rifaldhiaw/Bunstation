@@ -9,6 +9,7 @@ const server = Bun.serve({
   fetch() {
     return Response.json({
       app: process.env.APP_NAME ?? null,
+      cwd: process.cwd(),
       env: process.env.APP_ENV ?? null,
       host: process.env.HOST ?? null,
       port: process.env.PORT ?? null,

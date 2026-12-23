@@ -176,6 +176,34 @@ export class SystemdSupervisor implements Supervisor {
     );
     return this.followJournal(unitName, onLine);
   }
+
+  failureLogs(
+    app: Pick<App, "id" | "name">,
+    environment: EnvironmentName,
+    slot?: ColorSlot,
+    lines = 60,
+  ): string[] {
+    const unitName = appUnitName(app.name, environment, slot);
+    const result = this.run(
+      [
+        "journalctl",
+        "-q",
+        "-u",
+        unitName,
+        "-n",
+        String(lines),
+        "-o",
+        "cat",
+        "--no-pager",
+      ],
+      { timeoutMs: 5000 },
+    );
+    if (result.code !== 0) return [];
+    return result.stdout
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .filter((line) => line.trim() !== "" && line !== "-- No entries --");
+  }
 }
 
 export interface SystemdCloudflaredOptions {

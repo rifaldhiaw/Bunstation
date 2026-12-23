@@ -323,7 +323,7 @@ describe("env templates", () => {
         "Health check failed",
       ),
     ).toEqual([
-      "The app writes beside its code in the read-only release. Write to DATA_DIR (cwd is DATA_DIR), or keep it in data/ beside the code, which maps to DATA_DIR.",
+      "The app writes beside its code in the read-only release. Write to DATA_DIR, or keep it in data/ beside the code, which maps to DATA_DIR.",
     ]);
     expect(
       diagnoseDeploymentFailure(
@@ -341,5 +341,22 @@ describe("env templates", () => {
     expect(
       diagnoseDeploymentFailure(["all good"], "Health check failed"),
     ).toEqual([]);
+    expect(
+      diagnoseDeploymentFailure(
+        [
+          "env template: .env.example suggests BETTER_AUTH_SECRET, BETTER_AUTH_URL",
+          "env check: missing BETTER_AUTH_SECRET, BETTER_AUTH_URL on staging",
+        ],
+        "Health check failed",
+      ),
+    ).toEqual([]);
+    expect(
+      diagnoseDeploymentFailure(
+        [],
+        "error: Can't find meta/_journal.json file",
+      ),
+    ).toEqual([
+      "The migrations folder wasn't found. Resolve app files (drizzle/, public/) from import.meta.dir, and write runtime files to DATA_DIR.",
+    ]);
   });
 });

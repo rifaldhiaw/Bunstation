@@ -161,6 +161,7 @@ async function fetchApp(port: number) {
     env: string | null;
     port: string | null;
     dataDir: string | null;
+    cwd: string;
     gitSha: string | null;
     releaseId: string | null;
     custom: string | null;
@@ -307,6 +308,7 @@ describe("DeployPipeline", () => {
         env: "staging",
         port: String(environment.port),
         dataDir: join(harness.dataDir, "apps", "hello", "data", "staging"),
+        cwd: join(releaseDir, "app"),
         gitSha: VALID_SHA,
         releaseId,
         bunVersion: process.versions.bun,

@@ -553,6 +553,7 @@ export class DeployPipeline implements DeployRunner {
         log(`started ${environment.name} on release ${release.id}`);
       } catch (error) {
         const message = errorMessage(error);
+        this.appendFailureLogs(app, environment.name, slot, log);
         log(`starting ${environment.name} failed: ${message}`);
         failures.push(`${environment.name}: ${message}`);
         await this.options.supervisor
@@ -776,6 +777,7 @@ export class DeployPipeline implements DeployRunner {
         signal: context.signal,
       });
     } catch (error) {
+      this.appendFailureLogs(app, environment.name, targetColor, context.log);
       context.log(`activation failed: ${errorMessage(error)}`);
       await this.options.supervisor
         .stop(app, environment.name, targetColor)
@@ -884,6 +886,19 @@ export class DeployPipeline implements DeployRunner {
     }
   }
 
+  private appendFailureLogs(
+    app: App,
+    environment: EnvironmentName,
+    slot: ColorSlot | undefined,
+    log: (line: string) => void,
+  ): void {
+    const lines =
+      this.options.supervisor.failureLogs?.(app, environment, slot, 60) ?? [];
+    if (lines.length === 0) return;
+    log("runtime output from the failed start:");
+    for (const line of lines) log(line);
+  }
+
   private runSpec(
     app: App,
     environment: Environment,
@@ -902,6 +917,7 @@ export class DeployPipeline implements DeployRunner {
     // Source releases keep the build tree at releases/<id>/app; bundle and
     // AOT releases put their entry beside the release directory itself.
     const sourceRelease = !bundled && !release.artifactPath.endsWith(".aot");
+    const appRoot = sourceRelease ? join(releaseDir, "app") : releaseDir;
     return {
       app,
       environment,
@@ -916,8 +932,11 @@ export class DeployPipeline implements DeployRunner {
       slot: overrides.slot,
       bunfigPath: existsSync(bunfigPath) ? bunfigPath : null,
       publicDir: serverPublicDir(releaseDir),
-      workingDir: bundled ? releaseDir : dataDir,
-      appRoot: sourceRelease ? join(releaseDir, "app") : releaseDir,
+      // Run from the app root so relative app files (imports, drizzle/,
+      // public/, data/app.db) behave like local `bun <entry>`; data/ maps to
+      // DATA_DIR and the rest of the release tree stays read-only.
+      workingDir: appRoot,
+      appRoot,
     };
   }
 
@@ -1165,6 +1184,7 @@ export class DeployPipeline implements DeployRunner {
         signal: context.signal,
       });
     } catch (error) {
+      this.appendFailureLogs(app, environment.name, undefined, context.log);
       context.log(`activation failed: ${errorMessage(error)}`);
       await this.options.supervisor
         .stop(app, environment.name)
