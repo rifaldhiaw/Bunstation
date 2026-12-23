@@ -351,6 +351,9 @@ export const api = {
 
   syncCloudflare: () => request("POST /cloudflare/sync", {}),
 
+  setCloudflareDashboardAccess: (enabled: boolean) =>
+    request("PUT /cloudflare/dashboard-access", { body: { enabled } }),
+
   disconnectCloudflare: () => request("DELETE /cloudflare", {}),
 
   customDomains: (appId: string) =>

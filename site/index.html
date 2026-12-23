@@ -403,7 +403,9 @@
             <ul class="server__list">
               <li>
                 Only SSH is open to the internet. The dashboard stays on
-                <code>127.0.0.1:7777</code>; open it through an SSH tunnel.
+                <code>127.0.0.1:7777</code>; open it through an SSH tunnel, or
+                turn on dashboard access in the Cloudflare view to reach
+                <code>dashboard.&lt;zone&gt;</code> behind Cloudflare Access.
               </li>
               <li>
                 Each app runs as its own user, <code>app-&lt;name&gt;</code>,
@@ -553,6 +555,11 @@ open http://127.0.0.1:7777/</code></pre>
                 On a custom SSH port, add <code>-p &lt;port&gt;</code> to the
                 ssh command.
               </p>
+              <p>
+                Want it from any browser? Turn on dashboard access later in the
+                Cloudflare view: <code>dashboard.&lt;zone&gt;</code> behind
+                Cloudflare Access, your Cloudflare account members only.
+              </p>
             </div>
             <div class="step">
               <span class="chip mono">cloudflare</span>
@@ -564,6 +571,10 @@ open http://127.0.0.1:7777/</code></pre>
                   <code>Zone: Read</code>
                 </li>
                 <li>Account policy: <code>Cloudflare Tunnel: Edit</code></li>
+                <li>
+                  Optional for dashboard access:
+                  <code>Access: Apps and Policies: Edit</code>
+                </li>
                 <li>Nameservers already pointing at Cloudflare</li>
               </ul>
             </div>
@@ -769,8 +780,10 @@ open http://127.0.0.1:7777/</code></pre>
                       and per-app RAM and storage, sampled every 3 seconds).
                     </li>
                     <li>
-                      SSH only: open the dashboard over an SSH tunnel, call the
-                      deploy API at
+                      SSH first: open the dashboard over an SSH tunnel, or
+                      behind Cloudflare Access at
+                      <code>dashboard.&lt;zone&gt;</code> when you turn that on,
+                      call the deploy API at
                       <code>hooks.&lt;zone&gt;/api/v1/deploy</code>, and upgrade
                       the agent by re-running the installer from your machine.
                     </li>

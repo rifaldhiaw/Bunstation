@@ -10,8 +10,9 @@ page, not a separate admin look.
 A solo developer running several Bun apps on one VPS. The job: see what
 is live on which port, deploy a commit to staging, promote that release
 to production, read the build log, manage env vars and deploy tokens, and
-recover quickly when a deploy fails. It is used through an SSH tunnel,
-so it is a focused control desk, not a marketing page.
+recover quickly when a deploy fails. It is used through an SSH tunnel (or,
+optionally, at `dashboard.<zone>` behind Cloudflare Access), so it is a focused
+control desk, not a marketing page.
 
 ## Direction: top bar, paper sheet, clear sides
 
@@ -165,8 +166,9 @@ Overview/Settings tabs and the active panel, or the selected station
 view. **Activity** is a global newest-first deploy table; **Health** holds
 the live CPU, memory and data-disk cards with a short trend and the
 storage-by-app list, polled every 3 seconds; **Cloudflare**
-holds the connect form or the zone plate, hostnames table and deploy
-ingress; **GitHub** holds the token connect form or the account plate,
+holds the connect form or the zone plate, hostnames table, deploy ingress and
+dashboard access (off by default; Cloudflare Access on `dashboard.<zone>`);
+**GitHub** holds the token connect form or the account plate,
 webhook URL, webhook table and sync/disconnect actions.
 
 Below 1020px the environment cards stack, and the Apps rows put the

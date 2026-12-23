@@ -55,7 +55,7 @@ export function CloudflareConnectForm({
             <p className="section-note">
               {connectMode === "token"
                 ? "Paste the token of a tunnel created in Cloudflare Zero Trust. Bunstation runs cloudflared; public hostname rules and DNS stay in Cloudflare."
-                : "Create a Cloudflare API token with a Zone policy for this domain (DNS & Zones → DNS: Edit and Zone: Read) and an Account policy (Cloudflare Tunnel: Edit). The domain's nameservers must already point at Cloudflare."}
+                : "Create a Cloudflare API token with a Zone policy for this domain (DNS & Zones → DNS: Edit and Zone: Read) and an Account policy (Cloudflare Tunnel: Edit). Add Access: Apps and Policies: Edit if you may want dashboard access later. The domain's nameservers must already point at Cloudflare."}
             </p>
           </div>
         </div>
@@ -176,7 +176,9 @@ export function CloudflareConnectForm({
           zone so Cloudflare's Universal SSL covers them. In token mode you add
           public hostnames on the tunnel in Cloudflare, pointing at each app
           environment's <span className="mono">127.0.0.1:&lt;port&gt;</span>.
-          The management dashboard is not exposed; it stays on your SSH tunnel.
+          The dashboard stays on your SSH tunnel; opening it through Cloudflare
+          Access is an optional extra you can turn on later from the Cloudflare
+          view.
         </p>
       </form>
     </>

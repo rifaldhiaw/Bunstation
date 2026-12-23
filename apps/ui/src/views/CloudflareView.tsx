@@ -1,11 +1,16 @@
 import { useState } from "react";
 import type { CloudflareStatus } from "@bunstation/shared";
-import { api } from "../lib/api.ts";
+import { ApiError, api } from "../lib/api.ts";
 import { ErrorBanner } from "../components/Banner.tsx";
 import { CloudflareConnectForm } from "../setup/CloudflareConnectForm.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { Dialog } from "../components/Dialog.tsx";
-import { environmentTitle, formatTime, hooksHostname } from "../lib/format.ts";
+import {
+  environmentTitle,
+  errorMessage,
+  formatTime,
+  hooksHostname,
+} from "../lib/format.ts";
 import { useAsyncAction } from "../lib/useAsyncAction.ts";
 
 interface CloudflareViewProps {
@@ -13,11 +18,22 @@ interface CloudflareViewProps {
   onStatus: (status: CloudflareStatus) => void;
 }
 
+interface DashboardError {
+  code: string;
+  message: string;
+  enabling: boolean;
+}
+
 export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
   const action = useAsyncAction<"sync" | "disconnect">();
   const { busy } = action;
   const actionError = action.error;
   const [disconnectOpen, setDisconnectOpen] = useState(false);
+  const [dashboardBusy, setDashboardBusy] = useState(false);
+  const [dashboardError, setDashboardError] = useState<DashboardError | null>(
+    null,
+  );
+  const [disableDashboardOpen, setDisableDashboardOpen] = useState(false);
 
   async function handleSync(): Promise<void> {
     await action.run("sync", async () => {
@@ -31,7 +47,27 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
       const result = await api.disconnectCloudflare();
       onStatus(result.cloudflare);
       setDisconnectOpen(false);
+      setDashboardError(null);
     });
+  }
+
+  async function handleDashboardAccess(enabled: boolean): Promise<void> {
+    if (dashboardBusy) return;
+    setDashboardBusy(true);
+    setDashboardError(null);
+    try {
+      const result = await api.setCloudflareDashboardAccess(enabled);
+      onStatus(result.cloudflare);
+      setDisableDashboardOpen(false);
+    } catch (caught) {
+      setDashboardError({
+        code: caught instanceof ApiError ? caught.code : "ERROR",
+        message: errorMessage(caught),
+        enabling: enabled,
+      });
+    } finally {
+      setDashboardBusy(false);
+    }
   }
 
   if (status === null) {
@@ -274,6 +310,236 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
         </section>
       ) : null}
 
+      <section className="sheet-section">
+        <div className="section-head">
+          <div>
+            <h2 className="section-title">Dashboard access</h2>
+            <p className="section-note">
+              {status.mode === "token" ? (
+                <>
+                  Optional, off by default: the SSH tunnel always works.
+                  Dashboard access needs the Zone and API token connection; in
+                  tunnel-token mode, add a public hostname on the tunnel
+                  pointing at <span className="mono">127.0.0.1:7777</span>{" "}
+                  yourself.
+                </>
+              ) : status.dashboardAccess.enabled ? (
+                <>
+                  Open the dashboard from any browser at{" "}
+                  <span className="mono">
+                    {status.dashboardAccess.hostname}
+                  </span>
+                  , behind Cloudflare Access: only members of your Cloudflare
+                  account can sign in. The SSH tunnel keeps working.
+                </>
+              ) : (
+                <>
+                  Optional, off by default: the SSH tunnel always works. Turn
+                  this on to open the dashboard from any browser at{" "}
+                  <span className="mono">
+                    {status.dashboardAccess.hostname}
+                  </span>
+                  , behind Cloudflare Access, where only members of your
+                  Cloudflare account can sign in.
+                </>
+              )}
+            </p>
+          </div>
+          {status.mode === "api" && status.dashboardAccess.enabled ? (
+            <span className="status-inline">
+              <span className="lamp" data-tone="live" aria-hidden="true" />
+              <span className="status-text" data-tone="live">
+                Protected by Access
+              </span>
+            </span>
+          ) : null}
+        </div>
+
+        {status.mode === "api" &&
+        dashboardError !== null &&
+        !disableDashboardOpen ? (
+          dashboardError.code === "CLOUDFLARE_ACCESS_SETUP" ? (
+            <div className="notice notice--warn">
+              <p>{dashboardError.message}</p>
+              <div className="actions mt-10">
+                <a
+                  className="btn btn--quiet btn--small"
+                  href="https://one.dash.cloudflare.com"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open Cloudflare Zero Trust
+                </a>
+                <button
+                  type="button"
+                  className="btn btn--quiet btn--small"
+                  onClick={() =>
+                    void handleDashboardAccess(dashboardError.enabling)
+                  }
+                  disabled={dashboardBusy}
+                >
+                  Try again
+                </button>
+              </div>
+            </div>
+          ) : (
+            <ErrorBanner message={dashboardError.message} />
+          )
+        ) : null}
+
+        {status.mode === "api" ? (
+          status.dashboardAccess.enabled &&
+          status.dashboardAccess.url !== null ? (
+            <div className="list-card">
+              <div className="list-row flex flex-wrap items-center justify-between gap-x-14 gap-y-10">
+                <div>
+                  <p className="text-125 text-ink-3 font-medium">
+                    Dashboard URL
+                  </p>
+                  <p className="mono mt-4 wrap-anywhere text-13 font-medium">
+                    <a
+                      className="hostname-link"
+                      href={status.dashboardAccess.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {status.dashboardAccess.hostname}
+                    </a>
+                  </p>
+                </div>
+                <div className="flex items-center gap-10">
+                  <CopyButton
+                    value={status.dashboardAccess.url}
+                    label="Copy URL"
+                  />
+                  <a
+                    className="btn btn--quiet btn--small"
+                    href={status.dashboardAccess.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open
+                  </a>
+                </div>
+              </div>
+              <div className="list-row flex flex-wrap items-center justify-between gap-x-14 gap-y-10">
+                <p className="body-note">
+                  Cloudflare Access application{" "}
+                  <span className="mono">Bunstation dashboard</span>: account
+                  members only, 24 hour sessions.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn--quiet btn--danger-text btn--small"
+                  onClick={() => {
+                    setDashboardError(null);
+                    setDisableDashboardOpen(true);
+                  }}
+                  disabled={dashboardBusy}
+                >
+                  Turn off
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="list-card">
+                <div className="list-row flex flex-wrap items-center justify-between gap-x-14 gap-y-10">
+                  <div>
+                    <p className="text-125 text-ink-3 font-medium">
+                      Dashboard URL
+                    </p>
+                    <p className="mono mt-4 wrap-anywhere text-13 font-medium text-ink-2">
+                      {status.dashboardAccess.hostname}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--small"
+                    onClick={() => void handleDashboardAccess(true)}
+                    disabled={dashboardBusy}
+                  >
+                    {dashboardBusy
+                      ? "Turning on..."
+                      : "Enable dashboard access"}
+                  </button>
+                </div>
+              </div>
+              {dashboardError?.code === "CLOUDFLARE_ACCESS_SETUP" ? null : (
+                <p className="hint mt-10">
+                  First time on an account: open{" "}
+                  <a
+                    href="https://one.dash.cloudflare.com"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Cloudflare Zero Trust
+                  </a>{" "}
+                  once to accept the free plan, and make sure the API token has
+                  an Account policy with{" "}
+                  <span className="mono">Access: Apps and Policies: Edit</span>.
+                </p>
+              )}
+            </>
+          )
+        ) : null}
+      </section>
+
+      <Dialog
+        open={disableDashboardOpen}
+        onClose={() => {
+          if (dashboardBusy) return;
+          setDisableDashboardOpen(false);
+          setDashboardError(null);
+        }}
+        labelledBy="dashboard-access-off-title"
+      >
+        <div className="dialog-form">
+          <header className="dialog-head">
+            <h2 id="dashboard-access-off-title" className="dialog-title">
+              Turn off dashboard access?
+            </h2>
+            <p className="dialog-note">
+              BunStation removes{" "}
+              <span className="mono">{status.dashboardAccess.hostname}</span>{" "}
+              from the tunnel and its DNS record, and deletes the Cloudflare
+              Access application. The dashboard stays reachable through your SSH
+              tunnel.
+            </p>
+          </header>
+
+          <div className="dialog-body">
+            {dashboardError !== null ? (
+              <p className="form-error" role="alert">
+                {dashboardError.message}
+              </p>
+            ) : null}
+          </div>
+
+          <footer className="dialog-actions">
+            <button
+              type="button"
+              className="btn btn--quiet"
+              onClick={() => {
+                setDisableDashboardOpen(false);
+                setDashboardError(null);
+              }}
+              disabled={dashboardBusy}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn--danger"
+              onClick={() => void handleDashboardAccess(false)}
+              disabled={dashboardBusy}
+            >
+              {dashboardBusy ? "Turning off..." : "Turn off"}
+            </button>
+          </footer>
+        </div>
+      </Dialog>
+
       <Dialog
         open={disconnectOpen}
         onClose={() => {
@@ -288,7 +554,10 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
             </h2>
             <p className="dialog-note">
               BunStation stops cloudflared and forgets the stored credentials.
-              The tunnel and DNS records stay in Cloudflare.
+              The tunnel and DNS records stay in Cloudflare
+              {status.dashboardAccess.enabled
+                ? ", and its dashboard Access application is removed."
+                : "."}
             </p>
           </header>
 

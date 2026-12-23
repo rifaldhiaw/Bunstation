@@ -238,6 +238,10 @@ export interface ManagementRoutes {
   "POST /cloudflare/sync": {
     response: { cloudflare: CloudflareStatus };
   };
+  "PUT /cloudflare/dashboard-access": {
+    body: { enabled: boolean };
+    response: { cloudflare: CloudflareStatus };
+  };
   "DELETE /cloudflare": {
     response: { cloudflare: CloudflareStatus };
   };

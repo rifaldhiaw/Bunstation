@@ -166,6 +166,14 @@ export function openDatabase(path: string): Database {
   }
 
   ensureColumn(db, "cloudflare", "mode", "TEXT NOT NULL DEFAULT 'api'");
+  ensureColumn(
+    db,
+    "cloudflare",
+    "dashboard_access",
+    "INTEGER NOT NULL DEFAULT 0",
+  );
+  ensureColumn(db, "cloudflare", "dashboard_access_app_id", "TEXT");
+  ensureColumn(db, "cloudflare", "dashboard_access_policy_id", "TEXT");
   dropLegacyAppColumns(db);
   ensureColumn(db, "apps", "output_directory", "TEXT");
   ensureColumn(db, "apps", "artifact_mode", "TEXT NOT NULL DEFAULT 'source'");

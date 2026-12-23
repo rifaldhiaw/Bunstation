@@ -303,6 +303,31 @@ describe("management API", () => {
       },
     );
     expect(sameOrigin.status).toBe(200);
+    // Cloudflare Access terminates TLS and proxies to the loopback http hop
+    // with the Host header kept, so an https origin for the same host passes.
+    const forwardedOrigin = await request<{
+      update: { latest: string | null };
+    }>(managementBase, "/api/v1/system/update/check", {
+      method: "POST",
+      headers: { origin: `https://${new URL(managementBase).host}` },
+    });
+    expect(forwardedOrigin.status).toBe(200);
+    expectError(
+      await request(managementBase, "/api/v1/system/update/check", {
+        method: "POST",
+        headers: { origin: `https://${new URL(managementBase).hostname}:1` },
+      }),
+      403,
+      "CROSS_ORIGIN",
+    );
+    expectError(
+      await request(managementBase, "/api/v1/system/update/check", {
+        method: "POST",
+        headers: { origin: "http://evil.example" },
+      }),
+      403,
+      "CROSS_ORIGIN",
+    );
     const system = await send<{
       health: { sample: { disk: { path: string } }; history: unknown[] };
     }>(managementBase, "/api/v1/system/health");
@@ -1077,6 +1102,18 @@ describe("Agent backups, runtimes and domains API", () => {
       }),
       409,
       "CLOUDFLARE_NOT_CONNECTED",
+    );
+    expectError(
+      await send(managementBase, "/api/v1/cloudflare/dashboard-access", "PUT", {
+        enabled: true,
+      }),
+      409,
+      "CLOUDFLARE_NOT_CONNECTED",
+    );
+    expectError(
+      await send(managementBase, "/api/v1/cloudflare/dashboard-access", "GET"),
+      405,
+      "METHOD_NOT_ALLOWED",
     );
     expectError(
       await send(managementBase, "/api/v1/domains/missing", "DELETE"),

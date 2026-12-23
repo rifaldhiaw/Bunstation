@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import {
   APEX_SUBDOMAIN,
   ENVIRONMENT_NAMES,
+  dashboardHostnameFor,
   hooksHostnameFor,
   hostnameFor,
   subdomainLabelFor,
@@ -38,6 +39,7 @@ export interface CloudflareServiceOptions {
   cloudflaredPath?: string;
   cloudflared?: Cloudflared;
   deployPort?: number;
+  managementPort?: number;
   log?: (line: string) => void;
 }
 
@@ -51,6 +53,9 @@ interface CloudflareRow {
   tunnel_name: string;
   tunnel_token_encrypted: string;
   api_token_encrypted: string;
+  dashboard_access: number;
+  dashboard_access_app_id: string | null;
+  dashboard_access_policy_id: string | null;
   created_at: string;
   updated_at: string;
   last_sync_at: string | null;
@@ -83,6 +88,16 @@ interface CfDnsRecord {
   proxied?: boolean;
 }
 
+interface CfAccessApp {
+  id: string;
+  name?: string;
+  domain?: string;
+}
+
+interface CfAccessPolicy {
+  id: string;
+}
+
 interface DesiredHostname extends CloudflareHostname {
   port: number;
   zoneId?: string;
@@ -103,13 +118,18 @@ const CUSTOM_DOMAIN_COLUMNS = `id, app_id, environment, hostname, zone_id,
   zone_name, created_at, updated_at`;
 
 const SELECT_COLUMNS = `id, mode, account_id, zone_id, zone_name, tunnel_id,
-  tunnel_name, tunnel_token_encrypted, api_token_encrypted, created_at,
+  tunnel_name, tunnel_token_encrypted, api_token_encrypted, dashboard_access,
+  dashboard_access_app_id, dashboard_access_policy_id, created_at,
   updated_at, last_sync_at, last_sync_error`;
+
+const DASHBOARD_ACCESS_NAME = "Bunstation dashboard";
+const DASHBOARD_ACCESS_SESSION = "24h";
 
 export class CloudflareService {
   private readonly fetchImpl: CloudflareFetch;
   private readonly baseUrl: string;
   private readonly deployPort: number;
+  private readonly managementPort: number;
   private readonly cloudflared: Cloudflared;
 
   constructor(
@@ -123,6 +143,7 @@ export class CloudflareService {
       options.baseUrl ?? "https://api.cloudflare.com/client/v4"
     ).replace(/\/+$/, "");
     this.deployPort = options.deployPort ?? 7778;
+    this.managementPort = options.managementPort ?? 7777;
     this.cloudflared =
       options.cloudflared ??
       new LocalCloudflared({
@@ -145,6 +166,7 @@ export class CloudflareService {
         cloudflaredRunning: false,
         cloudflaredError: this.cloudflared.error,
         hostnames: [],
+        dashboardAccess: disabledDashboardAccess(),
         lastSyncAt: null,
         lastSyncError: null,
       };
@@ -162,11 +184,13 @@ export class CloudflareService {
         cloudflaredRunning: this.cloudflared.running,
         cloudflaredError: this.cloudflared.error,
         hostnames: [],
+        dashboardAccess: disabledDashboardAccess(),
         lastSyncAt: row.last_sync_at,
         lastSyncError: row.last_sync_error,
       };
     }
 
+    const dashboardHostname = dashboardHostnameFor(row.zone_name);
     return {
       connected: true,
       mode: "api",
@@ -180,6 +204,11 @@ export class CloudflareService {
       hostnames: this.desiredHostnames(row.zone_name).map((entry) =>
         toPublicHostname(entry),
       ),
+      dashboardAccess: {
+        enabled: row.dashboard_access === 1,
+        hostname: dashboardHostname,
+        url: `https://${dashboardHostname}`,
+      },
       lastSyncAt: row.last_sync_at,
       lastSyncError: row.last_sync_error,
     };
@@ -415,8 +444,286 @@ export class CloudflareService {
 
   async disconnect(): Promise<CloudflareStatus> {
     await this.cloudflared.stop();
+    const row = this.getRow();
+    if (
+      row !== null &&
+      row.mode !== "token" &&
+      row.dashboard_access_app_id !== null
+    ) {
+      try {
+        await this.deleteAccessResources(
+          row,
+          this.secrets.decrypt(row.api_token_encrypted),
+          row.dashboard_access_app_id,
+          row.dashboard_access_policy_id,
+        );
+      } catch {
+        // Disconnect forgets the credentials anyway; a leftover app is inert.
+      }
+    }
     this.db.query("DELETE FROM cloudflare WHERE id = 1").run();
     return this.status();
+  }
+
+  async setDashboardAccess(input: unknown): Promise<CloudflareStatus> {
+    const record = asRecord(input);
+    const enabled = record.enabled;
+    if (typeof enabled !== "boolean") {
+      throw badRequest(
+        "enabled must be true or false",
+        "INVALID_DASHBOARD_ACCESS",
+      );
+    }
+    const row = this.getRow();
+    if (!row) {
+      throw new HttpError(
+        409,
+        "CLOUDFLARE_NOT_CONNECTED",
+        "Connect Cloudflare first.",
+      );
+    }
+    if (row.mode === "token") {
+      throw new HttpError(
+        409,
+        "CLOUDFLARE_API_MODE_REQUIRED",
+        "Dashboard access needs the Cloudflare API connection; reconnect Cloudflare with a zone and API token.",
+      );
+    }
+    const apiToken = this.secrets.decrypt(row.api_token_encrypted);
+    if (enabled) {
+      await this.enableDashboardAccess(row, apiToken);
+    } else {
+      await this.disableDashboardAccess(row, apiToken);
+    }
+    return this.status();
+  }
+
+  private async enableDashboardAccess(
+    row: CloudflareRow,
+    apiToken: string,
+  ): Promise<void> {
+    if (row.dashboard_access === 1) {
+      await this.syncRow(row);
+      return;
+    }
+    const hostname = dashboardHostnameFor(row.zone_name);
+    const collision = this.desiredHostnames(row.zone_name).find(
+      (entry) => entry.zoneId === undefined && entry.hostname === hostname,
+    );
+    if (collision) {
+      throw conflict(
+        `'${hostname}' is already used by ${collision.appName} (${collision.environment}). Change that app's subdomain in its Settings, then try again.`,
+        "SUBDOMAIN_CONFLICT",
+      );
+    }
+    const custom = this.db
+      .query("SELECT id FROM custom_domains WHERE hostname = ?")
+      .get(hostname) as { id: string } | null;
+    if (custom) {
+      throw conflict(
+        `'${hostname}' is already added as a custom domain. Remove that custom domain, then try again.`,
+        "SUBDOMAIN_CONFLICT",
+      );
+    }
+    this.db
+      .query(
+        "UPDATE cloudflare SET dashboard_access = 1, updated_at = ? WHERE id = 1",
+      )
+      .run(nowIso());
+    try {
+      await this.syncRow(this.requireRow());
+    } catch (error) {
+      const created = this.getRow();
+      this.clearDashboardAccess();
+      if (created !== null && created.dashboard_access_app_id !== null) {
+        await this.deleteAccessResources(
+          created,
+          apiToken,
+          created.dashboard_access_app_id,
+          created.dashboard_access_policy_id,
+        );
+      }
+      await this.trySync();
+      throw error;
+    }
+  }
+
+  private async disableDashboardAccess(
+    row: CloudflareRow,
+    apiToken: string,
+  ): Promise<void> {
+    if (row.dashboard_access !== 1) return;
+    const hostname = dashboardHostnameFor(row.zone_name);
+    const appId = row.dashboard_access_app_id;
+    const policyId = row.dashboard_access_policy_id;
+    this.clearDashboardAccess();
+    try {
+      await this.syncRow(this.requireRow());
+      await this.deleteCnameRecord(
+        apiToken,
+        row.zone_id,
+        hostname,
+        `${row.tunnel_id}.cfargotunnel.com`,
+      );
+    } catch (error) {
+      this.db
+        .query(
+          `UPDATE cloudflare
+           SET dashboard_access = 1, dashboard_access_app_id = ?,
+               dashboard_access_policy_id = ?, updated_at = ?
+           WHERE id = 1`,
+        )
+        .run(appId, policyId, nowIso());
+      await this.trySync();
+      throw error;
+    }
+    await this.deleteAccessResources(row, apiToken, appId, policyId);
+  }
+
+  private clearDashboardAccess(): void {
+    this.db
+      .query(
+        `UPDATE cloudflare
+         SET dashboard_access = 0, dashboard_access_app_id = NULL,
+             dashboard_access_policy_id = NULL, updated_at = ?
+         WHERE id = 1`,
+      )
+      .run(nowIso());
+  }
+
+  private requireRow(): CloudflareRow {
+    const row = this.getRow();
+    if (!row) {
+      throw new HttpError(
+        409,
+        "CLOUDFLARE_NOT_CONNECTED",
+        "Connect Cloudflare first.",
+      );
+    }
+    return row;
+  }
+
+  private async ensureDashboardAccess(
+    row: CloudflareRow,
+    apiToken: string,
+  ): Promise<void> {
+    if (row.dashboard_access_app_id !== null) {
+      const existing = await this.cfFetchOrNull<CfAccessApp>(
+        apiToken,
+        `/accounts/${row.account_id}/access/apps/${row.dashboard_access_app_id}`,
+      );
+      if (existing !== null) return;
+      if (row.dashboard_access_policy_id !== null) {
+        try {
+          await this.cfFetchOrNull(
+            apiToken,
+            `/accounts/${row.account_id}/access/policies/${row.dashboard_access_policy_id}`,
+            { method: "DELETE" },
+          );
+        } catch {
+          // The old policy is already gone; nothing left to clean up.
+        }
+      }
+    }
+    const created = await this.createDashboardAccess(
+      row,
+      apiToken,
+      dashboardHostnameFor(row.zone_name),
+    );
+    this.db
+      .query(
+        `UPDATE cloudflare
+         SET dashboard_access_app_id = ?, dashboard_access_policy_id = ?,
+             updated_at = ?
+         WHERE id = 1`,
+      )
+      .run(created.appId, created.policyId, nowIso());
+    row.dashboard_access_app_id = created.appId;
+    row.dashboard_access_policy_id = created.policyId;
+  }
+
+  private async createDashboardAccess(
+    row: CloudflareRow,
+    apiToken: string,
+    hostname: string,
+  ): Promise<{ appId: string; policyId: string }> {
+    let policyId: string | null = null;
+    try {
+      const policy = await this.cfFetch<CfAccessPolicy>(
+        apiToken,
+        `/accounts/${row.account_id}/access/policies`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: DASHBOARD_ACCESS_NAME,
+            decision: "allow",
+            include: [
+              { cloudflare_account_member: { account_id: row.account_id } },
+            ],
+            session_duration: DASHBOARD_ACCESS_SESSION,
+          }),
+        },
+      );
+      if (typeof policy?.id !== "string" || policy.id === "") {
+        throw new Error("Cloudflare did not return a policy id.");
+      }
+      policyId = policy.id;
+      const app = await this.cfFetch<CfAccessApp>(
+        apiToken,
+        `/accounts/${row.account_id}/access/apps`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: DASHBOARD_ACCESS_NAME,
+            domain: hostname,
+            type: "self_hosted",
+            session_duration: DASHBOARD_ACCESS_SESSION,
+            policies: [{ id: policy.id, precedence: 1 }],
+          }),
+        },
+      );
+      if (typeof app?.id !== "string" || app.id === "") {
+        throw new Error("Cloudflare did not return an application id.");
+      }
+      return { appId: app.id, policyId: policy.id };
+    } catch (error) {
+      if (policyId !== null) {
+        try {
+          await this.cfFetchOrNull(
+            apiToken,
+            `/accounts/${row.account_id}/access/policies/${policyId}`,
+            { method: "DELETE" },
+          );
+        } catch {
+          // Best effort; the policy is reusable and harmless on its own.
+        }
+      }
+      throw accessSetupError(error);
+    }
+  }
+
+  private async deleteAccessResources(
+    row: CloudflareRow,
+    apiToken: string,
+    appId: string | null,
+    policyId: string | null,
+  ): Promise<void> {
+    const paths: string[] = [];
+    if (appId !== null) {
+      paths.push(`/accounts/${row.account_id}/access/apps/${appId}`);
+    }
+    if (policyId !== null) {
+      paths.push(`/accounts/${row.account_id}/access/policies/${policyId}`);
+    }
+    let failure: string | null = null;
+    for (const path of paths) {
+      try {
+        await this.cfFetchOrNull(apiToken, path, { method: "DELETE" });
+      } catch (error) {
+        failure = errorMessage(error);
+      }
+    }
+    if (failure !== null) this.setSyncError(failure);
   }
 
   async sync(): Promise<void> {
@@ -542,6 +849,12 @@ export class CloudflareService {
     if (label === "hooks") {
       throw conflict(
         "'hooks' is reserved for the deploy API hostname.",
+        "SUBDOMAIN_CONFLICT",
+      );
+    }
+    if (label === "dashboard") {
+      throw conflict(
+        "'dashboard' is reserved for the dashboard hostname.",
         "SUBDOMAIN_CONFLICT",
       );
     }
@@ -697,6 +1010,15 @@ export class CloudflareService {
         `'${hostname}' is already used by an app environment or the hooks hostname.`,
       );
     }
+    if (
+      row.dashboard_access === 1 &&
+      hostname === dashboardHostnameFor(row.zone_name)
+    ) {
+      throw conflict(
+        `'${hostname}' is reserved for the dashboard hostname.`,
+        "CUSTOM_DOMAIN_EXISTS",
+      );
+    }
     const existing = this.db
       .query("SELECT id FROM custom_domains WHERE hostname = ?")
       .get(hostname) as { id: string } | null;
@@ -787,6 +1109,11 @@ export class CloudflareService {
         const apiToken = this.secrets.decrypt(row.api_token_encrypted);
         const tunnelToken = this.secrets.decrypt(row.tunnel_token_encrypted);
         this.cloudflared.start(tunnelToken);
+        // Create or repair the Access application before the hostname is
+        // routed, so the dashboard is never reachable without its gate.
+        if (row.dashboard_access === 1) {
+          await this.ensureDashboardAccess(row, apiToken);
+        }
         await this.pushIngress(row, apiToken);
         await this.reconcileDns(row, apiToken);
       }
@@ -815,6 +1142,15 @@ export class CloudflareService {
         service: `http://${entry.target}`,
         originRequest: {},
       })),
+      ...(row.dashboard_access === 1
+        ? [
+            {
+              hostname: dashboardHostnameFor(row.zone_name),
+              service: `http://127.0.0.1:${this.managementPort}`,
+              originRequest: {},
+            },
+          ]
+        : []),
       {
         hostname: hooksHostnameFor(row.zone_name),
         service: `http://127.0.0.1:${this.deployPort}`,
@@ -852,6 +1188,16 @@ export class CloudflareService {
         hooksHostnameFor(row.zone_name),
         tunnelHost,
       ),
+      ...(row.dashboard_access === 1
+        ? [
+            this.ensureDnsRecord(
+              apiToken,
+              row.zone_id,
+              dashboardHostnameFor(row.zone_name),
+              tunnelHost,
+            ),
+          ]
+        : []),
     ]);
   }
 
@@ -1054,6 +1400,25 @@ export class CloudflareService {
     path: string,
     init: RequestInit = {},
   ): Promise<T> {
+    const result = await this.cfRequest<T>(apiToken, path, init, false);
+    return result as T;
+  }
+
+  /** Like cfFetch, but a 404 from Cloudflare comes back as null. */
+  private async cfFetchOrNull<T>(
+    apiToken: string,
+    path: string,
+    init: RequestInit = {},
+  ): Promise<T | null> {
+    return (await this.cfRequest<T | null>(apiToken, path, init, true)) ?? null;
+  }
+
+  private async cfRequest<T>(
+    apiToken: string,
+    path: string,
+    init: RequestInit,
+    allowNotFound: boolean,
+  ): Promise<T | null> {
     const headers = new Headers(init.headers);
     headers.set("authorization", `Bearer ${apiToken}`);
     if (init.body !== undefined && !headers.has("content-type")) {
@@ -1072,6 +1437,10 @@ export class CloudflareService {
         "CLOUDFLARE_UNREACHABLE",
         `Could not reach the Cloudflare API: ${errorMessage(error)}`,
       );
+    }
+
+    if (allowNotFound && response.status === 404) {
+      return null;
     }
 
     let envelope: CfEnvelope<T>;
@@ -1097,6 +1466,19 @@ export class CloudflareService {
     }
     return envelope.result;
   }
+}
+
+function disabledDashboardAccess(): CloudflareStatus["dashboardAccess"] {
+  return { enabled: false, hostname: null, url: null };
+}
+
+function accessSetupError(error: unknown): HttpError {
+  const reason = errorMessage(error);
+  return new HttpError(
+    400,
+    "CLOUDFLARE_ACCESS_SETUP",
+    `Cloudflare Access is not ready on this account: ${reason} Open Cloudflare Zero Trust (one.dash.cloudflare.com) once to accept the free plan, check the API token has Account → Access: Apps and Policies: Edit, then try again.`,
+  );
 }
 
 const CUSTOM_DOMAIN_RE =

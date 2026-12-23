@@ -207,6 +207,12 @@ export interface EnvTemplateScanResult {
   reason: string | null;
 }
 
+export interface CloudflareDashboardAccess {
+  enabled: boolean;
+  hostname: string | null;
+  url: string | null;
+}
+
 export interface CloudflareStatus {
   connected: boolean;
   mode: "api" | "token" | null;
@@ -218,6 +224,7 @@ export interface CloudflareStatus {
   cloudflaredRunning: boolean;
   cloudflaredError: string | null;
   hostnames: CloudflareHostname[];
+  dashboardAccess: CloudflareDashboardAccess;
   lastSyncAt: string | null;
   lastSyncError: string | null;
 }

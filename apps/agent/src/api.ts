@@ -404,6 +404,9 @@ export function buildManagementApi(
       await core.github.trySync();
       return { cloudflare: core.cloudflare.status() };
     },
+    "PUT /cloudflare/dashboard-access": async ({ input }) => ({
+      cloudflare: await core.cloudflare.setDashboardAccess(requireInput(input)),
+    }),
     "DELETE /cloudflare": async () => ({
       cloudflare: await core.cloudflare.disconnect(),
     }),

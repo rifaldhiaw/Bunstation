@@ -294,6 +294,9 @@ describe("dashboard api client", () => {
       expect(
         (await api.connectCloudflareToken("tunnel-token")).cloudflare.mode,
       ).toBe("token");
+      expect(
+        await expectApiError(() => api.setCloudflareDashboardAccess(true)),
+      ).toMatchObject({ status: 409, code: "CLOUDFLARE_API_MODE_REQUIRED" });
       await api.syncCloudflare();
       expect((await api.disconnectCloudflare()).cloudflare.connected).toBe(
         false,

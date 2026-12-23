@@ -96,6 +96,12 @@ export class AppService {
         "APP_NAME_RESERVED",
       );
     }
+    if (name === "dashboard") {
+      throw badRequest(
+        "The app name 'dashboard' is reserved for the dashboard hostname.",
+        "APP_NAME_RESERVED",
+      );
+    }
 
     const repo = parseGitHubRepoUrl(
       getString(record, "repoUrl", { required: true })!,

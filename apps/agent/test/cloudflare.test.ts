@@ -23,6 +23,20 @@ interface FakeTunnel {
   token: string;
 }
 
+interface FakeAccessApp {
+  id: string;
+  name: string;
+  domain: string;
+  policies: Array<{ id: string; precedence: number }>;
+}
+
+interface FakeAccessPolicy {
+  id: string;
+  name: string;
+  decision: string;
+  include: unknown[];
+}
+
 class FakeCloudflare {
   readonly zones = [
     { id: "zone-1", name: "example.com", account: { id: "acct-1" } },
@@ -30,9 +44,13 @@ class FakeCloudflare {
   ];
   readonly tunnels: FakeTunnel[] = [];
   readonly records: FakeDnsRecord[] = [];
+  readonly accessApps: FakeAccessApp[] = [];
+  readonly accessPolicies: FakeAccessPolicy[] = [];
+  accessError: { status: number; message: string } | null = null;
   ingress: Array<{ hostname?: string; service: string }> = [];
   private nextRecord = 1;
   private nextTunnel = 1;
+  private nextAccess = 1;
 
   seedRecord(
     record: Omit<FakeDnsRecord, "id" | "zoneId"> & { zoneId?: string },
@@ -152,6 +170,66 @@ class FakeCloudflare {
       if (method === "DELETE") {
         this.records.splice(this.records.indexOf(record), 1);
         return this.respond({ id: record.id });
+      }
+    }
+    if (path === "/accounts/acct-1/access/policies" && method === "POST") {
+      if (this.accessError) {
+        return this.error(this.accessError.status, this.accessError.message);
+      }
+      const policy: FakeAccessPolicy = {
+        id: `policy-${this.nextAccess++}`,
+        name: String(body.name ?? ""),
+        decision: String(body.decision ?? ""),
+        include: (body.include ?? []) as unknown[],
+      };
+      this.accessPolicies.push(policy);
+      return this.respond(policy);
+    }
+    const policyMatch = /^\/accounts\/acct-1\/access\/policies\/([^/]+)$/.exec(
+      path,
+    );
+    if (policyMatch && method === "DELETE") {
+      const index = this.accessPolicies.findIndex(
+        (policy) => policy.id === policyMatch[1],
+      );
+      if (index < 0) return this.error(404, "Policy not found");
+      this.accessPolicies.splice(index, 1);
+      return this.respond({ id: policyMatch[1] });
+    }
+    if (path === "/accounts/acct-1/access/apps" && method === "POST") {
+      if (this.accessError) {
+        return this.error(this.accessError.status, this.accessError.message);
+      }
+      const app: FakeAccessApp = {
+        id: `access-app-${this.nextAccess++}`,
+        name: String(body.name ?? ""),
+        domain: String(body.domain ?? ""),
+        policies: (body.policies ?? []) as Array<{
+          id: string;
+          precedence: number;
+        }>,
+      };
+      this.accessApps.push(app);
+      return this.respond(app);
+    }
+    const accessAppMatch = /^\/accounts\/acct-1\/access\/apps\/([^/]+)$/.exec(
+      path,
+    );
+    if (accessAppMatch) {
+      const index = this.accessApps.findIndex(
+        (app) => app.id === accessAppMatch[1],
+      );
+      if (method === "GET") {
+        if (this.accessError) {
+          return this.error(this.accessError.status, this.accessError.message);
+        }
+        if (index < 0) return this.error(404, "Access application not found");
+        return this.respond(this.accessApps[index]);
+      }
+      if (method === "DELETE") {
+        if (index < 0) return this.error(404, "Access application not found");
+        this.accessApps.splice(index, 1);
+        return this.respond({ id: accessAppMatch[1] });
       }
     }
     return this.error(
@@ -680,6 +758,185 @@ describe("CloudflareService", () => {
       code: "CLOUDFLARE_NOT_CONNECTED",
       status: 409,
     });
+  });
+
+  test("puts the dashboard behind Cloudflare Access and takes it down again", async () => {
+    const { fake, service } = createHarness();
+    await service.connect({ apiToken: "good-token", zoneName: "example.com" });
+    expect(service.status().dashboardAccess).toEqual({
+      enabled: false,
+      hostname: "dashboard.example.com",
+      url: "https://dashboard.example.com",
+    });
+    expect(
+      fake.ingress.some((rule) => rule.hostname === "dashboard.example.com"),
+    ).toBe(false);
+    expect(fake.recordsFor("dashboard.example.com")).toHaveLength(0);
+
+    const enabled = await service.setDashboardAccess({ enabled: true });
+    expect(enabled.dashboardAccess).toEqual({
+      enabled: true,
+      hostname: "dashboard.example.com",
+      url: "https://dashboard.example.com",
+    });
+    expect(fake.accessPolicies).toHaveLength(1);
+    expect(fake.accessPolicies[0]).toMatchObject({
+      name: "Bunstation dashboard",
+      decision: "allow",
+      include: [{ cloudflare_account_member: { account_id: "acct-1" } }],
+    });
+    expect(fake.accessApps).toHaveLength(1);
+    expect(fake.accessApps[0]).toMatchObject({
+      name: "Bunstation dashboard",
+      domain: "dashboard.example.com",
+      policies: [{ id: fake.accessPolicies[0]!.id, precedence: 1 }],
+    });
+    expect(
+      fake.ingress.find((rule) => rule.hostname === "dashboard.example.com")
+        ?.service,
+    ).toBe("http://127.0.0.1:7777");
+    expect(fake.recordsFor("dashboard.example.com")).toEqual([
+      expect.objectContaining({
+        type: "CNAME",
+        content: "tunnel-1.cfargotunnel.com",
+        proxied: true,
+      }),
+    ]);
+    expect(service.status().lastSyncError).toBeNull();
+
+    await service.setDashboardAccess({ enabled: true });
+    expect(fake.accessApps).toHaveLength(1);
+    expect(fake.accessPolicies).toHaveLength(1);
+
+    fake.accessApps.splice(0, 1);
+    await service.trySync();
+    expect(service.status().lastSyncError).toBeNull();
+    expect(fake.accessApps).toHaveLength(1);
+    expect(fake.accessPolicies).toHaveLength(1);
+    expect(fake.accessApps[0]!.domain).toBe("dashboard.example.com");
+
+    const disabled = await service.setDashboardAccess({ enabled: false });
+    expect(disabled.dashboardAccess).toMatchObject({ enabled: false });
+    expect(
+      fake.ingress.some((rule) => rule.hostname === "dashboard.example.com"),
+    ).toBe(false);
+    expect(fake.recordsFor("dashboard.example.com")).toHaveLength(0);
+    expect(fake.accessApps).toHaveLength(0);
+    expect(fake.accessPolicies).toHaveLength(0);
+    expect(service.status().lastSyncError).toBeNull();
+
+    await service.setDashboardAccess({ enabled: true });
+    await service.disconnect();
+    expect(fake.accessApps).toHaveLength(0);
+    expect(fake.accessPolicies).toHaveLength(0);
+  });
+
+  test("explains the Cloudflare Access setup step and rolls back a failed enable", async () => {
+    const { apps, fake, service } = createHarness();
+    apps.create({ name: "api", repoUrl: "https://github.com/acme/api" });
+    await service.connect({ apiToken: "good-token", zoneName: "example.com" });
+    fake.accessError = {
+      status: 403,
+      message: "Unauthorized to access requested resource",
+    };
+
+    let message = "";
+    try {
+      await service.setDashboardAccess({ enabled: true });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("one.dash.cloudflare.com");
+    expect(message).toContain("Access: Apps and Policies: Edit");
+    await expect(
+      service.setDashboardAccess({ enabled: true }),
+    ).rejects.toMatchObject({ status: 400, code: "CLOUDFLARE_ACCESS_SETUP" });
+    const status = service.status();
+    expect(status.dashboardAccess.enabled).toBe(false);
+    expect(
+      fake.ingress.some((rule) => rule.hostname === "dashboard.example.com"),
+    ).toBe(false);
+    expect(fake.recordsFor("dashboard.example.com")).toHaveLength(0);
+    expect(fake.accessApps).toHaveLength(0);
+    expect(fake.accessPolicies).toHaveLength(0);
+    expect(status.hostnames.map((item) => item.hostname)).toEqual([
+      "api-staging.example.com",
+      "api.example.com",
+    ]);
+
+    fake.accessError = null;
+    expect(
+      (await service.setDashboardAccess({ enabled: true })).dashboardAccess
+        .enabled,
+    ).toBe(true);
+  });
+
+  test("reserves the dashboard hostname and needs the API connection", async () => {
+    const harness = createHarness();
+    await expect(
+      harness.service.setDashboardAccess({ enabled: true }),
+    ).rejects.toMatchObject({ code: "CLOUDFLARE_NOT_CONNECTED", status: 409 });
+    await harness.service.connect({
+      mode: "token",
+      tunnelToken: "my-tunnel-token",
+    });
+    await expect(
+      harness.service.setDashboardAccess({ enabled: true }),
+    ).rejects.toMatchObject({
+      code: "CLOUDFLARE_API_MODE_REQUIRED",
+      status: 409,
+    });
+    await expect(
+      harness.service.setDashboardAccess({ enabled: "yes" }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(harness.service.status().dashboardAccess).toEqual({
+      enabled: false,
+      hostname: null,
+      url: null,
+    });
+
+    const { apps, service } = createHarness();
+    const api = apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await service.connect({ apiToken: "good-token", zoneName: "example.com" });
+    await expect(
+      service.setSubdomain(api.id, "production", { subdomain: "dashboard" }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+    expect(() =>
+      apps.create({
+        name: "dashboard",
+        repoUrl: "https://github.com/acme/dashboard",
+      }),
+    ).toThrow("reserved");
+
+    await service.setDashboardAccess({ enabled: true });
+    await expect(
+      service.addCustomDomain(api.id, {
+        environment: "staging",
+        hostname: "dashboard.example.com",
+      }),
+    ).rejects.toMatchObject({ code: "CUSTOM_DOMAIN_EXISTS", status: 409 });
+
+    const other = createHarness();
+    const otherApp = other.apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await other.service.connect({
+      apiToken: "good-token",
+      zoneName: "example.com",
+    });
+    await other.service.addCustomDomain(otherApp.id, {
+      environment: "staging",
+      hostname: "dashboard.example.com",
+    });
+    await expect(
+      other.service.setDashboardAccess({ enabled: true }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+    expect(other.fake.accessApps).toHaveLength(0);
+    expect(other.service.status().dashboardAccess.enabled).toBe(false);
   });
 
   test("shutdown leaves an injected cloudflared runner alone and stop stops it", async () => {

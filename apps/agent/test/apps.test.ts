@@ -131,6 +131,7 @@ describe("AppService", () => {
       [{ name: "API" }, 400, "INVALID_APP_NAME"],
       [{ name: "api-" }, 400, "INVALID_APP_NAME"],
       [{ name: "hooks" }, 400, "APP_NAME_RESERVED"],
+      [{ name: "dashboard" }, 400, "APP_NAME_RESERVED"],
       [{ repoUrl: "https://gitlab.com/acme/api" }, 400, "INVALID_REPO_URL"],
       [{ rootDirectory: "/apps/api" }, 400, "INVALID_ROOT_DIRECTORY"],
       [{ stagingBranch: "feat branch" }, 400, "INVALID_STAGING_BRANCH"],

@@ -97,11 +97,13 @@ const cloudflareOptions: CloudflareServiceOptions = systemdEnabled
         log: cloudflareLog,
       }),
       deployPort: config.publicPort,
+      managementPort: config.managementPort,
       log: cloudflareLog,
     }
   : {
       cloudflaredPath,
       deployPort: config.publicPort,
+      managementPort: config.managementPort,
       log: cloudflareLog,
     };
 

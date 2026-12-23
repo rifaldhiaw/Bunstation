@@ -51,6 +51,10 @@ export function hooksHostnameFor(zoneName: string): string {
   return `hooks.${zoneName}`;
 }
 
+export function dashboardHostnameFor(zoneName: string): string {
+  return `dashboard.${zoneName}`;
+}
+
 export function parseGitHubRepoUrl(
   repoUrl: string,
 ): { owner: string; repo: string; url: string } | null {

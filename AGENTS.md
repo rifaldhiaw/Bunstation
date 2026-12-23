@@ -68,9 +68,11 @@ processes in `pipeline.test.ts`); keep them offline and deterministic.
   portable across Bun versions/platforms; builds run on the target VPS. AOT does
   not autoload `.env`: config comes from process env (`BUNSTATION_*`). Deployed
   apps run with the shared Bun runtime; static sites are served by the agent.
-- **HTTP:** management API + dashboard on `127.0.0.1:7777` (SSH tunnel only);
-  deploy API + GitHub webhook on `127.0.0.1:7778`. Only `hooks.<zone>` is
-  public (`/github`, `/api/v1/deploy*`).
+- **HTTP:** management API + dashboard on `127.0.0.1:7777` (SSH tunnel, or
+  `dashboard.<zone>` behind Cloudflare Access when enabled); deploy API +
+  GitHub webhook on `127.0.0.1:7778`. Only `hooks.<zone>` and, with dashboard
+  access on, the Access-gated `dashboard.<zone>` are public (`/github`,
+  `/api/v1/deploy*`).
 - **API:** plain REST on `/api/v1` through one small `Router` (`lib/http.ts`)
   and route tables in `api.ts` (`buildManagementApi`, `buildDeployApi`), typed
   by the shared route map (`packages/shared/src/api.ts`). Each table entry key
@@ -84,7 +86,9 @@ processes in `pipeline.test.ts`); keep them offline and deterministic.
   method, and 404 `NOT_FOUND`. Mutating routes reject a present `Origin`
   header that does not match the request origin (`403 CROSS_ORIGIN`), so a web
   page cannot drive the loopback API through an open SSH tunnel; non-browser
-  clients send no `Origin`. The deploy port also serves `POST /github`
+  clients send no `Origin`. An `https` origin for the same host is accepted
+  (Cloudflare Access terminates TLS and proxies to the loopback http hop with
+  the Host header kept). The deploy port also serves `POST /github`
   (raw-body HMAC), hand-written in `server.ts`; the log stream route answers
   SSE (`text/event-stream`, `id:` + `data: {"line"}`). Validation stays in
   services (`lib/validation.ts`, `lib/errors.ts`).
@@ -112,7 +116,8 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   loopback ports `20000–29999` (configurable; span < 10000, `portEnd <= 45535`).
   Blue port = port + 10000, green = port + 20000. `apps.delete` cascades rows
   and removes `apps/<app>/` (releases, snapshots, data, env); uploaded S3
-  snapshot copies stay. App name `hooks` is reserved.
+  snapshot copies stay. App names `hooks` and `dashboard` are reserved, and so
+  are those subdomain labels.
 - **Deploy pipeline:** source fetch (GitHub archive: the zipball REST API with
   a token, codeload for public repos, or a local directory) → `bun install`
   (skipped without `package.json`, frozen when `bun.lock` exists) → `bun run
@@ -246,7 +251,19 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
   (TXT/MX at an apex are left alone); a conflicting record fails with
   `409 DNS_RECORD_CONFLICT` and leaves the old hostname serving. Cloudflare/
   GitHub tokens are encrypted with `SecretBox`; cloudflared runs locally or via
-  `SystemdCloudflared`.
+  `SystemdCloudflared`. Dashboard access is optional and off by default:
+  `PUT /cloudflare/dashboard-access` `{ enabled }` (API mode only) routes
+  `dashboard.<zone>` to the management port through the same tunnel and gates
+  it with a self-hosted Cloudflare Access application `Bunstation dashboard`
+  plus a reusable allow policy for `cloudflare_account_member` (24h sessions).
+  The token needs Account → Access: Apps and Policies: Edit, and Zero Trust must
+  have been opened once on the account to accept the free plan — that is the
+  documented manual step; failures return `400 CLOUDFLARE_ACCESS_SETUP` with
+  the hint and roll the enable back. Sync verifies the Access app still exists
+  and recreates app + policy before routing the hostname, so the dashboard is
+  never exposed without its gate; disabling removes the ingress entry, the
+  CNAME and the Access resources, and disconnect deletes them too. The status
+  carries `dashboardAccess { enabled, hostname, url }`.
 - **GitHub:** encrypted token; one webhook per app with `deployMode: "push"` at
   `https://hooks.<zone>/github` via API (adopt existing, update on sync/zone
   change, delete on app delete/disconnect/switch to `ci`). `POST /github`

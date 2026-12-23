@@ -236,13 +236,30 @@ function assertSameOrigin(request: Request, url: URL, method: string): void {
   if (!MUTATING_METHODS.has(method)) return;
   const origin = request.headers.get("origin");
   if (origin === null) return;
-  if (origin !== url.origin) {
+  if (origin !== url.origin && !sameHostHttps(origin, url)) {
     throw new HttpError(
       403,
       "CROSS_ORIGIN",
       "Cross-origin requests are not allowed for this endpoint",
     );
   }
+}
+
+/**
+ * The dashboard can be reached at https://<host> behind Cloudflare Access,
+ * which terminates TLS and proxies to the loopback listener over http while
+ * keeping the Host header. Accept that https upgrade for the same host only;
+ * any other origin still fails the check.
+ */
+function sameHostHttps(origin: string, url: URL): boolean {
+  if (url.protocol !== "http:") return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "https:" && parsed.host === url.host;
 }
 
 async function parseInput(

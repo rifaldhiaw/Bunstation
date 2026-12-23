@@ -20,10 +20,11 @@ runtime, no Docker, SQLite by default.
   reuses a staging-live release without rebuilding; rollback picks an older
   prod-live release.
 - **Dashboard:** React 19 app embedded in the agent at `127.0.0.1:7777` (SSH
-  tunnel only). Deploys, live logs, env vars, deploy tokens, SQLite snapshots
-  (restore, drill, S3-compatible upload), custom domains, Cloudflare/GitHub
-  connections, Bun runtime installs/rebuilds, VPS health, failed-deploy
-  webhooks and agent DB/env backups.
+  tunnel), or at `dashboard.<zone>` behind Cloudflare Access when you turn it
+  on in the Cloudflare view. Deploys, live logs, env vars, deploy tokens,
+  SQLite snapshots (restore, drill, S3-compatible upload), custom domains,
+  Cloudflare/GitHub connections, Bun runtime installs/rebuilds, VPS health,
+  failed-deploy webhooks and agent DB/env backups.
 - **Cloudflare Tunnel & GitHub:** API mode manages one zone (generated
   hostnames, `hooks.<zone>`, custom domains in any zone of the account); token
   mode stores only a tunnel token. A GitHub token creates/adopts/removes one push
@@ -63,7 +64,8 @@ It installs Bun 1.5.0 at `/opt/bun/versions/1.5.0/bun`, cloudflared,
 `BUNSTATION_RELEASE`, `BUNSTATION_WEBHOOK_SECRET`, `BUNSTATION_GITHUB_TOKEN`.
 Later edits go in `/etc/bunstation/agent.env` then
 `systemctl restart bunstation`; apps and the tunnel keep running. Never expose
-port `7777` — the SSH tunnel is its authentication.
+port `7777` directly — reach the dashboard through the SSH tunnel, or turn on
+dashboard access in the Cloudflare view (Cloudflare Access on `dashboard.<zone>`).
 
 On systemd, the dashboard's Apps screen offers an **Upgrade** button that
 downloads and verifies `SHA256SUMS`, keeps a `.prev` copy and rolls back
@@ -98,6 +100,14 @@ token. API tokens need DNS: Edit + Zone: Read, and Cloudflare Tunnel: Edit.
 Generated hostnames are `<app>.<zone>` (production) and
 `<app>-staging.<zone>` (staging); rename them per environment in Settings, or
 use `@` for the zone root.
+
+Dashboard access is optional and off by default: the dashboard stays on your
+SSH tunnel until you turn it on in the Cloudflare view. It needs the Zone and
+API token connection, one extra Account permission (`Access: Apps and Policies:
+Edit`), and Cloudflare Zero Trust opened once on the account to accept the free
+plan (the one manual step). Bunstation then routes `dashboard.<zone>` to
+`127.0.0.1:7777` behind a Cloudflare Access application that only lets members
+of your Cloudflare account sign in (24 hour sessions).
 
 ## Development
 
