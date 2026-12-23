@@ -141,6 +141,7 @@ export class Router {
       if (route.method !== request.method) continue;
 
       try {
+        assertSameOrigin(request, url, route.method);
         const input = await parseInput(request, url, params, route.method);
         const result = await route.handler({ request, url, params, input });
         if (result instanceof Response) return result;
@@ -227,6 +228,21 @@ export function sseResponse(
       "cache-control": "no-cache",
     },
   });
+}
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function assertSameOrigin(request: Request, url: URL, method: string): void {
+  if (!MUTATING_METHODS.has(method)) return;
+  const origin = request.headers.get("origin");
+  if (origin === null) return;
+  if (origin !== url.origin) {
+    throw new HttpError(
+      403,
+      "CROSS_ORIGIN",
+      "Cross-origin requests are not allowed for this endpoint",
+    );
+  }
 }
 
 async function parseInput(

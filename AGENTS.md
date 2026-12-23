@@ -14,7 +14,7 @@ All v1 items are built; there is no open tracker.
   `services/` has the services (`apps`, `env-vars`, `env-templates`,
   `deploy-tokens`, `releases`, `logs`, `runtime-logs`, `runtimes`,
   `snapshots`, `backups`, `schedules`, `notifications`, `storage`,
-  `system-health`, `deploy-queue`). `deploy/` has
+  `system-health`, `updates`, `deploy-queue`). `deploy/` has
   the pipeline/runtime (`pipeline`, `builder`, `build-config`,
   `artifact-script`, `frontdoor`, `static-files`, `source`, `supervisor`,
   `systemd`).
@@ -77,7 +77,10 @@ processes in `pipeline.test.ts`); keep them offline and deterministic.
   bodies (`INVALID_JSON`/`EMPTY_BODY`), merges path params, query and body
   into `input`, returns the JSON error envelope `{ "error": { "code",
 "message" } }`, 405 `METHOD_NOT_ALLOWED` for a matched path with another
-  method, and 404 `NOT_FOUND`. The deploy port also serves `POST /github`
+  method, and 404 `NOT_FOUND`. Mutating routes reject a present `Origin`
+  header that does not match the request origin (`403 CROSS_ORIGIN`), so a web
+  page cannot drive the loopback API through an open SSH tunnel; non-browser
+  clients send no `Origin`. The deploy port also serves `POST /github`
   (raw-body HMAC), hand-written in `server.ts`; the log stream route answers
   SSE (`text/event-stream`, `id:` + `data: {"line"}`). Validation stays in
   services (`lib/validation.ts`, `lib/errors.ts`).
@@ -282,6 +285,27 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   (apps with `bytes` + `memoryBytes`) plus an in-memory ring buffer of the
   last 100 points (no DB writes, no timers); the dashboard polls every 3 s
   while the Health view is open.
+- **Agent upgrades:** `UpdatesService` (`services/updates.ts`) checks
+  GitHub `releases/latest` (stored GitHub token if connected, 5 min cache)
+  and reports `GET /system/update` / `POST /system/update/check` with
+  `upgrading` + `upgradeRelease` held for `busyMs` (5 min);
+  `POST /system/upgrade` returns 202 and starts a detached
+  `systemd-run --no-block --collect --unit bunstation-upgrade` bash script
+  from `<dataDir>/upgrade.sh` (root 0600) with `Bun.spawnSync` failing on a
+  non-zero `systemd-run` exit, only when `/meta` says `upgradeSupported`
+  (root under systemd, `INVOCATION_ID` set, with
+  `/opt/bunstation/bunstation.aot`). The script mirrors the CLI
+  `upgradeScript` but fails closed: asset + `SHA256SUMS` are required,
+  checksum verified, `bunstation.aot` backed up to `.prev`, replaced with
+  `install` + `mv`, restarted (a non-zero restart command still waits for
+  health), wait for health with the new version, and roll back with an
+  atomic `mv` of a copied `.prev` if health or the version check fails.
+  `BUNSTATION_REPO` (default `rifaldhiaw/Bunstation`) is recorded in
+  `agent.env` by `scripts/install.sh`. The dashboard station plate shows
+  the available release, a confirm dialog (4 min wait), resumes the upgrade
+  view from `upgrading` after a reload, and reloads when health reports the
+  new version; otherwise it shows the CLI command. Injection: `fetch`,
+  `spawn`, `now`, `token`, `supported`, paths via `UpdatesServiceOptions`.
 - **Secrets:** `SecretBox` AES-256-GCM (`secrets.key`, 0600) encrypts Cloudflare
   API/tunnel tokens, GitHub token/secret and app env values. Deploy tokens are
   random, stored only as SHA-256 hashes, shown once. Never log/return raw secrets.

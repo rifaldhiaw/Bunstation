@@ -58,6 +58,10 @@ import {
   SystemHealthService,
   type SystemHealthServiceOptions,
 } from "./services/system-health.ts";
+import {
+  UpdatesService,
+  type UpdatesServiceOptions,
+} from "./services/updates.ts";
 import { appPaths } from "./lib/paths.ts";
 import { asRecord, getString, isRecord } from "./lib/validation.ts";
 import uiIndex from "../../ui/src/index.html";
@@ -77,6 +81,7 @@ export interface AgentCore {
   runtimes: RuntimesService;
   backups: BackupsService;
   systemHealth: SystemHealthService;
+  updates: UpdatesService;
   queue: DeployQueue;
   rebuildOnRuntime: (version: string) => Deployment[];
   cleanupApp: ((app: AppWithEnvironments) => Promise<void>) | null;
@@ -131,6 +136,7 @@ export function createCore(
     storage?: StorageServiceOptions;
     systemHealth?: SystemHealthServiceOptions;
     runtimeLogs?: RuntimeLogServiceOptions;
+    updates?: UpdatesServiceOptions;
   } = {},
 ): AgentCore {
   const apps = new AppService(db);
@@ -181,6 +187,11 @@ export function createCore(
     ...options.envTemplates,
     token: options.envTemplates?.token ?? (() => github.accessToken()),
   });
+  const updates = new UpdatesService({
+    ...options.updates,
+    dataDir: options.updates?.dataDir ?? options.dataDir ?? ".data",
+    token: options.updates?.token ?? (() => github.accessToken()),
+  });
   const runner = createRunner({
     apps,
     releases,
@@ -222,6 +233,7 @@ export function createCore(
     runtimes,
     backups,
     systemHealth,
+    updates,
     queue,
     rebuildOnRuntime: (version) =>
       rebuildAppsOnRuntime(runtimes, apps, releases, queue, version),

@@ -80,6 +80,14 @@ the VPS, verifies the checksum, replaces
 cloudflared are left as they are, and it works even when the old agent is not
 responding.
 
+The dashboard's Apps screen also shows when a newer release exists and, on a
+systemd install, offers an **Upgrade** button (confirm dialog): the agent runs
+the same download, requires and verifies `SHA256SUMS`, keeps
+`/opt/bunstation/bunstation.aot.prev` and rolls back automatically if the new
+agent fails health checks or reports the wrong version. Local dev shows the
+CLI command instead. The installer records `BUNSTATION_REPO` in
+`/etc/bunstation/agent.env` so forks check and download their own releases.
+
 This installs Bun 1.5.0 at `/opt/bun/versions/1.5.0/bun`, cloudflared,
 `/opt/bunstation/bunstation.aot`, `bunstation.service` and
 `/etc/bunstation/agent.env` (0600). Optional first-install variables:

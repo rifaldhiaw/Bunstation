@@ -40,6 +40,16 @@ beforeAll(async () => {
   station = await startTestStation({
     core: {
       snapshotRetention: 3,
+      updates: {
+        supported: true,
+        repo: "acme/station",
+        fetch: async () =>
+          Response.json({
+            tag_name: "v9.9.9",
+            html_url: "https://github.com/acme/station/releases/tag/v9.9.9",
+          }),
+        spawn: () => {},
+      },
       envTemplates: {
         fetch: async (input) => {
           const href =
@@ -199,14 +209,100 @@ describe("management API", () => {
       "/api/v1/health",
     );
     expect(health.body).toMatchObject({ ok: true, name: "bunstation" });
-    const meta = await send<{ bunVersion: string; dataDir: string }>(
-      managementBase,
-      "/api/v1/meta",
-    );
+    const meta = await send<{
+      bunVersion: string;
+      dataDir: string;
+      upgradeSupported: boolean;
+    }>(managementBase, "/api/v1/meta");
     expect(meta.body).toMatchObject({
       bunVersion: process.versions.bun,
       dataDir: ":memory:",
+      upgradeSupported: true,
     });
+    const update = await send<{
+      update: {
+        current: string;
+        latest: string | null;
+        updateAvailable: boolean;
+        releaseUrl: string | null;
+        error: string | null;
+      };
+    }>(managementBase, "/api/v1/system/update");
+    expect(update.status).toBe(200);
+    expect(update.body.update).toMatchObject({
+      latest: "9.9.9",
+      updateAvailable: true,
+      releaseUrl: "https://github.com/acme/station/releases/tag/v9.9.9",
+      error: null,
+      upgrading: false,
+      upgradeRelease: null,
+    });
+    const recheck = await send<{ update: { latest: string | null } }>(
+      managementBase,
+      "/api/v1/system/update/check",
+      "POST",
+    );
+    expect(recheck.status).toBe(200);
+    expect(recheck.body.update.latest).toBe("9.9.9");
+    expectError(
+      await send(managementBase, "/api/v1/system/update", "DELETE"),
+      405,
+      "METHOD_NOT_ALLOWED",
+    );
+    expectError(
+      await send(managementBase, "/api/v1/system/upgrade", "POST", {
+        release: "nightly",
+      }),
+      400,
+      "INVALID_INPUT",
+    );
+    const upgrade = await send<{
+      upgrade: { from: string; release: string | null };
+    }>(managementBase, "/api/v1/system/upgrade", "POST", {
+      release: "v1.2.3",
+    });
+    expect(upgrade.status).toBe(202);
+    expect(upgrade.body.upgrade).toEqual({
+      from: update.body.update.current,
+      release: "v1.2.3",
+    });
+    expectError(
+      await send(managementBase, "/api/v1/system/upgrade", "POST", {}),
+      409,
+      "UPGRADE_IN_PROGRESS",
+    );
+    const running = await send<{
+      update: { upgrading: boolean; upgradeRelease: string | null };
+    }>(managementBase, "/api/v1/system/update");
+    expect(running.body.update).toMatchObject({
+      upgrading: true,
+      upgradeRelease: "v1.2.3",
+    });
+    expectError(
+      await request(managementBase, "/api/v1/system/update/check", {
+        method: "POST",
+        headers: { origin: "https://evil.example" },
+      }),
+      403,
+      "CROSS_ORIGIN",
+    );
+    expectError(
+      await request(managementBase, "/api/v1/system/update/check", {
+        method: "POST",
+        headers: { origin: "null" },
+      }),
+      403,
+      "CROSS_ORIGIN",
+    );
+    const sameOrigin = await request<{ update: { latest: string | null } }>(
+      managementBase,
+      "/api/v1/system/update/check",
+      {
+        method: "POST",
+        headers: { origin: managementBase },
+      },
+    );
+    expect(sameOrigin.status).toBe(200);
     const system = await send<{
       health: { sample: { disk: { path: string } }; history: unknown[] };
     }>(managementBase, "/api/v1/system/health");

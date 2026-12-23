@@ -124,6 +124,7 @@ export function SetupGuide({
         </span>
         {meta !== null ? (
           <span className="flex flex-wrap gap-x-14 gap-y-4 mono text-115 text-ink-3">
+            <span>Bunstation {meta.version}</span>
             <span>Bun {meta.bunVersion}</span>
             <span>Control 127.0.0.1:{meta.managementPort}</span>
             <span>Deploy API 127.0.0.1:{meta.deployPort}</span>

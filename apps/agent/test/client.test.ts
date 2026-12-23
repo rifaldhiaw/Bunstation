@@ -24,6 +24,16 @@ beforeAll(async () => {
   fakeGithubUrl = "https://hooks.example.com/github";
   station = await startTestStation({
     core: {
+      updates: {
+        supported: true,
+        repo: "acme/station",
+        fetch: async () =>
+          Response.json({
+            tag_name: "v9.9.9",
+            html_url: "https://github.com/acme/station/releases/tag/v9.9.9",
+          }),
+        spawn: () => {},
+      },
       github: { fetch: fakeGithub.fetch, webhookUrl: () => fakeGithubUrl },
       envTemplates: {
         fetch: async (input) => {
@@ -98,6 +108,20 @@ describe("dashboard api client", () => {
   test("covers the management routes", async () => {
     await withUiFetch(async () => {
       expect((await api.meta()).dataDir).toBe(":memory:");
+      expect((await api.meta()).upgradeSupported).toBe(true);
+      expect((await api.health()).ok).toBe(true);
+      expect((await api.updateStatus()).update).toMatchObject({
+        latest: "9.9.9",
+        updateAvailable: true,
+        error: null,
+        upgrading: false,
+      });
+      expect((await api.checkUpdate()).update.latest).toBe("9.9.9");
+      expect((await api.upgrade("v1.2.3")).upgrade.release).toBe("v1.2.3");
+      expect(await expectApiError(() => api.upgrade())).toMatchObject({
+        status: 409,
+        code: "UPGRADE_IN_PROGRESS",
+      });
       expect((await api.apps()).apps).toEqual([]);
       expect((await api.cloudflare()).cloudflare.connected).toBe(false);
       expect(

@@ -200,7 +200,16 @@ async function openEventStream(
 }
 
 export const api = {
+  health: () => request("GET /health", {}),
+
   meta: () => request("GET /meta", {}),
+
+  updateStatus: () => request("GET /system/update", {}),
+
+  checkUpdate: () => request("POST /system/update/check", {}),
+
+  upgrade: (release: string | null = null) =>
+    request("POST /system/upgrade", { body: { release } }),
 
   apps: () => request("GET /apps", {}),
 

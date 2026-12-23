@@ -22,6 +22,8 @@ import type {
   SnapshotUploadResult,
   SystemHealthStatus,
   UpdateAppInput,
+  UpdateStatus,
+  UpgradeStart,
   VersionInfo,
 } from "./types.ts";
 
@@ -64,7 +66,19 @@ export interface ManagementRoutes {
       dataDir: string;
       managementPort: number;
       deployPort: number;
+      upgradeSupported: boolean;
     };
+  };
+  "GET /system/update": {
+    response: { update: UpdateStatus };
+  };
+  "POST /system/update/check": {
+    response: { update: UpdateStatus };
+  };
+  "POST /system/upgrade": {
+    body: { release?: string | null };
+    response: { upgrade: UpgradeStart };
+    status: 202;
   };
   "GET /system/health": {
     response: { health: SystemHealthStatus };

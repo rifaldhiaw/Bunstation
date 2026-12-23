@@ -1,22 +1,26 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ENVIRONMENT_NAMES,
   type AppWithEnvironments,
   type CloudflareStatus,
   type Environment,
   type GitHubStatus,
+  type UpdateStatus,
 } from "@bunstation/shared";
-import type { Meta } from "../lib/api.ts";
+import { api, type Meta } from "../lib/api.ts";
 import {
   deploymentStatusMeta,
+  errorMessage,
   publicHostname,
   shortId,
 } from "../lib/format.ts";
+import { Dialog } from "../components/Dialog.tsx";
 import { EyeIcon, GlobeIcon } from "../components/icons.tsx";
 import { appHash } from "../lib/route.ts";
 import { SetupGuide } from "../setup/SetupGuide.tsx";
 
 const SETUP_SKIPPED_KEY = "bunstation.setup.skipped";
+const UPGRADE_TIMEOUT_MS = 240_000;
 
 interface AppsViewProps {
   apps: AppWithEnvironments[];
@@ -40,6 +44,114 @@ export function AppsView({
   const [setupSkipped, setSetupSkipped] = useState<boolean>(() =>
     readSetupSkipped(),
   );
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [upgrading, setUpgrading] = useState(false);
+  const [upgradeFrom, setUpgradeFrom] = useState<string | null>(null);
+  const [startingUpgrade, setStartingUpgrade] = useState(false);
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
+  const [updateNote, setUpdateNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .updateStatus()
+      .then((data) => {
+        if (cancelled) return;
+        setUpdate(data.update);
+        if (data.update.upgrading && meta !== null) {
+          setUpgradeFrom(meta.version);
+          setUpgrading(true);
+        }
+      })
+      .catch(() => {
+        // The station plate still shows the running version.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [meta]);
+
+  useEffect(() => {
+    if (!upgrading || upgradeFrom === null) return;
+    const started = Date.now();
+    let cancelled = false;
+    const timer = setInterval(() => {
+      void api
+        .health()
+        .then((health) => {
+          if (cancelled) return;
+          if (health.version !== upgradeFrom) {
+            window.location.reload();
+            return;
+          }
+          if (Date.now() - started > UPGRADE_TIMEOUT_MS) {
+            clearInterval(timer);
+            setUpgrading(false);
+            setUpgradeError(
+              "The agent has not come back with a new version within 4 minutes. Check bunstation.service over SSH; a failed upgrade rolls back on its own.",
+            );
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (Date.now() - started > UPGRADE_TIMEOUT_MS) {
+            clearInterval(timer);
+            setUpgrading(false);
+            setUpgradeError(
+              "The agent did not come back within 4 minutes. Check bunstation.service over SSH; a failed upgrade rolls back on its own.",
+            );
+          }
+        });
+    }, 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [upgrading, upgradeFrom]);
+
+  const handleCheckUpdates = useCallback(async (): Promise<void> => {
+    if (checkingUpdate || upgrading) return;
+    setCheckingUpdate(true);
+    setUpdateNote(null);
+    setUpgradeError(null);
+    try {
+      const { update: status } = await api.checkUpdate();
+      setUpdate(status);
+      if (status.upgrading && meta !== null) {
+        setUpgradeFrom(meta.version);
+        setUpgrading(true);
+        return;
+      }
+      if (status.error === null && !status.updateAvailable) {
+        setUpdateNote(`Bunstation ${status.current} is the latest release.`);
+      }
+    } catch (caught) {
+      setUpdateNote(errorMessage(caught));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [checkingUpdate, meta, upgrading]);
+
+  async function handleUpgrade(): Promise<void> {
+    if (meta === null || startingUpgrade || upgrading) return;
+    setUpgradeError(null);
+    setStartingUpgrade(true);
+    try {
+      await api.upgrade(update?.latest == null ? null : `v${update.latest}`);
+      setUpgradeOpen(false);
+      setUpgradeError(null);
+      setUpdate(null);
+      setUpdateNote(null);
+      setUpgradeFrom(meta.version);
+      setUpgrading(true);
+    } catch (caught) {
+      setUpgradeError(errorMessage(caught));
+    } finally {
+      setStartingUpgrade(false);
+    }
+  }
 
   if (apps.length === 0) {
     if (setupSkipped) {
@@ -122,8 +234,24 @@ export function AppsView({
               The agent and loopback ports this dashboard talks to.
             </p>
           </div>
+          <div className="actions">
+            <button
+              type="button"
+              className="btn btn--quiet btn--small"
+              onClick={() => void handleCheckUpdates()}
+              disabled={checkingUpdate || upgrading}
+            >
+              {checkingUpdate ? "Checking..." : "Check for updates"}
+            </button>
+          </div>
         </div>
         <dl className="card flex max-w-520 flex-col gap-6 p-14 px-16 text-125">
+          <div className="flex justify-between gap-12">
+            <dt className="font-medium text-ink-3">Bunstation</dt>
+            <dd className="mono wrap-anywhere text-115 text-ink-2 text-right">
+              {meta ? meta.version : "..."}
+            </dd>
+          </div>
           <div className="flex justify-between gap-12">
             <dt className="font-medium text-ink-3">Bun</dt>
             <dd className="mono wrap-anywhere text-115 text-ink-2 text-right">
@@ -143,7 +271,113 @@ export function AppsView({
             </dd>
           </div>
         </dl>
+        {upgrading ? (
+          <p className="env-saved mt-10" role="status">
+            Upgrading Bunstation... the page reloads when the new agent answers
+            health checks.
+          </p>
+        ) : null}
+        {!upgrading && update?.error ? (
+          <p className="section-note mt-10" role="status">
+            {update.error}
+          </p>
+        ) : null}
+        {!upgrading && updateNote ? (
+          <p className="env-saved mt-10" role="status">
+            {updateNote}
+          </p>
+        ) : null}
+        {upgradeError && !upgradeOpen ? (
+          <p className="form-error mt-10" role="alert">
+            {upgradeError}
+          </p>
+        ) : null}
+        {!upgrading && update?.updateAvailable && update.latest !== null ? (
+          meta?.upgradeSupported ? (
+            <div className="notice mt-10 flex flex-wrap items-center justify-between gap-x-14 gap-y-8">
+              <span>
+                Bunstation <span className="mono">v{update.latest}</span> is
+                available. The agent restarts to switch; apps keep running.
+              </span>
+              <button
+                type="button"
+                className="btn btn--primary btn--small"
+                onClick={() => {
+                  setUpgradeError(null);
+                  setUpgradeOpen(true);
+                }}
+              >
+                Upgrade to v{update.latest}
+              </button>
+            </div>
+          ) : (
+            <div className="notice mt-10">
+              Bunstation <span className="mono">v{update.latest}</span> is
+              available. Upgrade from your machine with{" "}
+              <span className="mono">
+                ./bin/bunstation upgrade --host root@&lt;vps&gt;
+              </span>
+              .
+            </div>
+          )
+        ) : null}
       </section>
+
+      <Dialog
+        open={upgradeOpen}
+        onClose={() => {
+          setUpgradeOpen(false);
+          setUpgradeError(null);
+        }}
+        labelledBy="upgrade-title"
+      >
+        <div className="dialog-form">
+          <header className="dialog-head">
+            <h2 id="upgrade-title" className="dialog-title">
+              Upgrade Bunstation to v{update?.latest}?
+            </h2>
+            <p className="dialog-note">
+              The agent downloads the release, verifies its checksum, replaces{" "}
+              <span className="mono">/opt/bunstation/bunstation.aot</span> and
+              restarts <span className="mono">bunstation.service</span>. Apps
+              and the tunnel keep running. If the new agent does not answer
+              health checks, it rolls back to {meta?.version}.
+            </p>
+          </header>
+
+          <div className="dialog-body">
+            {upgradeError ? (
+              <p className="form-error" role="alert">
+                {upgradeError}
+              </p>
+            ) : null}
+          </div>
+
+          <footer className="dialog-actions">
+            <button
+              type="button"
+              className="btn btn--quiet"
+              onClick={() => {
+                setUpgradeError(null);
+                setUpgradeOpen(false);
+              }}
+              disabled={startingUpgrade}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => void handleUpgrade()}
+              disabled={startingUpgrade}
+            >
+              {startingUpgrade
+                ? "Starting..."
+                : `Upgrade to v${update?.latest}`}
+            </button>
+          </footer>
+        </div>
+      </Dialog>
     </div>
   );
 }

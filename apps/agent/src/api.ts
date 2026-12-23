@@ -45,7 +45,20 @@ export function buildManagementApi(
       dataDir: config.dataDir,
       managementPort: config.managementPort,
       deployPort: config.publicPort,
+      upgradeSupported: core.updates.supportsUpgrade(),
     }),
+    "GET /system/update": async () => ({
+      update: await core.updates.status(),
+    }),
+    "POST /system/update/check": async () => ({
+      update: await core.updates.status(true),
+    }),
+    "POST /system/upgrade": {
+      status: 202,
+      handler: ({ input }) => ({
+        upgrade: core.updates.start(input),
+      }),
+    },
     "GET /system/health": () => ({
       health: core.systemHealth.sample(),
     }),

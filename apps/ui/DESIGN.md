@@ -26,9 +26,12 @@ so it is a focused control desk, not a marketing page.
 - **Apps screen:** the home view lists every app as a white row in one
   hairline card: name and repo on the left, and the Preview and Public
   sides with their lamp, hostname, release and port on the right. Choosing
-  a row opens the app. The station plate (Bun, control port, deploy API
-  port) sits at the bottom of the Apps screen. On narrow screens the rows
-  stack the environment sides under the name.
+  a row opens the app. The station plate (Bunstation version, Bun, control
+  port, deploy API port, and a quiet **Check for updates** action) sits at
+  the bottom of the Apps screen: when a newer release exists it adds a
+  notice with an orange **Upgrade** button (confirm dialog, rolls back on
+  failed health; the CLI command when the agent cannot upgrade itself). On
+  narrow screens the rows stack the environment sides under the name.
 - **Routes:** navigation lives in the hash, so refresh, Back/Forward and
   bookmarks work: `#/apps`, `#/apps/<id>`, `#/apps/<id>/logs`,
   `#/apps/<id>/logs/<env>`, `#/apps/<id>/settings`, `#/activity`, `#/health`,
@@ -50,8 +53,9 @@ so it is a focused control desk, not a marketing page.
   orange when a staging release can move to production.
 - **First-run setup:** when no app exists and setup has not been skipped,
   the Apps screen is a setup sheet instead of the empty state: a compact
-  station-ready strip (Bun version, control port, deploy API port), then
-  three numbered steps in one white card, in order: Connect Cloudflare,
+  station-ready strip (Bunstation and Bun versions, control port, deploy
+  API port), then three numbered steps in one white card, in order:
+  Connect Cloudflare,
   Connect GitHub, Add your first app. The next unfinished step is open with
   a tangerine number; done steps carry a green check and collapse to a done
   line; later steps are outlined rings. Only the open step shows its form or

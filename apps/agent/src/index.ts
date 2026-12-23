@@ -156,6 +156,14 @@ const core = createCore(
     systemHealth: {
       measureMemory: (app) => supervisor.measureMemory?.(app) ?? 0,
     },
+    updates: {
+      supported:
+        systemdEnabled &&
+        process.getuid?.() === 0 &&
+        (process.env.INVOCATION_ID ?? "") !== "" &&
+        existsSync("/opt/bunstation/bunstation.aot"),
+      repo: process.env.BUNSTATION_REPO?.trim() || undefined,
+    },
     onLog: (deploymentId, line) => {
       console.log(`[deploy ${deploymentId}] ${line}`);
     },

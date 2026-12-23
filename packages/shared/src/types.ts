@@ -360,3 +360,18 @@ export interface CreateDeployTokenInput {
   label?: string;
   refPrefix?: string | null;
 }
+
+export interface UpdateStatus {
+  current: string;
+  latest: string | null;
+  updateAvailable: boolean;
+  releaseUrl: string | null;
+  error: string | null;
+  upgrading: boolean;
+  upgradeRelease: string | null;
+}
+
+export interface UpgradeStart {
+  from: string;
+  release: string | null;
+}

@@ -161,6 +161,9 @@ if [ ! -f "${CONFIG_DIR}/agent.env" ]; then
   umask 022
 else
   say "keeping existing ${CONFIG_DIR}/agent.env"
+  if ! grep -q '^BUNSTATION_REPO=' "${CONFIG_DIR}/agent.env"; then
+    printf 'BUNSTATION_REPO=%s\n' "${REPO}" >> "${CONFIG_DIR}/agent.env"
+  fi
 fi
 
 cat > /etc/systemd/system/bunstation.service <<EOF
