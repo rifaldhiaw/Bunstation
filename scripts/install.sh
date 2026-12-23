@@ -150,6 +150,7 @@ if [ ! -f "${CONFIG_DIR}/agent.env" ]; then
     printf 'BUNSTATION_PORT=%s\n' "${PORT}"
     printf 'BUNSTATION_DEPLOY_PORT=%s\n' "${DEPLOY_PORT}"
     printf 'BUNSTATION_CLOUDFLARED=%s\n' "${CLOUDFLARED_BIN}"
+    printf 'BUNSTATION_REPO=%s\n' "${REPO}"
     if [ -n "${BUNSTATION_WEBHOOK_SECRET:-}" ]; then
       printf 'BUNSTATION_WEBHOOK_SECRET=%s\n' "${BUNSTATION_WEBHOOK_SECRET}"
     fi
