@@ -41,9 +41,7 @@ All v1 items are built; there is no open tracker.
   `base`, `layout`, `components/` per landing section, `motion`, `utilities`;
   plain CSS `@import`, no build step). Edit the section file in
   `styles/components/` for CSS changes; `main.js` is the copy/progress/demo
-  script; fonts stay in `site/fonts/`. `site/guides/index.html` is the
-  handbook (CSS in `styles/components/guide.css`), static pages only, no build
-  step; keep it in sync with README/AGENTS when behavior changes.
+  script; fonts stay in `site/fonts/`. keep it in sync with README/AGENTS when behavior changes.
 - `examples/hello/`: local demo app.
 - `dist/bunstation.aot`: generated, gitignored; do not edit.
 
