@@ -45,6 +45,7 @@
         </a>
         <nav class="top__nav" aria-label="Main">
           <a class="top__link top__link--wide" href="#how">How it works</a>
+          <a class="top__link" href="./guides/">Guides</a>
           <a class="top__link" href="https://github.com/rifaldhiaw/Bunstation"
             >GitHub</a
           >
@@ -515,8 +516,8 @@
             <p>
               The installer pins Bun 1.5.0, installs cloudflared, downloads the
               latest Bunstation release and writes the systemd units. Run it
-              again any time to update the agent, or use the local CLI below:
-              your apps and the tunnel keep running.
+              again any time to update the agent; your apps and the tunnel keep
+              running.
             </p>
           </div>
 
@@ -768,10 +769,10 @@ open http://127.0.0.1:7777/</code></pre>
                       and per-app RAM and storage, sampled every 3 seconds).
                     </li>
                     <li>
-                      Local CLI: open the dashboard over an SSH tunnel or deploy
-                      over SSH; status, apps and deploy logs; drill and upload
-                      snapshots, back up and <code>upgrade</code> the agent from
-                      your machine.
+                      SSH only: open the dashboard over an SSH tunnel, call the
+                      deploy API at
+                      <code>hooks.&lt;zone&gt;/api/v1/deploy</code>, and upgrade
+                      the agent by re-running the installer from your machine.
                     </li>
                     <li>
                       Add-app dialog with shapes and presets (static, Bun,
@@ -846,6 +847,7 @@ open http://127.0.0.1:7777/</code></pre>
           </div>
         </div>
         <nav class="foot__nav" aria-label="Footer">
+          <a href="./guides/">Guides</a>
           <a href="https://github.com/rifaldhiaw/Bunstation">Source</a>
           <a href="https://github.com/rifaldhiaw/Bunstation/releases"
             >Releases</a

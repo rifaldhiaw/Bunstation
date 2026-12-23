@@ -65,27 +65,24 @@ curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@<vps> b
 If SSH is not on port 22, add `-p <port>` to ssh; the installer prints the
 tunnel command with that port.
 
-Once installed, upgrade the agent from your machine with the local CLI instead
-of re-running the installer:
+To upgrade the agent, run the installer again — it is idempotent and only
+replaces the agent, so it also works when the old agent is not responding:
 
 ```sh
-./bin/bunstation upgrade --host root@<vps>
-./bin/bunstation upgrade --host root@<vps> --release v0.2.0   # pin a release
+curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh | ssh root@<vps> "BUNSTATION_RELEASE=v0.2.0 bash"   # pin a release
 ```
 
 It downloads `bunstation-linux-<arch>.aot` and `SHA256SUMS` from GitHub on
 the VPS, verifies the checksum, replaces
-`/opt/bunstation/bunstation.aot`, restarts `bunstation.service` and waits for
-`/api/v1/health` to answer. Apps, data, `/etc/bunstation/agent.env`, Bun and
-cloudflared are left as they are, and it works even when the old agent is not
-responding.
+`/opt/bunstation/bunstation.aot` and restarts `bunstation.service`. Apps,
+data, `/etc/bunstation/agent.env`, Bun and cloudflared are left as they are.
 
 The dashboard's Apps screen also shows when a newer release exists and, on a
 systemd install, offers an **Upgrade** button (confirm dialog): the agent runs
 the same download, requires and verifies `SHA256SUMS`, keeps
 `/opt/bunstation/bunstation.aot.prev` and rolls back automatically if the new
 agent fails health checks or reports the wrong version. Local dev shows the
-CLI command instead. The installer records `BUNSTATION_REPO` in
+installer command instead. The installer records `BUNSTATION_REPO` in
 `/etc/bunstation/agent.env` so forks check and download their own releases.
 
 This installs Bun 1.5.0 at `/opt/bun/versions/1.5.0/bun`, cloudflared,
@@ -96,31 +93,6 @@ This installs Bun 1.5.0 at `/opt/bun/versions/1.5.0/bun`, cloudflared,
 `systemctl restart bunstation` to change them later. Apps and the tunnel keep
 running when the agent restarts. Never expose port `7777`: the SSH tunnel is its
 authentication.
-
-## Local CLI
-
-`./bin/bunstation` opens the SSH tunnel and talks JSON to the agent over SSH:
-
-```sh
-./bin/bunstation dashboard --host root@<vps>   # tunnel + open browser
-./bin/bunstation dashboard --host root@<vps> --ssh-port 20142   # non-22 SSH port
-./bin/bunstation tunnel --host root@<vps>
-./bin/bunstation status --host root@<vps>
-./bin/bunstation apps --host root@<vps>
-./bin/bunstation deploy <app> --sha <40-hex> [--ref <ref>] [--wait] --host root@<vps>
-./bin/bunstation logs <deployment-id> --host root@<vps>
-./bin/bunstation upgrade [--release <tag>] --host root@<vps>
-./bin/bunstation drill <app> <snapshot-id> --host root@<vps>
-./bin/bunstation upload <app> <snapshot-id> --host root@<vps>
-./bin/bunstation backup --host root@<vps>
-./bin/bunstation backups --host root@<vps>
-```
-
-`BUNSTATION_HOST` replaces `--host`; `--ssh-port` adds `ssh -p` for servers
-whose SSH is not on port 22; `--local-port` moves the tunnel (default `7777`);
-`--no-open` skips the browser; `--release` pins the GitHub release for
-`upgrade` (default latest). Exit codes: `0` ok, `1` agent or SSH failure,
-`2` bad arguments.
 
 ## Development and usage
 
@@ -343,7 +315,7 @@ Snapshot upload: `BUNSTATION_S3_BUCKET`, `BUNSTATION_S3_ACCESS_KEY_ID`,
 `BUNSTATION_S3_REGION` (`auto`), `BUNSTATION_S3_PREFIX` (`bunstation`).
 
 Installer/upgrade: `BUNSTATION_RELEASE`, `BUNSTATION_BUN_VERSION` (`1.5.0`),
-`BUNSTATION_REPO` (also honored by `bunstation upgrade`). Package scripts do
+`BUNSTATION_REPO` (also honored by the installer). Package scripts do
 not shadow Bun's built-in `check`, `lint`, `fmt` or `compile`.
 
 ## Docs

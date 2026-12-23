@@ -313,9 +313,11 @@ export function AppsView({
           ) : (
             <div className="notice mt-10">
               Bunstation <span className="mono">v{update.latest}</span> is
-              available. Upgrade from your machine with{" "}
+              available. Re-run the installer from your machine:
+              <br />
               <span className="mono">
-                ./bin/bunstation upgrade --host root@&lt;vps&gt;
+                curl -fsSL https://rifaldhiaw.github.io/bunstation/install.sh |
+                ssh root@&lt;vps&gt; bash
               </span>
               .
             </div>

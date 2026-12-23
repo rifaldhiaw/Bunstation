@@ -296,7 +296,7 @@ export class UpdatesService {
       throw new HttpError(
         400,
         "UPGRADE_UNSUPPORTED",
-        "This agent is not running as the installed systemd service, so it cannot upgrade itself. Run `bunstation upgrade --host root@<vps>` from your machine.",
+        "This agent is not running as the installed systemd service, so it cannot upgrade itself. Re-run the installer from your machine over SSH.",
       );
     }
     const record = input === undefined || input === null ? {} : asRecord(input);

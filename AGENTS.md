@@ -30,8 +30,7 @@ All v1 items are built; there is no open tracker.
   `packages/shared/src/api.ts`: typed REST route map (`ManagementRoutes`,
   `DeployRoutes`, path-param types) shared by the agent router and the
   dashboard client.
-- `bin/bunstation`, `scripts/bunstation-cli.ts`: local CLI (SSH tunnel + JSON
-  over SSH). `scripts/install.sh`: VPS installer. `scripts/release.ts` (via
+- `scripts/install.sh`: VPS installer. `scripts/release.ts` (via
   `bun run release`): bumps `AGENT_VERSION` in
   `apps/agent/src/lib/version.ts`, runs the checks, commits, tags `v*` and
   pushes `main` + the tag. `scripts/vm.sh`: local Ubuntu 24.04 Lima VM harness
@@ -301,8 +300,8 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   from `<dataDir>/upgrade.sh` (root 0600) with `Bun.spawnSync` failing on a
   non-zero `systemd-run` exit, only when `/meta` says `upgradeSupported`
   (root under systemd, `INVOCATION_ID` set, with
-  `/opt/bunstation/bunstation.aot`). The script mirrors the CLI
-  `upgradeScript` but fails closed: asset + `SHA256SUMS` are required,
+  `/opt/bunstation/bunstation.aot`). The script fails closed: asset +
+  `SHA256SUMS` are required,
   checksum verified, `bunstation.aot` backed up to `.prev`, replaced with
   `install` + `mv`, restarted (a non-zero restart command still waits for
   health), wait for health with the new version, and roll back with an
@@ -311,7 +310,7 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   `agent.env` by `scripts/install.sh`. The dashboard station plate shows
   the available release, a confirm dialog (4 min wait), resumes the upgrade
   view from `upgrading` after a reload, and reloads when health reports the
-  new version; otherwise it shows the CLI command. Injection: `fetch`,
+  new version; otherwise it shows the installer command. Injection: `fetch`,
   `spawn`, `now`, `token`, `supported`, paths via `UpdatesServiceOptions`.
 - **Secrets:** `SecretBox` AES-256-GCM (`secrets.key`, 0600) encrypts Cloudflare
   API/tunnel tokens, GitHub token/secret and app env values. Deploy tokens are
