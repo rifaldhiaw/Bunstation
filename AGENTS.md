@@ -34,13 +34,17 @@ All v1 items are built; there is no open tracker.
   over SSH). `scripts/install.sh`: VPS installer. `scripts/release.ts` (via
   `bun run release`): bumps `AGENT_VERSION` in
   `apps/agent/src/lib/version.ts`, runs the checks, commits, tags `v*` and
-  pushes `main` + the tag.
+  pushes `main` + the tag. `scripts/vm.sh`: local Ubuntu 24.04 Lima VM harness
+  with `scripts/vm-smoke.sh` (local AOT as a systemd service) and
+  `scripts/vm-upgrade.sh` (real installer + dashboard upgrade).
 - `site/`: GitHub Pages landing page + installer (deployed on push to `main`).
   `index.html` links only `styles/main.css` (layered: `tokens`, `fonts`,
   `base`, `layout`, `components/` per landing section, `motion`, `utilities`;
   plain CSS `@import`, no build step). Edit the section file in
   `styles/components/` for CSS changes; `main.js` is the copy/progress/demo
-  script; fonts stay in `site/fonts/`.
+  script; fonts stay in `site/fonts/`. `site/guides/index.html` is the
+  handbook (CSS in `styles/components/guide.css`), static pages only, no build
+  step; keep it in sync with README/AGENTS when behavior changes.
 - `examples/hello/`: local demo app.
 - `dist/bunstation.aot`: generated, gitignored; do not edit.
 
@@ -53,6 +57,9 @@ bun run build                               # dist/bunstation.aot (~3.8 MB)
 bun run agent                               # agent + UI dev server (HMR)
 bun run release --dry-run                   # show the release bump/tag/push plan
 bash -n scripts/install.sh                  # installer syntax
+./scripts/vm.sh test                        # suite + build in Lima Ubuntu VM
+./scripts/vm.sh smoke                       # local AOT as a systemd service
+./scripts/vm.sh upgrade [from] [to]         # real installer + dashboard upgrade
 ```
 
 Run all before committing. Tests take ~5 s (real installs, builds and app
@@ -396,6 +403,14 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   non-Bun builds, automated agent-backup restore, automatic snapshot upload.
 
 ## Verify outside this repo
+
+`./scripts/vm.sh` runs an Ubuntu 24.04 Lima VM (`brew install lima`; needs
+network): `test` runs the full check and build on Linux, `smoke` installs the
+local AOT as `bunstation.service` and checks meta/upgradeSupported, the
+dashboard and the CORS guard, `upgrade` installs a published release with
+`scripts/install.sh` and upgrades it through `POST /system/upgrade` (same
+version tests the helper; pass consecutive tags when available). It does not
+cover Cloudflare, GitHub or S3.
 
 Local tests use fakes; verify for real before shipping: systemd VPS
 (`bunstation.service`, app/tunnel units, builder scope/user, chown,

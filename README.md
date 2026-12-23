@@ -129,10 +129,28 @@ bun install
 bun run agent   # dashboard dev server (BUNSTATION_UI_DEV=1), HMR
 bun run build   # -> dist/bunstation.aot (agent + dashboard, ~3.8 MB)
 bun run start   # bun --aot-program-file dist/bunstation.aot
-bun test        # 174 tests across 33 files
+bun test        # 185 tests across 34 files
 bun check --no-script && bun lint && bun fmt --check
 bash -n scripts/install.sh
 ```
+
+For real systemd/Linux testing locally, use the Lima VM harness
+(`brew install lima`; needs network):
+
+```sh
+./scripts/vm.sh up             # Ubuntu 24.04 VM with systemd and Bun 1.5.0
+./scripts/vm.sh test           # fmt/check/lint/test/build inside the VM
+./scripts/vm.sh smoke          # local build as bunstation.service + HTTP/CORS checks
+./scripts/vm.sh upgrade v0.2.4 v0.2.4   # real installer + dashboard upgrade
+./scripts/vm.sh shell          # interactive shell in the synced tree
+./scripts/vm.sh logs upgrade   # bunstation-upgrade journal
+./scripts/vm.sh down           # stop the VM
+```
+
+`scripts/vm.sh` syncs the working tree (without `node_modules`, `dist` or
+`.data*`) into the VM's home; `smoke` and `upgrade` run the real
+`bunstation.service` unit and loopback API, and `upgrade` waits for a new
+systemd invocation/version after `POST /system/upgrade`.
 
 Local demo without GitHub or Cloudflare:
 `BUNSTATION_SOURCE_DIR=./examples/hello bun run agent`, add app `hello` with
