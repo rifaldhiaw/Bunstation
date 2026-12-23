@@ -251,10 +251,20 @@ export function AppView({
           deployments.length === 0 &&
           (versions?.length ?? 0) === 0 ? (
             <p className="notice mt-22">
-              No deploys yet. Push to{" "}
-              <span className="mono">{app.stagingBranch}</span> (or deploy
-              above) and Bunstation builds it on staging. When it looks right,
-              promote that release here.
+              {app.deployMode === "ci" ? (
+                <>
+                  No deploys yet. Start one from CI with a deploy token, or
+                  deploy above, and Bunstation builds it on staging. When it
+                  looks right, promote that release here.
+                </>
+              ) : (
+                <>
+                  No deploys yet. Push to{" "}
+                  <span className="mono">{app.stagingBranch}</span> (or deploy
+                  above) and Bunstation builds it on staging. When it looks
+                  right, promote that release here.
+                </>
+              )}
             </p>
           ) : null}
           <section
@@ -267,7 +277,9 @@ export function AppView({
                   Environments
                 </h2>
                 <p className="section-note">
-                  Staging is your preview: push to main and it builds there.
+                  {app.deployMode === "ci"
+                    ? "Staging is your preview: your CI calls the deploy API with a deploy token and it builds there."
+                    : "Staging is your preview: push to main and it builds there."}{" "}
                   Production is public, and only moves when you promote a
                   release that is live on staging.
                 </p>

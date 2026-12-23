@@ -160,3 +160,225 @@ export function OpenIcon(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+export function StaticIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.6" />
+      <path d="M2.2 6h11.6" />
+      <path d="M5 9.4h4.2" />
+    </svg>
+  );
+}
+
+export function ServerIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.6" />
+      <path d="m5 6.6 2 1.7-2 1.7" />
+      <path d="M8.6 10.2h2.6" />
+    </svg>
+  );
+}
+
+export function NitroIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M9 2.4 4.4 8.6h3.2l-1 4.9 4.7-6.4H8l1-4.7Z" />
+    </svg>
+  );
+}
+
+export function DetectIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M6.6 2.4 7.5 4.9l2.5.9-2.5.9-.9 2.5-.9-2.5-2.5-.9 2.5-.9.9-2.5Z" />
+      <path d="m11.8 8.6.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6.6-1.6Z" />
+    </svg>
+  );
+}
+
+export function PushIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M8 10.6V3" />
+      <path d="m5.2 5.6 2.8-2.8 2.8 2.8" />
+      <path d="M2.8 12.6h10.4" />
+    </svg>
+  );
+}
+
+export function CiIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M8 2.2 13 5.1v5.8L8 13.8 3 10.9V5.1L8 2.2Z" />
+      <path d="m6.9 6 3.1 2-3.1 2V6Z" />
+    </svg>
+  );
+}
+
+export function SourceIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="m5.6 5.4-2.8 2.6 2.8 2.6" />
+      <path d="m10.4 5.4 2.8 2.6-2.8 2.6" />
+      <path d="M8.9 3.6 7.1 12.4" />
+    </svg>
+  );
+}
+
+export function BundleIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M8 2.2 13.4 5v6L8 13.8 2.6 11V5L8 2.2Z" />
+      <path d="M2.6 5 8 7.8 13.4 5" />
+      <path d="M8 7.8v6" />
+    </svg>
+  );
+}
+
+export function ChipIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <rect x="4.6" y="4.6" width="6.8" height="6.8" rx="1.2" />
+      <path d="M6.8 2.4v2.2M9.2 2.4v2.2M6.8 11.4v2.2M9.2 11.4v2.2" />
+      <path d="M2.4 6.8h2.2M2.4 9.2h2.2M11.4 6.8h2.2M11.4 9.2h2.2" />
+    </svg>
+  );
+}
+
+export type ChoiceGlyphName =
+  | "static"
+  | "bun"
+  | "nitro"
+  | "detect"
+  | "push"
+  | "ci"
+  | "source"
+  | "bundle"
+  | "aot";
+
+export function ChoiceGlyph({
+  name,
+  ...props
+}: { name: ChoiceGlyphName } & SVGProps<SVGSVGElement>) {
+  switch (name) {
+    case "static":
+      return <StaticIcon {...props} />;
+    case "bun":
+      return <ServerIcon {...props} />;
+    case "nitro":
+      return <NitroIcon {...props} />;
+    case "detect":
+      return <DetectIcon {...props} />;
+    case "push":
+      return <PushIcon {...props} />;
+    case "ci":
+      return <CiIcon {...props} />;
+    case "source":
+      return <SourceIcon {...props} />;
+    case "bundle":
+      return <BundleIcon {...props} />;
+    case "aot":
+      return <ChipIcon {...props} />;
+  }
+}

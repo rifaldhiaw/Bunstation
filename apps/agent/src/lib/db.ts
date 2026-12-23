@@ -13,6 +13,7 @@ const SCHEMA: string[] = [
     health_path TEXT NOT NULL,
     staging_branch TEXT NOT NULL,
     artifact_mode TEXT NOT NULL DEFAULT 'source',
+    deploy_mode TEXT NOT NULL DEFAULT 'push',
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS releases (
@@ -168,6 +169,7 @@ export function openDatabase(path: string): Database {
   dropLegacyAppColumns(db);
   ensureColumn(db, "apps", "output_directory", "TEXT");
   ensureColumn(db, "apps", "artifact_mode", "TEXT NOT NULL DEFAULT 'source'");
+  ensureColumn(db, "apps", "deploy_mode", "TEXT NOT NULL DEFAULT 'push'");
   ensureColumn(
     db,
     "environments",

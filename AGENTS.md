@@ -97,6 +97,17 @@ EXISTS` in `SCHEMA`. New columns: `ensureColumn(db, table, column,
 definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   Changing a CHECK constraint needs an explicit migration (see
   `migrateSnapshotReasons`). Multi-row updates use `db.transaction`.
+- **Deploy mode:** `App.deployMode` (`push` default, `ci`; column
+  `apps.deploy_mode` added with `ensureColumn`, validated in `AppService`,
+  `INVALID_DEPLOY_MODE`) decides what queues staging deploys. `push` apps get a
+  GitHub push webhook (see GitHub below); `ci` apps get no webhook (any remote
+  hook at the deploy URL is removed on sync, `POST /github` skips them) and
+  deploy from CI with a deploy token. Production still moves only on promote.
+  The dashboard add-app dialog asks for the mode on step 1 after the repo URL
+  and name (defaulting to `push`; the hint notes when push has to wait for
+  GitHub or `hooks.<zone>`) and, for `ci`, creates a token right after the
+  app and reveals it once. `PUT /apps/:appId` re-syncs webhooks when the
+  mode changes.
 - **Apps and ports:** each app gets `staging` and `production` environments;
   loopback ports `20000–29999` (configurable; span < 10000, `portEnd <= 45535`).
   Blue port = port + 10000, green = port + 20000. `apps.delete` cascades rows
@@ -236,11 +247,11 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
   `409 DNS_RECORD_CONFLICT` and leaves the old hostname serving. Cloudflare/
   GitHub tokens are encrypted with `SecretBox`; cloudflared runs locally or via
   `SystemdCloudflared`.
-- **GitHub:** encrypted token; one webhook per app at
+- **GitHub:** encrypted token; one webhook per app with `deployMode: "push"` at
   `https://hooks.<zone>/github` via API (adopt existing, update on sync/zone
-  change, delete on app delete/disconnect). `POST /github` verifies HMAC-SHA-256
-  with the stored secret or `BUNSTATION_WEBHOOK_SECRET` and queues staging for
-  `main`/stagingBranch.
+  change, delete on app delete/disconnect/switch to `ci`). `POST /github`
+  verifies HMAC-SHA-256 with the stored secret or `BUNSTATION_WEBHOOK_SECRET`
+  and queues staging for `main`/stagingBranch on `push` apps only.
 - **Runtimes:** installed under `BUNSTATION_BUN_VERSIONS_DIR`
   (`/opt/bun/versions/<ver>/bun` on systemd). Install downloads
   `bun-<os>-<arch>.zip` + `SHASUMS256.txt`, verifies SHA-256, extracts with
@@ -354,9 +365,10 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   in `apps/ui/src/lib/api.ts`. Use existing views/classes (`loading-note`,
   `empty-note`, `ErrorBanner`, `form-error`, `env-saved`); add station views
   in `apps/ui/src/App.tsx`/`apps/ui/src/components/TopBar.tsx`.
-  `lib/app-form.ts` holds the app draft, shape and artifact choices,
-  validation, API error mapping and plan summary shared by
-  `setup/NewAppDialog.tsx` (a two-step dialog: name/repo, then app type)
+  `lib/app-form.ts` holds the app draft, shape, artifact and deploy-mode
+  choices, validation, API error mapping and plan summary shared by
+  `setup/NewAppDialog.tsx` (a two-step dialog: name/repo/deploy trigger,
+  then app type; a CI app ends on a token step)
   and `sections/AppSettingsSection.tsx`; `components/AppFormFields.tsx`,
   `Choice.tsx` and `Disclosure.tsx` render them. Follow
   `apps/ui/DESIGN.md` (paper/ink/tangerine, one bold env pair, quiet tables;

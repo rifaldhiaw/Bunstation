@@ -1,8 +1,11 @@
+import { ChoiceGlyph, type ChoiceGlyphName } from "./icons.tsx";
+
 interface ChoiceBase<T extends string> {
   value: T;
   title: string;
   note?: string;
   badge?: string;
+  glyph?: ChoiceGlyphName;
 }
 
 interface ChoiceCardsProps<T extends string> {
@@ -40,15 +43,22 @@ export function ChoiceCards<T extends string>({
               checked={option.value === value}
               onChange={() => onChange(option.value)}
             />
-            <span className="choice__head">
-              <span className="choice__title">{option.title}</span>
-              {option.badge !== undefined ? (
-                <span className="choice__badge">{option.badge}</span>
+            {option.glyph !== undefined ? (
+              <span className="choice__glyph" aria-hidden="true">
+                <ChoiceGlyph name={option.glyph} />
+              </span>
+            ) : null}
+            <span className="choice__body">
+              <span className="choice__head">
+                <span className="choice__title">{option.title}</span>
+                {option.badge !== undefined ? (
+                  <span className="choice__badge">{option.badge}</span>
+                ) : null}
+              </span>
+              {option.note !== undefined ? (
+                <span className="choice__note">{option.note}</span>
               ) : null}
             </span>
-            {option.note !== undefined ? (
-              <span className="choice__note">{option.note}</span>
-            ) : null}
           </label>
         ))}
       </div>
@@ -94,6 +104,9 @@ export function ChoicePills<T extends string>({
               checked={option.value === value}
               onChange={() => onChange(option.value)}
             />
+            {option.glyph !== undefined ? (
+              <ChoiceGlyph name={option.glyph} />
+            ) : null}
             <span>{option.title}</span>
             {option.badge !== undefined ? (
               <span className="choice__badge">{option.badge}</span>

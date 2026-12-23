@@ -1,7 +1,8 @@
 # Bunstation
 
-Push-to-deploy for Bun 1.5 apps on one small VPS: push `main` → staging,
-promote staging → production in the dashboard. Many apps per VPS, one shared Bun
+Push-to-deploy or CI deploys for Bun 1.5 apps on one small VPS: push `main`
+(or call the deploy API from CI) → staging, promote staging → production in the
+dashboard. Choose the trigger per app. Many apps per VPS, one shared Bun
 runtime, no Docker, SQLite by default.
 
 ## What it does
@@ -26,8 +27,10 @@ runtime, no Docker, SQLite by default.
 - **Cloudflare Tunnel & GitHub:** API mode manages one zone (generated
   hostnames, `hooks.<zone>`, custom domains in any zone of the account); token
   mode stores only a tunnel token. A GitHub token creates/adopts/removes one push
-  webhook per app. The deploy API and webhook listen on `127.0.0.1:7778`; only
-  `hooks.<zone>` is public (`/github`, `/api/v1/deploy*`).
+  webhook per app set to deploy on push (`deployMode: "push"`, the default);
+  apps set to `"ci"` get no webhook and deploy with a deploy token instead. The
+  deploy API and webhook listen on `127.0.0.1:7778`; only `hooks.<zone>` is
+  public (`/github`, `/api/v1/deploy*`).
 - **Supervision & security:** apps run as unprivileged `app-<name>` systemd
   units with sandboxing; on systemd VPS builds run as a separate `builder` user
   in a capped scope. Tokens and env values are encrypted at rest

@@ -3,6 +3,7 @@ import { ChoicePills } from "./Choice.tsx";
 import { Disclosure } from "./Disclosure.tsx";
 import {
   ARTIFACT_CHOICE_LIST,
+  DEPLOY_MODE_CHOICE_LIST,
   advancedSummary,
   fieldHint,
   fieldLabel,
@@ -57,15 +58,6 @@ export function AppFormFields({
     <div className="flex flex-col gap-14">
       {showIdentity ? (
         <div className="grid grid-cols-2 gap-14 lt-640:grid-cols-1">
-          <FieldInput
-            idPrefix={idPrefix}
-            field="name"
-            shape={shape}
-            value={draft.name}
-            error={errors.name}
-            onChange={onChange}
-            disabled={disabled}
-          />
           <div className="flex flex-col gap-6">
             <FieldInput
               idPrefix={idPrefix}
@@ -82,6 +74,16 @@ export function AppFormFields({
               </span>
             ) : null}
           </div>
+          <FieldInput
+            idPrefix={idPrefix}
+            field="name"
+            shape={shape}
+            value={draft.name}
+            error={errors.name}
+            onChange={onChange}
+            disabled={disabled}
+            deployMode={draft.deployMode}
+          />
         </div>
       ) : null}
 
@@ -99,6 +101,7 @@ export function AppFormFields({
                   error={errors[field]}
                   onChange={onChange}
                   disabled={disabled}
+                  deployMode={draft.deployMode}
                 />
               ))}
             </div>
@@ -151,6 +154,7 @@ export function AppFormFields({
                     error={errors[field]}
                     onChange={onChange}
                     disabled={disabled}
+                    deployMode={draft.deployMode}
                   />
                 ))}
               </div>
@@ -164,6 +168,35 @@ export function AppFormFields({
   );
 }
 
+export function DeployModeField({
+  idPrefix,
+  value,
+  onChange,
+  disabled = false,
+  hint,
+}: {
+  idPrefix: string;
+  value: AppFormDraft["deployMode"];
+  onChange: <K extends keyof AppFormDraft>(
+    field: K,
+    value: AppFormDraft[K],
+  ) => void;
+  disabled?: boolean;
+  hint?: string;
+}) {
+  return (
+    <ChoicePills
+      legend={fieldLabel("deployMode")}
+      name={`${idPrefix}-deployMode`}
+      value={value}
+      options={DEPLOY_MODE_CHOICE_LIST}
+      onChange={(mode) => onChange("deployMode", mode)}
+      hint={hint}
+      disabled={disabled}
+    />
+  );
+}
+
 function FieldInput({
   idPrefix,
   field,
@@ -172,6 +205,7 @@ function FieldInput({
   error,
   onChange,
   disabled,
+  deployMode = "push",
 }: {
   idPrefix: string;
   field: AppField;
@@ -183,6 +217,7 @@ function FieldInput({
     value: AppFormDraft[K],
   ) => void;
   disabled: boolean;
+  deployMode?: AppFormDraft["deployMode"];
 }) {
   const id = `${idPrefix}-${field}`;
   const errorId = `${id}-error`;
@@ -209,7 +244,9 @@ function FieldInput({
           {error}
         </span>
       ) : (
-        <span className="field__hint">{fieldHint(field, shape)}</span>
+        <span className="field__hint">
+          {fieldHint(field, shape, deployMode)}
+        </span>
       )}
     </label>
   );
@@ -233,6 +270,8 @@ function placeholderFor(field: AppField): string {
       return "main";
     case "artifactMode":
       return "";
+    case "deployMode":
+      return "";
   }
 }
 
@@ -245,9 +284,7 @@ export function focusAppField(
   window.requestAnimationFrame(() => {
     const element =
       document.getElementById(`${idPrefix}-${first}`) ??
-      document.querySelector<HTMLElement>(
-        `input[name="${idPrefix}-artifactMode"]`,
-      );
+      document.querySelector<HTMLElement>(`input[name="${idPrefix}-${first}"]`);
     if (element instanceof HTMLElement) element.focus();
   });
 }

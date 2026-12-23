@@ -98,9 +98,14 @@ export function buildManagementApi(
     "GET /apps/:appId": ({ params }) => ({
       app: core.apps.get(params.appId),
     }),
-    "PUT /apps/:appId": ({ params, input }) => ({
-      app: core.apps.update(params.appId, input),
-    }),
+    "PUT /apps/:appId": async ({ params, input }) => {
+      const before = core.apps.get(params.appId);
+      const app = core.apps.update(params.appId, input);
+      if (app.deployMode !== before.deployMode) {
+        await core.github.trySync();
+      }
+      return { app };
+    },
     "DELETE /apps/:appId": {
       status: 204,
       handler: async ({ params }) => {

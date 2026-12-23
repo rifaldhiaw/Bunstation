@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { ApiError } from "../../ui/src/lib/api.ts";
 import {
   APP_FORM_DEFAULTS,
+  ARTIFACT_CHOICES,
+  DEPLOY_MODE_CHOICE_LIST,
   SHAPE_CHOICES,
   advancedSummary,
   appFormError,
@@ -157,6 +159,7 @@ describe("app form", () => {
       healthPath: "/",
       stagingBranch: "main",
       artifactMode: "source",
+      deployMode: "push",
     });
 
     expect(
@@ -165,6 +168,9 @@ describe("app form", () => {
         "bun",
       ),
     ).toMatchObject({ entry: "src/index.ts", artifactMode: "bundle" });
+    expect(
+      buildCreateInput({ ...base, deployMode: "ci" }, "detect"),
+    ).toMatchObject({ deployMode: "ci" });
     expect(
       buildCreateInput(
         { ...base, entry: "src/index.ts", outputDirectory: "dist" },
@@ -187,7 +193,11 @@ describe("app form", () => {
       healthPath: "/",
       stagingBranch: "main",
       artifactMode: "source",
+      deployMode: "push",
     });
+    expect(
+      buildUpdateInput({ ...base, deployMode: "ci" }, "static"),
+    ).toMatchObject({ deployMode: "ci" });
 
     const draft = draftFromApp({
       id: "app-1",
@@ -199,12 +209,14 @@ describe("app form", () => {
       healthPath: "/health",
       stagingBranch: "main",
       artifactMode: "aot",
+      deployMode: "push",
       createdAt: "2026-01-01T00:00:00.000Z",
     });
     expect(draft).toMatchObject({
       name: "notes",
       outputDirectory: "dist",
       artifactMode: "aot",
+      deployMode: "push",
     });
   });
 
@@ -247,6 +259,23 @@ describe("app form", () => {
     expect(fieldHint("artifactMode", "bun")).toContain(
       "Static sites ignore it",
     );
+    expect(fieldHint("stagingBranch", "bun")).toContain("GitHub pushes");
+    expect(fieldHint("stagingBranch", "bun", "ci")).toContain("Deploy tokens");
+    expect(DEPLOY_MODE_CHOICE_LIST.map((choice) => choice.title)).toEqual([
+      "On push",
+      "From CI",
+    ]);
+    expect(SHAPE_CHOICES.map((choice) => choice.glyph)).toEqual([
+      "static",
+      "bun",
+      "nitro",
+      "detect",
+    ]);
+    expect(DEPLOY_MODE_CHOICE_LIST.map((choice) => choice.glyph)).toEqual([
+      "push",
+      "ci",
+    ]);
+    expect(ARTIFACT_CHOICES.source.glyph).toBe("source");
   });
 
   test("maps API errors back to their field", () => {
@@ -260,6 +289,9 @@ describe("app form", () => {
     expect(
       appFormError(new ApiError("mode", 400, "INVALID_ARTIFACT_MODE")),
     ).toEqual({ field: "artifactMode", message: "mode" });
+    expect(
+      appFormError(new ApiError("deploys", 400, "INVALID_DEPLOY_MODE")),
+    ).toEqual({ field: "deployMode", message: "deploys" });
     expect(appFormError(new ApiError("other", 500, "INTERNAL_ERROR"))).toEqual({
       field: null,
       message: "other",

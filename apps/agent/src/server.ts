@@ -440,6 +440,7 @@ async function handleGitHubWebhook(
   const queued: Array<{ app: string; deploymentId: string }> = [];
   for (const app of core.apps.list()) {
     if (app.repoUrl !== repoUrl) continue;
+    if (app.deployMode !== "push") continue;
     if (ref !== `refs/heads/${app.stagingBranch}`) continue;
     const deployment = core.queue.enqueue({
       appId: app.id,

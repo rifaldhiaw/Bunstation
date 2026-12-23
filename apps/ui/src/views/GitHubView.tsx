@@ -56,8 +56,8 @@ export function GitHubView({
         <header className="view-head">
           <h1 className="page-title">GitHub</h1>
           <p className="view-sub">
-            BunStation creates a push webhook for each app's repository and
-            removes it when the app is deleted.
+            BunStation creates a push webhook for each app set to deploy on push
+            and removes it when the app is deleted or switched to CI.
           </p>
         </header>
 
@@ -72,8 +72,9 @@ export function GitHubView({
         ) : null}
 
         <p className="body-note mt-14">
-          Connecting GitHub creates webhooks for every app already on the
-          station, and each app you add later gets one automatically.
+          Connecting GitHub creates webhooks for apps set to deploy on push, and
+          each push app you add later gets one automatically. Apps set to deploy
+          from CI use deploy tokens instead.
         </p>
       </div>
     );
@@ -85,7 +86,7 @@ export function GitHubView({
         <h1 className="page-title">GitHub</h1>
         <p className="view-sub">
           Push webhooks for <span className="mono">{status.login}</span>'s app
-          repositories, kept in sync by BunStation.
+          repositories set to deploy on push, kept in sync by BunStation.
         </p>
       </header>
 
@@ -158,15 +159,15 @@ export function GitHubView({
           <div>
             <h2 className="section-title">Webhooks</h2>
             <p className="section-note">
-              One push webhook per app repository, pointing at the deploy API
-              hostname and signed with the station's webhook secret.
+              One push webhook per app set to deploy on push, pointing at the
+              deploy API hostname and signed with the station's webhook secret.
             </p>
           </div>
         </div>
 
         {status.webhooks.length === 0 ? (
           <p className="empty-note">
-            No webhooks yet. Add an app to create its GitHub webhook
+            No webhooks yet. Apps set to deploy on push get a GitHub webhook
             automatically.
           </p>
         ) : (

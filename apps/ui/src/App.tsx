@@ -208,6 +208,7 @@ export function App() {
         open={newAppOpen}
         takenNames={new Set((apps ?? []).map((app) => app.name))}
         zoneName={cloudflare?.connected === true ? cloudflare.zoneName : null}
+        pushReady={github?.connected === true && github.webhookUrl !== null}
         onClose={() => setNewAppOpen(false)}
         onCreated={handleCreated}
       />

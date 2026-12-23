@@ -100,17 +100,20 @@ routes under the app's hash. Error banners stay above the active panel.
 
 Dialogs are native `<dialog>` elements with a blurred backdrop and one
 scroll region: the dialog clips its overflow and the body scrolls. The
-**Add an app** dialog is wide (`860px`) and two steps: name and repo
-first, then **App type** cards (Static site, Bun server, Nitro, Detect it)
-with only that shape's fields, its presets, and an **Artifact** pill
-(Source recommended, Bundle, AOT experimental) for Bun servers and Nitro.
-Root, entry, build output, health path and staging branch sit in one
-**Advanced settings** disclosure with a defaults summary line, and a quiet
-notice under the fields says what will happen next — the same plan
-summary the agent follows. Errors show under their field and the first
-invalid field is focused. App settings reuses the same shape cards,
-fields, disclosure and notice, so editing looks like adding. Confirm
-dialogs (promote, delete, disconnect) stay `560px`.
+**Add an app** dialog is wide (`860px`) and two steps in name, then
+build order: name, repo (the repo deploys build from, push or CI) and
+**Deploys** pills (On push, From CI) with icons and one hint line first,
+then **App type** cards (Static site, Bun server, Nitro, Detect it) with an
+icon tile each and only that shape's fields, its presets, and an
+**Artifact** pill (Source recommended, Bundle, AOT experimental) with
+icons for Bun servers and Nitro. A CI app ends on a third step that
+reveals its deploy token once with a copy-ready curl. Root, entry, build output, health path
+and staging branch sit in one **Advanced settings** disclosure with a
+defaults summary line, and a quiet notice under the fields says what will
+happen next — the same plan summary the agent follows. Errors show under
+their field and the first invalid field is focused. App settings reuses the
+same pills, shape cards, fields, disclosure and notice, so editing looks
+like adding. Confirm dialogs (promote, delete, disconnect) stay `560px`.
 
 ## Tokens
 

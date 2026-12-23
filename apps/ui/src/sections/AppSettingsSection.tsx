@@ -4,9 +4,14 @@ import type { AppWithEnvironments } from "@bunstation/shared";
 import { api } from "../lib/api.ts";
 import { Dialog } from "../components/Dialog.tsx";
 import { ChoiceCards } from "../components/Choice.tsx";
-import { AppFormFields, focusAppField } from "../components/AppFormFields.tsx";
+import {
+  AppFormFields,
+  DeployModeField,
+  focusAppField,
+} from "../components/AppFormFields.tsx";
 import {
   ARTIFACT_CHOICES,
+  DEPLOY_MODE_CHOICES,
   SHAPE_CHOICES,
   appFormError,
   buildUpdateInput,
@@ -125,7 +130,11 @@ export function AppSettingsSection({
           Edit settings
         </button>
       </div>
-      <dl className="facts grid-cols-6 gap-16 card p-16 px-20 pb-18 lt-1020:grid-cols-2 lt-520:grid-cols-1 lt-520:gap-12">
+      <dl className="facts grid-cols-7 gap-16 card p-16 px-20 pb-18 lt-1020:grid-cols-2 lt-520:grid-cols-1 lt-520:gap-12">
+        <SpecItem
+          label="Deploys"
+          value={DEPLOY_MODE_CHOICES[app.deployMode].title}
+        />
         <SpecItem
           label="Root"
           value={app.rootDirectory ?? "Repository root"}
@@ -177,6 +186,12 @@ export function AppSettingsSection({
           </header>
 
           <div className="dialog-body">
+            <DeployModeField
+              idPrefix={ID_PREFIX}
+              value={draft.deployMode}
+              onChange={update}
+              disabled={busy}
+            />
             <ChoiceCards
               legend="App type"
               name={`${ID_PREFIX}-shape`}

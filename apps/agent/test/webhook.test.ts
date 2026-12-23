@@ -19,6 +19,12 @@ beforeAll(async () => {
     repoUrl: "https://github.com/acme/hello",
     stagingBranch: "main",
   });
+  core.apps.create({
+    name: "worker",
+    repoUrl: "https://github.com/acme/worker",
+    stagingBranch: "main",
+    deployMode: "ci",
+  });
 });
 
 afterAll(async () => {
@@ -78,6 +84,9 @@ describe("GitHub push webhook", () => {
     expect(response.status).toBe(202);
     expect(response.body.queued).toHaveLength(1);
     expect(response.body.queued[0]?.app).toBe("hello");
+    expect(response.body.queued.some((item) => item.app === "worker")).toBe(
+      false,
+    );
     const deploymentId = response.body.queued[0]!.deploymentId;
     const deployment: Deployment | null =
       core.queue.getDeployment(deploymentId);
@@ -96,6 +105,7 @@ describe("GitHub push webhook", () => {
       pushPayload("refs/heads/feature", SHA_A),
       pushPayload("refs/tags/v1.0.0", SHA_A),
       pushPayload("refs/heads/main", SHA_A, "other/repo"),
+      pushPayload("refs/heads/main", SHA_A, "acme/worker"),
     ]) {
       const response = await sendWebhook(body);
       expect(response.status).toBe(202);

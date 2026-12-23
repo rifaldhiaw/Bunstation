@@ -22,10 +22,10 @@
 .choice {
   position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 10px;
   min-width: 0;
-  padding: 12px 14px;
+  padding: 11px 12px;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-md);
   background: var(--white);
@@ -57,6 +57,36 @@
 .choice-pill:has(.choice__input:focus-visible) {
   outline: 2px solid var(--signal);
   outline-offset: 1px;
+}
+
+.choice__glyph {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink-2);
+  transition:
+    border-color 130ms ease,
+    background-color 130ms ease,
+    color 130ms ease;
+}
+
+.choice[data-selected="true"] .choice__glyph {
+  border-color: rgba(255, 90, 42, 0.35);
+  background: var(--white);
+  color: var(--signal-deep);
+}
+
+.choice__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
 }
 
 .choice__head {
@@ -94,6 +124,17 @@
   color: var(--ink-2);
   font-size: 12px;
   line-height: 1.45;
+}
+
+.choice-pill svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  opacity: 0.75;
+}
+
+.choice-pill[data-selected="true"] svg {
+  opacity: 1;
 }
 
 .choice-pills__row {

@@ -34,6 +34,7 @@ describe("AppService", () => {
       repoUrl: "https://github.com/acme/api",
       rootDirectory: "apps/api",
       artifactMode: "source",
+      deployMode: "push",
       entry: null,
       outputDirectory: null,
       healthPath: "/",
@@ -65,7 +66,13 @@ describe("AppService", () => {
       outputDirectory: "dist",
       healthPath: "/health",
     });
-    const tight = new AppService(db, { portStart: 20000, portEnd: 20004 });
+    const fromCi = apps.create({
+      ...baseInput,
+      name: "worker",
+      deployMode: "ci",
+    });
+    expect(fromCi.deployMode).toBe("ci");
+    const tight = new AppService(db, { portStart: 20000, portEnd: 20005 });
     expectHttpError(
       () => tight.create({ ...baseInput, name: "three" }),
       503,
@@ -81,6 +88,7 @@ describe("AppService", () => {
       healthPath: "/health",
       stagingBranch: "develop",
       artifactMode: "bundle",
+      deployMode: "ci",
     });
     expect(updated).toMatchObject({
       outputDirectory: "build/client",
@@ -89,11 +97,14 @@ describe("AppService", () => {
       healthPath: "/health",
       stagingBranch: "develop",
       artifactMode: "bundle",
+      deployMode: "ci",
     });
     const partial = apps.update(app.id, { rootDirectory: null });
     expect(partial.rootDirectory).toBeNull();
     expect(partial.outputDirectory).toBe("build/client");
     expect(partial.artifactMode).toBe("bundle");
+    expect(partial.deployMode).toBe("ci");
+    expect(apps.update(app.id, { deployMode: "push" }).deployMode).toBe("push");
     expectHttpError(() => apps.update("missing", {}), 404, "APP_NOT_FOUND");
     expectHttpError(
       () => apps.update(app.id, { outputDirectory: "/dist" }),
@@ -110,6 +121,11 @@ describe("AppService", () => {
       400,
       "INVALID_ARTIFACT_MODE",
     );
+    expectHttpError(
+      () => apps.update(app.id, { deployMode: "manual" }),
+      400,
+      "INVALID_DEPLOY_MODE",
+    );
 
     const invalid: Array<[Record<string, string>, number, string]> = [
       [{ name: "API" }, 400, "INVALID_APP_NAME"],
@@ -121,6 +137,7 @@ describe("AppService", () => {
       [{ outputDirectory: "dist/../api" }, 400, "INVALID_OUTPUT_DIRECTORY"],
       [{ healthPath: "health" }, 400, "INVALID_HEALTH_PATH"],
       [{ artifactMode: "native" }, 400, "INVALID_ARTIFACT_MODE"],
+      [{ deployMode: "manual" }, 400, "INVALID_DEPLOY_MODE"],
     ];
     for (const [input, status, code] of invalid) {
       expectHttpError(
@@ -190,10 +207,12 @@ describe("AppService", () => {
         expect(columns).not.toContain("tag_pattern");
         expect(columns).toContain("output_directory");
         expect(columns).toContain("artifact_mode");
+        expect(columns).toContain("deploy_mode");
         const migratedApps = new AppService(migrated);
         expect(migratedApps.list().map((app) => app.name)).toEqual(["old"]);
         expect(migratedApps.findById("old-app")?.outputDirectory).toBeNull();
         expect(migratedApps.findById("old-app")?.artifactMode).toBe("source");
+        expect(migratedApps.findById("old-app")?.deployMode).toBe("push");
         expect(migratedApps.create(baseInput).name).toBe("api");
       } finally {
         migrated.close();

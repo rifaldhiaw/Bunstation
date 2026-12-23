@@ -1,11 +1,14 @@
 import {
   ARTIFACT_MODES,
+  DEPLOY_MODES,
   parseGitHubRepoUrl,
   type App,
   type ArtifactMode,
   type CreateAppInput,
+  type DeployMode,
   type UpdateAppInput,
 } from "@bunstation/shared";
+import type { ChoiceGlyphName } from "../components/icons.tsx";
 import { ApiError } from "./api.ts";
 import { errorMessage } from "./format.ts";
 
@@ -18,7 +21,8 @@ export type PathField =
   | "healthPath"
   | "stagingBranch";
 
-export type AppField = "name" | "repoUrl" | "artifactMode" | PathField;
+export type AppField =
+  "name" | "repoUrl" | "artifactMode" | "deployMode" | PathField;
 
 export type ShapeField = PathField | "artifactMode";
 
@@ -31,6 +35,7 @@ export interface AppFormDraft {
   healthPath: string;
   stagingBranch: string;
   artifactMode: ArtifactMode;
+  deployMode: DeployMode;
 }
 
 export const APP_FORM_DEFAULTS: AppFormDraft = {
@@ -42,6 +47,7 @@ export const APP_FORM_DEFAULTS: AppFormDraft = {
   healthPath: "/",
   stagingBranch: "main",
   artifactMode: "source",
+  deployMode: "push",
 };
 
 const APP_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
@@ -52,30 +58,35 @@ export interface ShapeChoice {
   title: string;
   note: string;
   badge?: string;
+  glyph: ChoiceGlyphName;
 }
 
 export const SHAPE_CHOICES: readonly ShapeChoice[] = [
   {
     value: "static",
     title: "Static site",
-    note: "Vite, React Router or any built folder. The agent serves it with an index.html fallback — no process to start.",
+    note: "A built folder (Vite, React Router) served with an index.html fallback.",
     badge: "No process",
+    glyph: "static",
   },
   {
     value: "bun",
     title: "Bun server",
-    note: "Bun.serve or any Bun entry, run with the shared Bun runtime.",
+    note: "Bun.serve, Hono, Elysia or any Bun entry.",
     badge: "Shared runtime",
+    glyph: "bun",
   },
   {
     value: "nitro",
     title: "Nitro",
-    note: "A Nitro build; .output/server/index.mjs is detected and run.",
+    note: "A Nitro build; .output/server/index.mjs is run.",
+    glyph: "nitro",
   },
   {
     value: "detect",
     title: "Detect it",
-    note: "Detect after bun run build: a Nitro .output, an output folder or a Bun entry.",
+    note: "Detect after build: Nitro, an output folder or a Bun entry.",
+    glyph: "detect",
   },
 ];
 
@@ -84,6 +95,7 @@ export interface ArtifactChoice {
   title: string;
   note: string;
   badge?: string;
+  glyph: ChoiceGlyphName;
 }
 
 export const ARTIFACT_CHOICES: Record<ArtifactMode, ArtifactChoice> = {
@@ -92,22 +104,51 @@ export const ARTIFACT_CHOICES: Record<ArtifactMode, ArtifactChoice> = {
     title: "Source",
     note: "Runs your built tree with the shared Bun. Native modules and files beside the code work.",
     badge: "Recommended",
+    glyph: "source",
   },
   bundle: {
     value: "bundle",
     title: "Bundle",
     note: "Builds one minified app.js; needs a build that survives bundling.",
+    glyph: "bundle",
   },
   aot: {
     value: "aot",
     title: "AOT",
     note: "Compiles a program file at build time; some packages need Source.",
     badge: "Experimental",
+    glyph: "aot",
   },
 };
 
 export const ARTIFACT_CHOICE_LIST: readonly ArtifactChoice[] =
   ARTIFACT_MODES.map((mode) => ARTIFACT_CHOICES[mode]);
+
+export interface DeployModeChoice {
+  value: DeployMode;
+  title: string;
+  note: string;
+  badge?: string;
+  glyph: ChoiceGlyphName;
+}
+
+export const DEPLOY_MODE_CHOICES: Record<DeployMode, DeployModeChoice> = {
+  push: {
+    value: "push",
+    title: "On push",
+    note: "A GitHub webhook queues a staging deploy when you push to the staging branch. Needs GitHub connected and a Cloudflare zone.",
+    glyph: "push",
+  },
+  ci: {
+    value: "ci",
+    title: "From CI",
+    note: "No webhook. Your CI calls the deploy API with a deploy token when it is ready. Needs neither GitHub nor a zone.",
+    glyph: "ci",
+  },
+};
+
+export const DEPLOY_MODE_CHOICE_LIST: readonly DeployModeChoice[] =
+  DEPLOY_MODES.map((mode) => DEPLOY_MODE_CHOICES[mode]);
 
 export interface FieldPreset {
   label: string;
@@ -196,6 +237,7 @@ export function draftFromApp(app: App): AppFormDraft {
     healthPath: app.healthPath,
     stagingBranch: app.stagingBranch,
     artifactMode: app.artifactMode,
+    deployMode: app.deployMode,
   };
 }
 
@@ -237,15 +279,21 @@ export function fieldLabel(field: AppField): string {
       return "Staging branch";
     case "artifactMode":
       return "Artifact";
+    case "deployMode":
+      return "Deploys";
   }
 }
 
-export function fieldHint(field: AppField, shape: AppShape): string {
+export function fieldHint(
+  field: AppField,
+  shape: AppShape,
+  deployMode: DeployMode = "push",
+): string {
   switch (field) {
     case "name":
       return "Lowercase letters, digits and dashes. Used for folders and process names.";
     case "repoUrl":
-      return "Public repos work without a token. Connect GitHub for private repos and webhooks.";
+      return "Deploys build from this repo, for push and CI alike. Public repos work without a token; connect GitHub for private repos.";
     case "rootDirectory":
       return "Optional folder inside the repo to build from.";
     case "entry":
@@ -257,9 +305,13 @@ export function fieldHint(field: AppField, shape: AppShape): string {
     case "healthPath":
       return "The path that must return 2xx before a deploy goes live.";
     case "stagingBranch":
-      return "GitHub pushes to this branch deploy to staging.";
+      return deployMode === "ci"
+        ? "Deploy tokens and manual deploys default to this branch."
+        : "GitHub pushes to this branch deploy to staging.";
     case "artifactMode":
       return "Applies to Bun servers and Nitro. Static sites ignore it.";
+    case "deployMode":
+      return "What queues staging deploys. Production still moves when you promote a staging release.";
   }
 }
 
@@ -277,6 +329,13 @@ export function validateAppForm(
   const visible = visibleFields(shape);
 
   if (check.mode === "create") {
+    const repoUrl = draft.repoUrl.trim();
+    if (repoUrl === "") {
+      errors.repoUrl = "Paste the GitHub repo URL.";
+    } else if (parseGitHubRepoUrl(repoUrl) === null) {
+      errors.repoUrl = "Use a GitHub URL like https://github.com/owner/repo.";
+    }
+
     const name = draft.name.trim();
     if (name === "") {
       errors.name = "Give the app a name.";
@@ -287,13 +346,6 @@ export function validateAppForm(
       errors.name = "hooks is reserved for the deploy API hostname.";
     } else if (check.takenNames?.has(name) === true) {
       errors.name = `An app named '${name}' already exists.`;
-    }
-
-    const repoUrl = draft.repoUrl.trim();
-    if (repoUrl === "") {
-      errors.repoUrl = "Paste the GitHub repo URL.";
-    } else if (parseGitHubRepoUrl(repoUrl) === null) {
-      errors.repoUrl = "Use a GitHub URL like https://github.com/owner/repo.";
     }
   }
 
@@ -362,6 +414,7 @@ export function buildCreateInput(
     healthPath: normalizeHealthPath(draft.healthPath),
     stagingBranch: normalizeBranch(draft.stagingBranch),
     artifactMode: shape === "static" ? "source" : draft.artifactMode,
+    deployMode: draft.deployMode,
   };
 }
 
@@ -381,6 +434,7 @@ export function buildUpdateInput(
     healthPath: normalizeHealthPath(draft.healthPath),
     stagingBranch: normalizeBranch(draft.stagingBranch),
     artifactMode: shape === "static" ? "source" : draft.artifactMode,
+    deployMode: draft.deployMode,
   };
 }
 
@@ -409,9 +463,16 @@ export function isAdvancedDefault(
 }
 
 export function planSummary(draft: AppFormDraft, shape: AppShape): string {
+  return buildSummary(draft, shape, artifactNote(draft.artifactMode));
+}
+
+function buildSummary(
+  draft: AppFormDraft,
+  shape: AppShape,
+  artifact: string,
+): string {
   const entry = draft.entry.trim();
   const output = draft.outputDirectory.trim();
-  const artifact = artifactNote(draft.artifactMode);
 
   if (shape === "static") {
     return output === ""
@@ -474,6 +535,8 @@ function fieldForCode(code: string): AppField | null {
       return "stagingBranch";
     case "INVALID_ARTIFACT_MODE":
       return "artifactMode";
+    case "INVALID_DEPLOY_MODE":
+      return "deployMode";
     default:
       return null;
   }

@@ -2,12 +2,14 @@ import type { Database } from "bun:sqlite";
 import {
   ENVIRONMENT_NAMES,
   isArtifactMode,
+  isDeployMode,
   isEnvironmentName,
   parseGitHubRepoUrl,
   type App,
   type AppWithEnvironments,
   type ArtifactMode,
   type ColorSlot,
+  type DeployMode,
   type Environment,
   type EnvironmentName,
 } from "@bunstation/shared";
@@ -18,7 +20,7 @@ import { asRecord, getString } from "../lib/validation.ts";
 const APP_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 const APP_COLUMNS = `id, name, repo_url, root_directory, entry, output_directory,
-  health_path, staging_branch, artifact_mode, created_at`;
+  health_path, staging_branch, artifact_mode, deploy_mode, created_at`;
 const ENVIRONMENT_COLUMNS = `id, app_id, name, port, subdomain, release_id,
   active_color, blue_release_id, green_release_id, created_at, updated_at`;
 
@@ -32,6 +34,7 @@ interface AppRow {
   health_path: string;
   staging_branch: string;
   artifact_mode: string;
+  deploy_mode: string;
   created_at: string;
 }
 
@@ -133,6 +136,10 @@ export class AppService {
       getString(record, "artifactMode"),
       "source",
     );
+    const deployMode = normalizeDeployMode(
+      getString(record, "deployMode"),
+      "push",
+    );
 
     const existing = this.db
       .query("SELECT id FROM apps WHERE name = ?")
@@ -154,6 +161,7 @@ export class AppService {
       healthPath,
       stagingBranch,
       artifactMode,
+      deployMode,
       createdAt: now,
       environments: ENVIRONMENT_NAMES.map((environmentName, index) => ({
         id: newId(),
@@ -175,8 +183,8 @@ export class AppService {
         .query(
           `INSERT INTO apps
             (id, name, repo_url, root_directory, entry, output_directory,
-             health_path, staging_branch, artifact_mode, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             health_path, staging_branch, artifact_mode, deploy_mode, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           app.id,
@@ -188,6 +196,7 @@ export class AppService {
           app.healthPath,
           app.stagingBranch,
           app.artifactMode,
+          app.deployMode,
           app.createdAt,
         );
       for (const environment of app.environments) {
@@ -256,12 +265,19 @@ export class AppService {
           existing.artifactMode,
         )
       : existing.artifactMode;
+    const deployMode = hasField(record, "deployMode")
+      ? normalizeDeployMode(
+          getString(record, "deployMode"),
+          existing.deployMode,
+        )
+      : existing.deployMode;
 
     this.db
       .query(
         `UPDATE apps
          SET root_directory = ?, entry = ?, output_directory = ?,
-             health_path = ?, staging_branch = ?, artifact_mode = ?
+             health_path = ?, staging_branch = ?, artifact_mode = ?,
+             deploy_mode = ?
          WHERE id = ?`,
       )
       .run(
@@ -271,6 +287,7 @@ export class AppService {
         healthPath,
         stagingBranch,
         artifactMode,
+        deployMode,
         appId,
       );
     return this.get(appId);
@@ -444,6 +461,18 @@ function normalizeArtifactMode(
   return mode;
 }
 
+function normalizeDeployMode(
+  value: string | null,
+  fallback: DeployMode,
+): DeployMode {
+  const mode = value?.trim() ?? "";
+  if (mode === "") return fallback;
+  if (!isDeployMode(mode)) {
+    throw badRequest("deployMode must be push or ci", "INVALID_DEPLOY_MODE");
+  }
+  return mode;
+}
+
 function normalizeRelativePath(
   value: string | null,
   field: string,
@@ -477,6 +506,7 @@ function mapApp(row: AppRow): App {
     artifactMode: isArtifactMode(row.artifact_mode)
       ? row.artifact_mode
       : "source",
+    deployMode: isDeployMode(row.deploy_mode) ? row.deploy_mode : "push",
     createdAt: row.created_at,
   };
 }

@@ -242,7 +242,7 @@ export function SetupGuide({
                 <p className="body-note">
                   <strong>Next:</strong>{" "}
                   {nextStep === "github"
-                    ? "connect GitHub so pushes to an app's staging branch build automatically."
+                    ? "connect GitHub so pushes to an app set to deploy on push build staging automatically."
                     : "add your first app."}
                 </p>
                 <div className="actions">
@@ -286,7 +286,7 @@ export function SetupGuide({
                 <p className="body-note">
                   <strong>Next:</strong>{" "}
                   {githubStatus === null
-                    ? "connect GitHub so pushes build staging."
+                    ? "connect GitHub for push deploys to staging."
                     : "add your first app. Webhooks sync once Cloudflare is connected."}
                 </p>
                 <button
@@ -305,7 +305,7 @@ export function SetupGuide({
           id="github"
           number={2}
           title="Connect GitHub"
-          summary="Push-to-deploy for every app, with one webhook per repository kept in sync for you."
+          summary="Push-to-deploy for apps set to deploy on push, with one webhook per repository kept in sync for you."
           state={githubState}
           chip={githubChip}
           open={openStep === "github"}
@@ -334,7 +334,7 @@ export function SetupGuide({
                   <dt>Webhooks</dt>
                   <dd>
                     {githubStatus.webhookUrl !== null
-                      ? "Ready for each app you add"
+                      ? "Ready for each push app you add"
                       : "Waiting for a Cloudflare zone"}
                   </dd>
                 </div>
@@ -405,8 +405,8 @@ export function SetupGuide({
                       ? "retry webhook sync above, or add your first app and connect a zone later."
                       : cloudflareStatus !== null &&
                           cloudflareStatus.mode === "api"
-                        ? "add your first app. Pushing its staging branch builds staging; promote that release to production when it looks right."
-                        : "add your first app. Automatic push webhooks start after Cloudflare is connected with a zone."}
+                        ? "add your first app. Pushing a push app's staging branch builds staging; promote that release to production when it looks right."
+                        : "add your first app. Automatic push webhooks start after Cloudflare is connected with a zone; apps set to deploy from CI use deploy tokens."}
                 </p>
                 <div className="actions">
                   <a className="btn btn--quiet btn--small" href="#/github">
@@ -426,7 +426,7 @@ export function SetupGuide({
             <>
               <p className="body-note text-14">
                 Connect GitHub after Cloudflare. Bunstation creates one push
-                webhook per app at{" "}
+                webhook per app set to deploy on push at{" "}
                 <span className="mono">
                   https://
                   {zoneName !== null ? `hooks.${zoneName}` : "hooks.<zone>"}

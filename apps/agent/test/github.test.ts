@@ -104,6 +104,50 @@ describe("GitHubService", () => {
     expect(fake.hooksFor("acme/web")).toHaveLength(1);
   });
 
+  test("only creates hooks for apps that deploy on push", async () => {
+    const api = apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    const worker = apps.create({
+      name: "worker",
+      repoUrl: "https://github.com/acme/worker",
+      deployMode: "ci",
+    });
+    const connected = await github.connect({ token: "good-token" });
+    expect(connected.webhooks.map((item) => item.appName)).toEqual(["api"]);
+    expect(fake.hooksFor("acme/api")).toHaveLength(1);
+    expect(fake.hooksFor("acme/worker")).toHaveLength(0);
+
+    fake.addHook("acme/worker", webhookUrl!, 90);
+    await github.sync();
+    expect(fake.hooksFor("acme/worker")).toHaveLength(0);
+    expect(github.status().webhooks.map((item) => item.appId)).toEqual([
+      api.id,
+    ]);
+    expect(
+      github.status().webhooks.some((item) => item.appId === worker.id),
+    ).toBe(false);
+
+    apps.update(worker.id, { deployMode: "push" });
+    await github.trySync();
+    expect(fake.hooksFor("acme/worker")).toHaveLength(1);
+    expect(
+      github
+        .status()
+        .webhooks.map((item) => item.appName)
+        .sort(),
+    ).toEqual(["api", "worker"]);
+
+    apps.update(api.id, { deployMode: "ci" });
+    await github.trySync();
+    expect(fake.hooksFor("acme/api")).toHaveLength(0);
+    expect(github.status().webhooks.map((item) => item.appId)).toEqual([
+      worker.id,
+    ]);
+    expect(github.status().lastSyncError).toBeNull();
+  });
+
   test("adopts, updates and recreates hooks", async () => {
     apps.create({
       name: "existing",

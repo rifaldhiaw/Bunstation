@@ -37,6 +37,7 @@ describe("LocalSupervisor", () => {
       healthPath: "/",
       stagingBranch: "main",
       artifactMode: "source",
+      deployMode: "push",
       createdAt,
     };
     const environment: Environment = {

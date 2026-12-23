@@ -235,11 +235,15 @@ export class GitHubService {
     if (row !== null && webhook !== null) {
       try {
         const token = this.secrets.decrypt(row.token_encrypted);
-        await this.deleteRemoteHook(token, webhook.repo, webhook.hook_id);
+        await this.removeWebhook(
+          token,
+          app.id,
+          githubRepoFor(app.repoUrl),
+          this.webhookUrl() ?? undefined,
+        );
+        return;
       } catch (error) {
-        if (!(error instanceof GitHubApiError && error.githubStatus === 404)) {
-          this.setSyncError(errorMessage(error));
-        }
+        this.setSyncError(errorMessage(error));
       }
     }
     this.db.query("DELETE FROM github_webhooks WHERE app_id = ?").run(app.id);
@@ -302,6 +306,10 @@ export class GitHubService {
       await Promise.all(
         apps.map(async (app) => {
           const repo = githubRepoFor(app.repoUrl);
+          if (app.deployMode !== "push") {
+            await this.removeWebhook(token, app.id, repo, url);
+            return;
+          }
           if (repo === null) return;
           await this.ensureWebhook(token, secret, url, app.id, repo);
         }),
@@ -361,14 +369,7 @@ export class GitHubService {
           .run(appId);
       }
     } else if (existing !== null) {
-      try {
-        await this.deleteRemoteHook(token, existing.repo, existing.hook_id);
-      } catch (error) {
-        if (!(error instanceof GitHubApiError && error.githubStatus === 404)) {
-          throw error;
-        }
-      }
-      this.db.query("DELETE FROM github_webhooks WHERE app_id = ?").run(appId);
+      await this.removeWebhook(token, appId, repo, url);
     }
 
     const hooks = await this.ghFetch<GitHubHook[]>(
@@ -405,6 +406,53 @@ export class GitHubService {
       );
     }
     this.upsertWebhook(appId, repo, created.id, url);
+  }
+
+  private async removeWebhook(
+    token: string,
+    appId: string,
+    repo: string | null,
+    url?: string,
+  ): Promise<void> {
+    const existing = this.getWebhookRow(appId);
+    if (existing !== null) {
+      try {
+        await this.deleteRemoteHook(token, existing.repo, existing.hook_id);
+      } catch (error) {
+        if (!(error instanceof GitHubApiError && error.githubStatus === 404)) {
+          throw error;
+        }
+      }
+      this.db.query("DELETE FROM github_webhooks WHERE app_id = ?").run(appId);
+    }
+    if (repo === null || url === undefined) return;
+    await this.removeRemoteHooksAt(token, repo, url);
+  }
+
+  private async removeRemoteHooksAt(
+    token: string,
+    repo: string,
+    url: string,
+  ): Promise<void> {
+    try {
+      const hooks = await this.ghFetch<GitHubHook[]>(
+        token,
+        `/repos/${encodeRepo(repo)}/hooks?per_page=100`,
+        {},
+        `Could not list the webhooks for ${repo}`,
+      );
+      if (!Array.isArray(hooks)) return;
+      for (const hook of hooks) {
+        if (hook.config?.url !== url || typeof hook.id !== "number") continue;
+        await this.deleteRemoteHook(token, repo, hook.id);
+      }
+    } catch (error) {
+      if (!(error instanceof GitHubApiError && error.githubStatus === 404)) {
+        this.log(
+          `[github] could not clean up webhooks for ${repo}: ${errorMessage(error)}`,
+        );
+      }
+    }
   }
 
   private async deleteRemoteHook(

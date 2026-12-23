@@ -349,6 +349,7 @@ describe("management API", () => {
       repoUrl: "https://github.com/acme/api",
       rootDirectory: "apps/api",
       artifactMode: "source",
+      deployMode: "push",
     });
     expect(app.environments.map((env) => env.name)).toEqual([
       "staging",
@@ -366,13 +367,22 @@ describe("management API", () => {
         outputDirectory: "build/client",
         entry: "server.ts",
         artifactMode: "bundle",
+        deployMode: "ci",
       },
     );
     expect(updated.body.app).toMatchObject({
       outputDirectory: "build/client",
       entry: "server.ts",
       artifactMode: "bundle",
+      deployMode: "ci",
     });
+    expectError(
+      await send(managementBase, `/api/v1/apps/${app.id}`, "PUT", {
+        deployMode: "manual",
+      }),
+      400,
+      "INVALID_DEPLOY_MODE",
+    );
     expectError(
       await send(managementBase, `/api/v1/apps/${app.id}`, "PUT", {
         outputDirectory: "/dist",
@@ -387,6 +397,29 @@ describe("management API", () => {
       400,
       "INVALID_ARTIFACT_MODE",
     );
+    appCounter += 1;
+    const ciName = `app-${appCounter}`;
+    expectError(
+      await send(managementBase, "/api/v1/apps", "POST", {
+        name: ciName,
+        repoUrl: "https://github.com/acme/ci",
+        deployMode: "manual",
+      }),
+      400,
+      "INVALID_DEPLOY_MODE",
+    );
+    const fromCi = await send<AppResponse>(
+      managementBase,
+      "/api/v1/apps",
+      "POST",
+      {
+        name: ciName,
+        repoUrl: "https://github.com/acme/ci",
+        deployMode: "ci",
+      },
+    );
+    expect(fromCi.status).toBe(201);
+    expect(fromCi.body.app.deployMode).toBe("ci");
     const list = await send<{ apps: AppWithEnvironments[] }>(
       managementBase,
       "/api/v1/apps",

@@ -21,6 +21,14 @@ export function isArtifactMode(value: unknown): value is ArtifactMode {
   return value === "source" || value === "bundle" || value === "aot";
 }
 
+export type DeployMode = "push" | "ci";
+
+export const DEPLOY_MODES: readonly DeployMode[] = ["push", "ci"];
+
+export function isDeployMode(value: unknown): value is DeployMode {
+  return value === "push" || value === "ci";
+}
+
 export interface App {
   id: string;
   name: string;
@@ -31,6 +39,7 @@ export interface App {
   healthPath: string;
   stagingBranch: string;
   artifactMode: ArtifactMode;
+  deployMode: DeployMode;
   createdAt: string;
 }
 
@@ -341,6 +350,7 @@ export interface CreateAppInput {
   healthPath?: string;
   stagingBranch?: string;
   artifactMode?: ArtifactMode;
+  deployMode?: DeployMode;
   env?: {
     staging?: EnvVar[];
     production?: EnvVar[];
@@ -354,6 +364,7 @@ export interface UpdateAppInput {
   healthPath?: string;
   stagingBranch?: string;
   artifactMode?: ArtifactMode;
+  deployMode?: DeployMode;
 }
 
 export interface CreateDeployTokenInput {

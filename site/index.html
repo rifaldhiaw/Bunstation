@@ -6,13 +6,13 @@
     <title>Bunstation — a deploy button for the apps you build alone</title>
     <meta
       name="description"
-      content="Push-to-deploy for Bun apps, Vite, Nitro and React Router SPAs on your own VPS. Staging goes live on push; promote the same release to production in one click. Env vars found from .env.example, Bun 1.5, SQLite, systemd, Cloudflare Tunnel. No Docker."
+      content="Push-to-deploy or CI deploys for Bun apps, Vite, Nitro and React Router SPAs on your own VPS. Staging goes live on push or from CI; promote the same release to production in one click. Env vars found from .env.example, Bun 1.5, SQLite, systemd, Cloudflare Tunnel. No Docker."
     />
     <meta name="theme-color" content="#f3f4ef" />
     <meta property="og:title" content="Bunstation" />
     <meta
       property="og:description"
-      content="A deploy button for the apps you build alone. Push-to-deploy for Bun 1.5 apps on your own VPS, with env vars read from .env.example. No Docker."
+      content="A deploy button for the apps you build alone. Push-to-deploy or CI deploys for Bun 1.5 apps on your own VPS, with env vars read from .env.example. No Docker."
     />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles/main.css" />
@@ -351,8 +351,8 @@
               <span class="chip mono">git push</span>
               <h3>Push to main</h3>
               <p>
-                The GitHub webhook queues a staging deploy for the app's branch.
-                Tags are ignored.
+                For apps set to deploy on push, the GitHub webhook queues a
+                staging deploy for the app's branch. Tags are ignored.
               </p>
               <p class="stop__meta mono">webhook · refs/heads/main</p>
             </li>
@@ -660,8 +660,9 @@ open http://127.0.0.1:7777/</code></pre>
                       <code>index.html</code> fallback — no extra process.
                     </li>
                     <li>
-                      Push to deploy to staging from a GitHub webhook; promote
-                      the staging release to production without a rebuild.
+                      Deploy to staging on push from a GitHub webhook, or from
+                      CI with a deploy token; promote the staging release to
+                      production without a rebuild.
                     </li>
                     <li>
                       Blue-green production deploys that flip after health, with
@@ -735,8 +736,8 @@ open http://127.0.0.1:7777/</code></pre>
                       hostnames.
                     </li>
                     <li>
-                      Automatic GitHub webhook setup for each app, no copy and
-                      paste.
+                      Pick push or CI per app; push apps get a GitHub webhook
+                      set up for you, no copy and paste.
                     </li>
                     <li>
                       Deploy API for CI on <code>127.0.0.1:7778</code>, routed

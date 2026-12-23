@@ -2,17 +2,24 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type {
   AppWithEnvironments,
+  DeployMode,
   EnvironmentName,
   EnvTemplate,
   EnvVar,
 } from "@bunstation/shared";
 import { parseGitHubRepoUrl } from "@bunstation/shared";
 import { api } from "../lib/api.ts";
+import { CopyButton } from "../components/CopyButton.tsx";
 import { Dialog } from "../components/Dialog.tsx";
 import { ChoiceCards } from "../components/Choice.tsx";
-import { AppFormFields, focusAppField } from "../components/AppFormFields.tsx";
+import {
+  AppFormFields,
+  DeployModeField,
+  focusAppField,
+} from "../components/AppFormFields.tsx";
 import {
   APP_FORM_DEFAULTS,
+  DEPLOY_MODE_CHOICES,
   SHAPE_CHOICES,
   appFormError,
   buildCreateInput,
@@ -23,7 +30,7 @@ import {
   type AppFormDraft,
   type AppShape,
 } from "../lib/app-form.ts";
-import { environmentTitle } from "../lib/format.ts";
+import { environmentTitle, errorMessage } from "../lib/format.ts";
 import {
   appPublicUrl,
   generateSecret,
@@ -42,6 +49,7 @@ interface NewAppDialogProps {
   open: boolean;
   takenNames: ReadonlySet<string>;
   zoneName?: string | null;
+  pushReady?: boolean;
   onClose: () => void;
   onCreated: (app: AppWithEnvironments) => void;
 }
@@ -50,10 +58,11 @@ export function NewAppDialog({
   open,
   takenNames,
   zoneName = null,
+  pushReady = false,
   onClose,
   onCreated,
 }: NewAppDialogProps) {
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [draft, setDraft] = useState<AppFormDraft>(APP_FORM_DEFAULTS);
   const [shape, setShape] = useState<AppShape>("detect");
   const [nameEdited, setNameEdited] = useState(false);
@@ -68,11 +77,20 @@ export function NewAppDialog({
   const [template, setTemplate] = useState<EnvTemplate | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanNote, setScanNote] = useState<string | null>(null);
+  const [created, setCreated] = useState<AppWithEnvironments | null>(null);
+  const [revealedToken, setRevealedToken] = useState<string | null>(null);
+  const [tokenNote, setTokenNote] = useState<string | null>(null);
   const scanToken = useRef(0);
+  const wasOpen = useRef(false);
 
   useEffect(() => {
     scanToken.current += 1;
-    if (!open) return;
+    if (!open) {
+      wasOpen.current = false;
+      return;
+    }
+    if (wasOpen.current) return;
+    wasOpen.current = true;
     setStep(1);
     setDraft(APP_FORM_DEFAULTS);
     setShape("detect");
@@ -86,6 +104,9 @@ export function NewAppDialog({
     setTemplate(null);
     setScanning(false);
     setScanNote(null);
+    setCreated(null);
+    setRevealedToken(null);
+    setTokenNote(null);
   }, [open]);
 
   function update<K extends keyof AppFormDraft>(
@@ -129,6 +150,30 @@ export function NewAppDialog({
     setStep(1);
     setErrors({});
     setFormError(null);
+    setCreated(null);
+    setRevealedToken(null);
+    setTokenNote(null);
+  }
+
+  function finish(): void {
+    if (created !== null) {
+      onCreated(created);
+      return;
+    }
+    onClose();
+  }
+
+  async function revealToken(app: AppWithEnvironments): Promise<void> {
+    setRevealedToken(null);
+    setTokenNote(null);
+    try {
+      const createdToken = await api.createToken(app.id, { label: "CI" });
+      setRevealedToken(createdToken.token);
+    } catch (caught) {
+      setTokenNote(
+        `The app was created, but its deploy token could not be created: ${errorMessage(caught)}. Create one in App settings → Deploy tokens.`,
+      );
+    }
   }
 
   function templateUrl(environment: EnvironmentName): string | null {
@@ -165,7 +210,11 @@ export function NewAppDialog({
           production: rowsForTemplate(result.template, "production"),
         });
       } else if (result.reason !== null && !result.reason.startsWith("No ")) {
-        setScanNote(result.reason);
+        setScanNote(
+          result.reason === "Not found"
+            ? "Could not read the repo for .env.example (not found or private). You can add env vars later in App settings."
+            : result.reason,
+        );
       }
     } catch {
       if (scanToken.current !== token) return;
@@ -232,7 +281,7 @@ export function NewAppDialog({
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
-    if (busy) return;
+    if (busy || step === 3) return;
 
     const stepErrors = validateAppForm(draft, shape, {
       mode: "create",
@@ -263,7 +312,13 @@ export function NewAppDialog({
         input.env = { staging, production };
       }
       const { app } = await api.createApp(input);
-      onCreated(app);
+      if (input.deployMode !== "ci") {
+        onCreated(app);
+        return;
+      }
+      setCreated(app);
+      setStep(3);
+      await revealToken(app);
     } catch (caught) {
       const { field, message } = appFormError(caught);
       if (field === null) {
@@ -287,7 +342,8 @@ export function NewAppDialog({
     shownErrors.name = `An app named '${trimmedName}' already exists.`;
   }
 
-  const appLabel = trimmedName === "" ? "your app" : trimmedName;
+  const appLabel =
+    created?.name ?? (trimmedName === "" ? "your app" : trimmedName);
   const suggested = template === null ? [] : suggestedTemplateKeys(template);
   const optional = template === null ? [] : optionalTemplateKeys(template);
 
@@ -295,7 +351,7 @@ export function NewAppDialog({
     <Dialog
       open={open}
       onClose={() => {
-        if (!busy) onClose();
+        if (!busy) finish();
       }}
       labelledBy="new-app-title"
       wide
@@ -306,29 +362,44 @@ export function NewAppDialog({
       >
         <header className="dialog-head">
           <h2 id="new-app-title" className="dialog-title">
-            {step === 1 ? "Add an app" : "How does it run?"}
+            {step === 1
+              ? "Add an app"
+              : step === 2
+                ? "How does it run?"
+                : "Deploy token"}
           </h2>
           <p className="dialog-note">
             {step === 1
-              ? "Name the app and paste its GitHub repo. The next step picks how it builds and runs."
-              : `Pick how ${appLabel} builds and runs. You can change this later in App settings.`}
+              ? "Paste the GitHub repo deploys build from, name the app, and pick what starts staging deploys."
+              : step === 2
+                ? `Pick how ${appLabel} builds and runs. You can change these and the deploy trigger later in App settings.`
+                : `${appLabel} is created. This token lets your CI start staging deploys and is shown only once.`}
           </p>
         </header>
 
         <div className="dialog-body">
           {step === 1 ? (
-            <AppFormFields
-              idPrefix={ID_PREFIX}
-              draft={draft}
-              shape={shape}
-              errors={shownErrors}
-              advancedOpen={advancedOpen}
-              onAdvancedOpenChange={setAdvancedOpen}
-              onChange={update}
-              showShape={false}
-              disabled={busy}
-            />
-          ) : (
+            <>
+              <AppFormFields
+                idPrefix={ID_PREFIX}
+                draft={draft}
+                shape={shape}
+                errors={shownErrors}
+                advancedOpen={advancedOpen}
+                onAdvancedOpenChange={setAdvancedOpen}
+                onChange={update}
+                showShape={false}
+                disabled={busy}
+              />
+              <DeployModeField
+                idPrefix={ID_PREFIX}
+                value={draft.deployMode}
+                onChange={update}
+                disabled={busy}
+                hint={deployHint(draft.deployMode, pushReady)}
+              />
+            </>
+          ) : step === 2 ? (
             <>
               <ChoiceCards
                 legend="App type"
@@ -370,11 +441,11 @@ export function NewAppDialog({
                         Found <span className="mono">{template.file}</span>.
                         {suggested.length === 0
                           ? " It only lists optional vars; add them below if you need them."
-                          : " These are saved encrypted with the app and injected at runtime; you can edit them later in App settings. Leave a value empty to skip it for now."}
+                          : " Saved encrypted and injected at runtime; leave a value empty to skip it for now."}
                       </p>
                       {optional.length > 0 ? (
                         <p className="section-note">
-                          Optional in {template.file}:{" "}
+                          Optional:{" "}
                           <span className="mono">
                             {optional.map((item) => item.key).join(", ")}
                           </span>
@@ -497,9 +568,56 @@ export function NewAppDialog({
                 </section>
               ) : null}
             </>
+          ) : (
+            <div className="flex flex-col gap-14">
+              {revealedToken !== null && created !== null ? (
+                <div className="token-reveal">
+                  <div className="flex flex-wrap items-start justify-between gap-14">
+                    <div>
+                      <h3 className="card-title">
+                        Deploy token for {created.name}
+                      </h3>
+                      <p className="mt-4 text-125 text-ink-2">
+                        Shown once. Copy it now; the agent only keeps its hash.
+                      </p>
+                    </div>
+                    <CopyButton
+                      value={revealedToken}
+                      label="Copy token"
+                      autoFocus
+                    />
+                  </div>
+                  <code className="token-reveal__value">{revealedToken}</code>
+                </div>
+              ) : null}
+              {tokenNote !== null ? (
+                <p className="form-error" role="alert">
+                  {tokenNote}
+                </p>
+              ) : null}
+              {revealedToken !== null && created !== null ? (
+                <div className="flex flex-col gap-8">
+                  <div className="flex flex-wrap items-center justify-between gap-10">
+                    <p className="section-note">
+                      Queue a staging deploy from CI:
+                    </p>
+                    <CopyButton
+                      value={ciCommand(created, revealedToken, zoneName)}
+                      label="Copy curl"
+                    />
+                  </div>
+                  <pre className="token-reveal__value token-reveal__value--wrap">
+                    {ciCommand(created, revealedToken, zoneName)}
+                  </pre>
+                </div>
+              ) : null}
+              <p className="field__hint">
+                You can change the build and deploy settings in App settings.
+              </p>
+            </div>
           )}
 
-          {formError !== null ? (
+          {step !== 3 && formError !== null ? (
             <p className="form-error" role="alert">
               {formError}
             </p>
@@ -517,19 +635,66 @@ export function NewAppDialog({
               Back
             </button>
           ) : null}
-          <button
-            type="button"
-            className="btn btn--quiet"
-            onClick={onClose}
-            disabled={busy}
-          >
-            Cancel
-          </button>
-          <button type="submit" className="btn btn--primary" disabled={busy}>
-            {busy ? "Creating app..." : step === 1 ? "Next" : "Create app"}
-          </button>
+          {step === 3 ? (
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={finish}
+              disabled={busy}
+            >
+              {busy ? "Creating token..." : "Done"}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn btn--quiet"
+                onClick={finish}
+                disabled={busy}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn--primary"
+                disabled={busy}
+              >
+                {busy ? "Creating app..." : step === 1 ? "Next" : "Create app"}
+              </button>
+            </>
+          )}
         </footer>
       </form>
     </Dialog>
   );
+}
+
+function deployHint(mode: DeployMode, pushReady: boolean): string | undefined {
+  if (mode === "ci") {
+    return "No webhook. Your CI calls the deploy API with a deploy token; we'll create one and show it once after the app is created.";
+  }
+  if (pushReady) return undefined;
+  return `${DEPLOY_MODE_CHOICES.push.note} Until then, deploy from the app page or from CI with a token.`;
+}
+
+function ciCommand(
+  app: AppWithEnvironments,
+  token: string,
+  zoneName: string | null,
+): string {
+  const url =
+    zoneName === null
+      ? "https://hooks.<zone>/api/v1/deploy"
+      : `https://hooks.${zoneName}/api/v1/deploy`;
+  const body = JSON.stringify({
+    app: app.name,
+    ref: `refs/heads/${app.stagingBranch}`,
+    sha: "<commit-sha>",
+  });
+  return [
+    `curl -X POST ${url} \\`,
+    `  -H "Authorization: Bearer ${token}" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -d '${body}'`,
+  ].join("\n");
 }

@@ -44,6 +44,7 @@ export function TokensSection({
   }, [app.id]);
 
   const defaultPrefix = `refs/heads/${app.stagingBranch}`;
+  const fromCi = app.deployMode === "ci";
 
   async function handleCreate(
     event: FormEvent<HTMLFormElement>,
@@ -92,8 +93,9 @@ export function TokensSection({
         <div>
           <h2 className="section-title">Deploy tokens</h2>
           <p className="section-note">
-            For your GitHub Action or CI. Tokens deploy to staging; promote
-            staging releases to production in Versions.
+            {fromCi
+              ? "This app deploys from CI. Create a token and call the deploy API; promote staging releases to production in Versions."
+              : "Optional while this app deploys on push. Tokens deploy to staging; promote staging releases to production in Versions."}
           </p>
         </div>
       </div>
@@ -171,7 +173,9 @@ export function TokensSection({
         <p className="loading-note">Reading tokens...</p>
       ) : tokens.length === 0 ? (
         <p className="empty-note">
-          No deploy tokens yet. Create one for your GitHub Action or CI.
+          {fromCi
+            ? "No deploy tokens yet. This app deploys from CI, so create one for your workflow."
+            : "No deploy tokens yet. Create one for your GitHub Action or CI."}
         </p>
       ) : (
         <div className="table-wrap">
