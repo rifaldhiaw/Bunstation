@@ -42,6 +42,10 @@ const result =
         entrypoints: [entry],
         outdir: releaseDir,
         naming: "app-[name]-[hash].[ext]",
+        // Match Bun's runtime and AOT HTML output: root-absolute asset URLs.
+        // Relative ones break HTML routes mounted under a subpath (SPA routes
+        // like /app/*  would resolve the chunk under /app/chunk-…).
+        publicPath: "/",
         plugins: plugins,
         target: "bun",
         minify: true,

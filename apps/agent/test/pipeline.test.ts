@@ -580,6 +580,17 @@ describe("DeployPipeline", () => {
       const app = await fetch(`${base}/app`);
       expect(app.status).toBe(200);
       expect(await app.text()).toContain("app-page");
+      const login = await fetch(`${base}/app/login`);
+      expect(login.status).toBe(200);
+      const html = await login.text();
+      expect(html).toContain("app-page");
+      const src = html.match(/src="([^"]*\.js[^"]*)"/)?.[1];
+      if (src === undefined) throw new Error("Expected a module script");
+      expect(src.startsWith("/")).toBe(true);
+      const script = await fetch(new URL(src, `${base}/app/login`));
+      expect(script.status).toBe(200);
+      expect(script.headers.get("content-type")).toContain("javascript");
+      expect(await script.text()).toContain("app asset loaded");
     } finally {
       await disposeHarness(harness);
     }

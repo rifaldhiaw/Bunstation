@@ -10,6 +10,7 @@ const server = Bun.serve({
   routes: {
     "/": landing,
     "/app": app,
+    "/app/*": app,
   },
 });
 
