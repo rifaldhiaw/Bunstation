@@ -49,6 +49,7 @@ const result =
         plugins: plugins,
         target: "bun",
         minify: true,
+        metafile: true,
       });
 
 for (const log of result.logs) {
@@ -64,23 +65,25 @@ if (!result.success) process.exit(1);
 
 if (mode !== "aot") {
   const ext = parse(outfile).ext;
-  const prefix = "app-" + parse(entry).name + "-";
-  const built = result.outputs.find((output) => {
-    const parsed = parse(output.path);
-    return (
-      output.kind === "entry-point" &&
-      parsed.ext === ext &&
-      parsed.name.startsWith(prefix)
-    );
-  });
-  if (built === undefined || !existsSync(built.path)) {
-    console.error(
-      "bundle output was not written at " +
-        join(releaseDir, prefix + "<hash>" + ext),
-    );
+  const target = resolve(root, entry);
+  const meta = result.metafile;
+  // The metafile names the output's entryPoint, so the server entry is picked
+  // even when an HTML page emits another entry with the same basename.
+  const match =
+    meta === undefined
+      ? undefined
+      : Object.entries(meta.outputs).find(
+          ([path, output]) =>
+            parse(path).ext === ext &&
+            output.entryPoint !== undefined &&
+            resolve(root, output.entryPoint) === target,
+        );
+  const built = match === undefined ? undefined : resolve(releaseDir, match[0]);
+  if (built === undefined || !existsSync(built)) {
+    console.error("bundle output for " + entry + " was not written");
     process.exit(1);
   }
-  renameSync(built.path, outfile);
+  renameSync(built, outfile);
 }
 
 async function loadPlugins(bunfigPath, root) {

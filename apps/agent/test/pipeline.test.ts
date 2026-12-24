@@ -224,6 +224,35 @@ async function deployRelease(harness: Harness, sha: string): Promise<string> {
   return live.releaseId;
 }
 
+// Fetches a page and then every script/stylesheet it references, resolving
+// each URL against the page's URL like a browser does. Catches relative asset
+// paths, wrong MIME types and SPA fallbacks returning HTML for missing assets.
+async function expectPageAssets(
+  base: string,
+  path: string,
+  marker: string,
+): Promise<void> {
+  const page = await fetch(new URL(path, base));
+  expect(page.status).toBe(200);
+  const html = await page.text();
+  expect(html).toContain(marker);
+  const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map(
+    (match) => match[1]!,
+  );
+  expect(assets.length).toBeGreaterThan(0);
+  for (const asset of assets) {
+    expect(asset.startsWith("/"), `${path}: ${asset}`).toBe(true);
+    const url = new URL(asset, page.url);
+    const response = await fetch(url);
+    expect(response.status, url.pathname).toBe(200);
+    const type = response.headers.get("content-type") ?? "";
+    expect(type, url.pathname).not.toContain("text/html");
+    expect(type, url.pathname).toContain(
+      asset.endsWith(".css") ? "text/css" : "javascript",
+    );
+  }
+}
+
 async function deployStaticRelease(harness: Harness): Promise<string> {
   const deployment = harness.queue.enqueue({
     appId: harness.apps.findByName("hello")!.id,
@@ -574,23 +603,42 @@ describe("DeployPipeline", () => {
       expect(release.artifactPath).toBe(join(releaseDir, "app.js"));
       const environment = harness.apps.findEnvironment(appId, "staging")!;
       const base = `http://127.0.0.1:${environment.port}`;
-      const landing = await fetch(`${base}/`);
-      expect(landing.status).toBe(200);
-      expect(await landing.text()).toContain("landing-page");
-      const app = await fetch(`${base}/app`);
-      expect(app.status).toBe(200);
-      expect(await app.text()).toContain("app-page");
-      const login = await fetch(`${base}/app/login`);
-      expect(login.status).toBe(200);
-      const html = await login.text();
-      expect(html).toContain("app-page");
-      const src = html.match(/src="([^"]*\.js[^"]*)"/)?.[1];
-      if (src === undefined) throw new Error("Expected a module script");
-      expect(src.startsWith("/")).toBe(true);
-      const script = await fetch(new URL(src, `${base}/app/login`));
-      expect(script.status).toBe(200);
-      expect(script.headers.get("content-type")).toContain("javascript");
-      expect(await script.text()).toContain("app asset loaded");
+      await expectPageAssets(base, "/", "landing-page");
+      await expectPageAssets(base, "/app", "app-page");
+      await expectPageAssets(base, "/app/login", "app-page");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("serves page assets on nested HTML routes in every artifact mode", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      for (const mode of ["source", "bundle", "aot"] as const) {
+        harness.apps.update(appId, {
+          artifactMode: mode,
+          entry: "src/server/index.ts",
+        });
+        const deployment = harness.queue.enqueue({
+          appId,
+          environment: "staging",
+          ref: "refs/heads/main",
+          sha: MULTI_HTML_SHA,
+          trigger: "dashboard",
+        });
+        expect(await harness.queue.processNext()).toBe(true);
+        const live = harness.queue.getDeployment(deployment.id);
+        expect(live, `${mode}: ${live?.error ?? ""}`).toMatchObject({
+          status: "live",
+          error: null,
+        });
+        const environment = harness.apps.findEnvironment(appId, "staging")!;
+        const base = `http://127.0.0.1:${environment.port}`;
+        await expectPageAssets(base, "/", "landing-page");
+        await expectPageAssets(base, "/app", "app-page");
+        await expectPageAssets(base, "/app/login", "app-page");
+      }
     } finally {
       await disposeHarness(harness);
     }

@@ -134,8 +134,9 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
 --production` (frozen when `bun.lock` exists) there, copies `outputDirectory`
   to `releases/<id>/public` when set; manifest `artifact: "entry"` and
   `artifactPath` is the entry file. `bundle` runs `artifact-script.ts` with
-  `Bun.build` (minify, `app-[name]-[hash].[ext]`, `[serve.static]` plugins from
-  bunfig) and renames the entry output to `releases/<id>/app.js` (`app.html`
+  `Bun.build` (minify, `app-[name]-[hash].[ext]`, `publicPath: "/"`,
+  `[serve.static]` plugins from bunfig), picks the server entry output from the
+  metafile and renames it to `releases/<id>/app.js` (`app.html`
   for an HTML entry), copying `public/` or `outputDirectory` to
   `releases/<id>/public` (`artifact: "bundle"`). `aot` runs the same script
   with `compile: { aot: true, runtime: false, assets }`, embeds `public/` plus
@@ -380,7 +381,8 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
 - `pipeline.test.ts`: `disposeHarness` calls `pipeline.shutdown()` (closes
   front-door listeners) and `supervisor.stopAll()`; keep this or the next test's
   front door fails to bind. Never leave servers, front doors or child processes
-  running.
+  running. HTML fixture tests fetch pages and resolve their script/stylesheet
+  URLs against the page URL like a browser, across source, bundle and AOT.
 - `expectHttpError` (`test/helpers.ts`) asserts status/code; `waitFor` waits for
   process conditions; server suites use `startTestStation` (`test/helpers.ts`)
   for the temp data dir, in-memory DB, core and both servers. `client.test.ts`
