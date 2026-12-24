@@ -47,6 +47,7 @@ const NITRO_SHA = "4".repeat(40);
 const APP_DATA_SHA = "5".repeat(40);
 const MULTI_HTML_SHA = "6".repeat(40);
 const APP_FILES_SHA = "7".repeat(40);
+const PLUGIN_INVALID_SHA = "8".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -75,7 +76,9 @@ class ByShaSourceFetcher implements SourceFetcher {
                             ? join(FIXTURES, "multi-html")
                             : input.sha === APP_FILES_SHA
                               ? join(FIXTURES, "app-files")
-                              : join(FIXTURES, "hello");
+                              : input.sha === PLUGIN_INVALID_SHA
+                                ? join(FIXTURES, "plugin-invalid")
+                                : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -321,6 +324,7 @@ describe("DeployPipeline", () => {
         gitSha: VALID_SHA,
         gitRef: "refs/heads/main",
         bunVersion: process.versions.bun,
+        artifactKind: "source",
       });
       expect(release!.artifactBytes).toBeGreaterThan(0);
       expect(existsSync(release!.artifactPath)).toBe(true);
@@ -517,15 +521,22 @@ describe("DeployPipeline", () => {
         release.id,
       );
       expect(release.artifactPath).toBe(join(releaseDir, "app.js"));
+      expect(release.artifactKind).toBe("bundle");
       expect(existsSync(join(releaseDir, "app.js"))).toBe(true);
       expect(existsSync(join(releaseDir, "app"))).toBe(false);
       const manifest = JSON.parse(
         readFileSync(join(releaseDir, "manifest.json"), "utf8"),
-      ) as { entry: string | null; artifact: string; artifactMode: string };
+      ) as {
+        entry: string | null;
+        artifact: string;
+        artifactMode: string;
+        artifactKind: string;
+      };
       expect(manifest).toMatchObject({
         entry: "server.ts",
         artifact: "bundle",
         artifactMode: "bundle",
+        artifactKind: "bundle",
       });
       const environment = harness.apps.findEnvironment(appId, "staging")!;
       const payload = (await (
@@ -644,6 +655,29 @@ describe("DeployPipeline", () => {
     }
   });
 
+  test("fails clearly when a bunfig plugin has no default export", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      harness.apps.update(appId, { artifactMode: "bundle" });
+      const deployment = harness.queue.enqueue({
+        appId,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: PLUGIN_INVALID_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const failed = harness.queue.getDeployment(deployment.id);
+      expect(failed?.status).toBe("failed");
+      expect(harness.logs.list(deployment.id).join("\n")).toContain(
+        "expected a default export with setup",
+      );
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
   test("copies runtime app folders into bundle and AOT releases", async () => {
     const harness = createHarness(new ByShaSourceFetcher());
     try {
@@ -678,13 +712,16 @@ describe("DeployPipeline", () => {
         expect(existsSync(join(releaseDir, "templates", "greeting.txt"))).toBe(
           true,
         );
+        expect(existsSync(join(releaseDir, "config.json"))).toBe(true);
         const response = await fetch(`http://127.0.0.1:${environment.port}/`);
         expect(response.status).toBe(200);
         expect(await response.json()).toEqual({
           journal: { version: "7", dialect: "sqlite", entries: [] },
           greeting: "hello templates",
+          config: { name: "app-files" },
         });
         const logs = harness.logs.list(deployment.id).join("\n");
+        expect(logs).toContain("copied config.json into the release");
         expect(logs).toContain("copied drizzle/ into the release");
         expect(logs).toContain("copied templates/ into the release");
       }
@@ -720,13 +757,20 @@ describe("DeployPipeline", () => {
         release.id,
       );
       expect(release.artifactPath).toBe(join(releaseDir, "app.aot"));
+      expect(release.artifactKind).toBe("aot");
       const manifest = JSON.parse(
         readFileSync(join(releaseDir, "manifest.json"), "utf8"),
-      ) as { entry: string | null; artifact: string; artifactMode: string };
+      ) as {
+        entry: string | null;
+        artifact: string;
+        artifactMode: string;
+        artifactKind: string;
+      };
       expect(manifest).toMatchObject({
         entry: "src/server.ts",
         artifact: "app.aot",
         artifactMode: "aot",
+        artifactKind: "aot",
       });
       const environment = harness.apps.findEnvironment(appId, "staging")!;
       const page = await fetch(`http://127.0.0.1:${environment.port}/`);
@@ -1472,6 +1516,7 @@ describe("DeployPipeline", () => {
       if (!release) throw new Error("Expected a release row");
       const releaseDir = dirname(release.artifactPath);
       expect(release.artifactPath).toBe(join(releaseDir, "public"));
+      expect(release.artifactKind).toBe("static");
       expect(existsSync(join(releaseDir, "app.aot"))).toBe(false);
       expect(existsSync(join(releaseDir, "public", "index.html"))).toBe(true);
       const manifest = JSON.parse(

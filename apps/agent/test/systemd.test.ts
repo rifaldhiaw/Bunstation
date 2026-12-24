@@ -98,6 +98,7 @@ function createRunSpec(
         gitRef: "refs/heads/main",
         bunVersion: "1.5.0",
         artifactPath: join(dir, "releases", "release-1", "app", "server.ts"),
+        artifactKind: "source",
         artifactBytes: 1234,
         createdAt: "2026-12-19T00:00:00.000Z",
       },
@@ -322,7 +323,11 @@ describe("SystemdSupervisor", () => {
     await supervisor.start(
       {
         ...spec,
-        release: { ...spec.release, artifactPath: aotPath },
+        release: {
+          ...spec.release,
+          artifactPath: aotPath,
+          artifactKind: "aot",
+        },
         bunfigPath: null,
       },
       { log: () => {}, signal: new AbortController().signal },

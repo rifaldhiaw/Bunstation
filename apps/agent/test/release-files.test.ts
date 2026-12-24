@@ -31,13 +31,15 @@ function touch(root: string, path: string): void {
 }
 
 describe("copyRuntimeAppFolders", () => {
-  test("copies runtime folders and skips source, dependencies and build output", () => {
+  test("copies runtime folders and files and skips source, dependencies and build inputs", () => {
     const buildRoot = makeDir();
     const releaseDir = makeDir();
     const lines: string[] = [];
     touch(buildRoot, "drizzle/meta/_journal.json");
     touch(buildRoot, "templates/greeting.txt");
     touch(buildRoot, "data/seed.txt");
+    touch(buildRoot, "config.json");
+    touch(buildRoot, "templates/plain.txt");
     touch(buildRoot, "src/index.ts");
     touch(buildRoot, "public/index.html");
     touch(buildRoot, "docs/readme.md");
@@ -46,6 +48,9 @@ describe("copyRuntimeAppFolders", () => {
     touch(buildRoot, "dist/app.js");
     touch(buildRoot, "client/app.js");
     touch(buildRoot, "package.json");
+    touch(buildRoot, "bun.lock");
+    touch(buildRoot, "bunfig.toml");
+    touch(buildRoot, "tsconfig.json");
     copyRuntimeAppFolders({
       buildRoot,
       releaseDir,
@@ -59,6 +64,7 @@ describe("copyRuntimeAppFolders", () => {
       true,
     );
     expect(existsSync(join(releaseDir, "data", "seed.txt"))).toBe(true);
+    expect(existsSync(join(releaseDir, "config.json"))).toBe(true);
     for (const skipped of [
       "src",
       "public",
@@ -68,10 +74,14 @@ describe("copyRuntimeAppFolders", () => {
       "dist",
       "client",
       "package.json",
+      "bun.lock",
+      "bunfig.toml",
+      "tsconfig.json",
     ]) {
       expect(existsSync(join(releaseDir, skipped))).toBe(false);
     }
     expect(lines.sort()).toEqual([
+      "copied config.json into the release",
       "copied data/ into the release",
       "copied drizzle/ into the release",
       "copied templates/ into the release",

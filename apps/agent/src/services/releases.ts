@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
-import type { Release, VersionInfo } from "@bunstation/shared";
+import type { Release, ReleaseKind, VersionInfo } from "@bunstation/shared";
 import { newId, nowIso } from "../lib/ids.ts";
+import { inferReleaseKind, isReleaseKind } from "../lib/release-kind.ts";
 
 export interface CreateReleaseInput {
   id?: string;
@@ -9,6 +10,7 @@ export interface CreateReleaseInput {
   gitRef: string;
   bunVersion: string;
   artifactPath: string;
+  artifactKind: ReleaseKind;
   artifactBytes: number;
 }
 
@@ -19,12 +21,13 @@ interface ReleaseRow {
   git_ref: string;
   bun_version: string;
   artifact_path: string;
+  artifact_kind: string | null;
   artifact_bytes: number;
   created_at: string;
 }
 
 const SELECT_COLUMNS = `id, app_id, git_sha, git_ref, bun_version,
-  artifact_path, artifact_bytes, created_at`;
+  artifact_path, artifact_kind, artifact_bytes, created_at`;
 
 export class ReleaseService {
   constructor(private readonly db: Database) {}
@@ -36,8 +39,8 @@ export class ReleaseService {
     this.db
       .query(
         `INSERT INTO releases
-          (id, app_id, git_sha, git_ref, bun_version, artifact_path, artifact_bytes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, app_id, git_sha, git_ref, bun_version, artifact_path, artifact_kind, artifact_bytes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -46,6 +49,7 @@ export class ReleaseService {
         input.gitRef,
         input.bunVersion,
         input.artifactPath,
+        input.artifactKind,
         input.artifactBytes,
         createdAt,
       );
@@ -57,6 +61,7 @@ export class ReleaseService {
       gitRef: input.gitRef,
       bunVersion: input.bunVersion,
       artifactPath: input.artifactPath,
+      artifactKind: input.artifactKind,
       artifactBytes: input.artifactBytes,
       createdAt,
     };
@@ -161,6 +166,9 @@ function mapRelease(row: ReleaseRow): Release {
     gitRef: row.git_ref,
     bunVersion: row.bun_version,
     artifactPath: row.artifact_path,
+    artifactKind: isReleaseKind(row.artifact_kind)
+      ? row.artifact_kind
+      : inferReleaseKind(row.artifact_path),
     artifactBytes: row.artifact_bytes,
     createdAt: row.created_at,
   };

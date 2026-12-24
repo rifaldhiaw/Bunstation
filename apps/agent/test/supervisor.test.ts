@@ -60,6 +60,7 @@ describe("LocalSupervisor", () => {
       gitRef: "refs/heads/main",
       bunVersion: "1.5.0",
       artifactPath: script,
+      artifactKind: "source",
       artifactBytes: 1,
       createdAt,
     };

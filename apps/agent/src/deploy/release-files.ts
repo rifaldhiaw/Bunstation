@@ -1,9 +1,10 @@
 import { cpSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-// Bundle and AOT releases copy the app's runtime folders beside the entry so
-// cwd-relative lookups (migrations, templates, data seeds) keep working like a
-// source release. Source trees, dependencies and build output stay out.
+// Bundle and AOT releases copy the app's runtime tree beside the entry so
+// cwd-relative lookups (migrations, templates, config files, data seeds) keep
+// working like a source release. Source trees, dependencies, build output and
+// build metadata stay out.
 const NON_RUNTIME_DIRS = new Set([
   "node_modules",
   "src",
@@ -16,6 +17,14 @@ const NON_RUNTIME_DIRS = new Set([
   "__tests__",
   "docs",
   "public",
+]);
+
+const NON_RUNTIME_FILES = new Set([
+  "package.json",
+  "bun.lock",
+  "bun.lockb",
+  "bunfig.toml",
+  "tsconfig.json",
 ]);
 
 export interface CopyRuntimeAppFoldersOptions {
@@ -32,12 +41,19 @@ export function copyRuntimeAppFolders(
   const outputRoot =
     outputDirectory === null ? null : resolve(buildRoot, outputDirectory);
   for (const entry of readdirSync(buildRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
     if (entry.name.startsWith(".")) continue;
-    if (NON_RUNTIME_DIRS.has(entry.name)) continue;
+    if (entry.isDirectory()) {
+      if (NON_RUNTIME_DIRS.has(entry.name)) continue;
+    } else if (entry.isFile() || entry.isSymbolicLink()) {
+      if (NON_RUNTIME_FILES.has(entry.name)) continue;
+    } else {
+      continue;
+    }
     const source = join(buildRoot, entry.name);
     if (outputRoot !== null && resolve(source) === outputRoot) continue;
     cpSync(source, join(releaseDir, entry.name), { recursive: true });
-    log(`copied ${entry.name}/ into the release`);
+    log(
+      `copied ${entry.name}${entry.isDirectory() ? "/" : ""} into the release`,
+    );
   }
 }

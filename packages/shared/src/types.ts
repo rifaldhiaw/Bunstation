@@ -63,6 +63,8 @@ export interface AppWithEnvironments extends App {
   environments: Environment[];
 }
 
+export type ReleaseKind = "static" | "source" | "bundle" | "aot";
+
 export interface Release {
   id: string;
   appId: string;
@@ -70,6 +72,7 @@ export interface Release {
   gitRef: string;
   bunVersion: string;
   artifactPath: string;
+  artifactKind: ReleaseKind;
   artifactBytes: number;
   createdAt: string;
 }

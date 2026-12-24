@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { inferReleaseKind } from "./release-kind.ts";
 
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS apps (
@@ -23,6 +24,7 @@ const SCHEMA: string[] = [
     git_ref TEXT NOT NULL,
     bun_version TEXT NOT NULL,
     artifact_path TEXT NOT NULL,
+    artifact_kind TEXT NOT NULL DEFAULT 'source',
     artifact_bytes INTEGER NOT NULL,
     created_at TEXT NOT NULL
   )`,
@@ -188,6 +190,8 @@ export function openDatabase(path: string): Database {
   ensureColumn(db, "environments", "blue_release_id", "TEXT");
   ensureColumn(db, "environments", "green_release_id", "TEXT");
   ensureColumn(db, "environments", "subdomain", "TEXT");
+  ensureColumn(db, "releases", "artifact_kind", "TEXT");
+  migrateReleaseKinds(db);
   migrateSnapshotReasons(db);
   ensureColumn(
     db,
@@ -206,6 +210,19 @@ function dropLegacyAppColumns(db: Database): void {
   if (columns.some((column) => column.name === "tag_pattern")) {
     db.run("ALTER TABLE apps DROP COLUMN tag_pattern");
   }
+}
+
+function migrateReleaseKinds(db: Database): void {
+  const rows = db
+    .query("SELECT id, artifact_path FROM releases WHERE artifact_kind IS NULL")
+    .all() as Array<{ id: string; artifact_path: string }>;
+  if (rows.length === 0) return;
+  const update = db.query("UPDATE releases SET artifact_kind = ? WHERE id = ?");
+  db.transaction(() => {
+    for (const row of rows) {
+      update.run(inferReleaseKind(row.artifact_path), row.id);
+    }
+  })();
 }
 
 function migrateSnapshotReasons(db: Database): void {

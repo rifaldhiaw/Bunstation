@@ -96,10 +96,17 @@ async function loadPlugins(bunfigPath, root) {
     throw new Error("could not load bunfig.toml: " + message(error));
   }
   const configured = config?.serve?.static?.plugins;
-  if (!Array.isArray(configured)) return [];
+  if (configured === undefined) return [];
+  if (!Array.isArray(configured)) {
+    throw new Error("serve.static.plugins in bunfig.toml must be an array");
+  }
   const plugins = [];
   for (const specifier of configured) {
-    if (typeof specifier !== "string" || specifier === "") continue;
+    if (typeof specifier !== "string" || specifier.trim() === "") {
+      throw new Error(
+        "serve.static.plugins in bunfig.toml must list plugin specifiers",
+      );
+    }
     let path;
     try {
       path =
@@ -122,7 +129,10 @@ async function loadPlugins(bunfigPath, root) {
     const module = await import(path);
     const plugin = pluginFrom(module);
     if (plugin === null) {
-      throw new Error(specifier + " from bunfig.toml is not a Bun plugin");
+      throw new Error(
+        specifier +
+          " from bunfig.toml is not a Bun plugin (expected a default export with setup)",
+      );
     }
     plugins.push(plugin);
     console.log("using bunfig plugin: " + specifier);
@@ -131,25 +141,16 @@ async function loadPlugins(bunfigPath, root) {
 }
 
 function pluginFrom(module) {
-  for (const candidate of [module?.default, module]) {
-    if (
-      candidate !== null &&
-      typeof candidate === "object" &&
-      typeof candidate.setup === "function"
-    ) {
-      return candidate;
-    }
-  }
-  if (module !== null && typeof module === "object") {
-    for (const value of Object.values(module)) {
-      if (
-        value !== null &&
-        typeof value === "object" &&
-        typeof value.setup === "function"
-      ) {
-        return value;
-      }
-    }
+  const candidate =
+    module !== null && typeof module === "object"
+      ? (module.default ?? module)
+      : null;
+  if (
+    candidate !== null &&
+    typeof candidate === "object" &&
+    typeof candidate.setup === "function"
+  ) {
+    return candidate;
   }
   return null;
 }

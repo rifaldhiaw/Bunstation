@@ -709,6 +709,7 @@ describe("management API", () => {
         gitRef: "refs/heads/main",
         bunVersion: process.versions.bun,
         artifactPath: `/tmp/${sha}.aot`,
+        artifactKind: "aot",
         artifactBytes: 100,
       });
     const first = createRelease(SHA_A);
@@ -733,11 +734,15 @@ describe("management API", () => {
       await runQueueUntilLive(promoted.body.deployment.id);
     }
     const versions = await send<{
-      versions: Array<{ id: string; productionCurrent: boolean }>;
+      versions: Array<{
+        id: string;
+        productionCurrent: boolean;
+        artifactKind: string;
+      }>;
     }>(managementBase, `/api/v1/apps/${app.id}/versions`);
     expect(
       versions.body.versions.find((item) => item.id === second.id),
-    ).toMatchObject({ productionCurrent: true });
+    ).toMatchObject({ productionCurrent: true, artifactKind: "aot" });
 
     const rollback = await send<DeploymentResponse>(
       managementBase,

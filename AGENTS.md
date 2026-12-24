@@ -100,7 +100,9 @@ processes in `pipeline.test.ts`); keep them offline and deterministic.
 EXISTS` in `SCHEMA`. New columns: `ensureColumn(db, table, column,
 definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   Changing a CHECK constraint needs an explicit migration (see
-  `migrateSnapshotReasons`). Multi-row updates use `db.transaction`.
+  `migrateSnapshotReasons`). Multi-row updates use `db.transaction`. Legacy
+  releases backfill `artifact_kind` from their manifest or path
+  (`migrateReleaseKinds`).
 - **Deploy mode:** `App.deployMode` (`push` default, `ci`; column
   `apps.deploy_mode` added with `ensureColumn`, validated in `AppService`,
   `INVALID_DEPLOY_MODE`) decides what queues staging deploys. `push` apps get a
@@ -135,17 +137,24 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   to `releases/<id>/public` when set; manifest `artifact: "entry"` and
   `artifactPath` is the entry file. `bundle` runs `artifact-script.ts` with
   `Bun.build` (minify, `app-[name]-[hash].[ext]`, `publicPath: "/"`,
-  `[serve.static]` plugins from bunfig), picks the server entry output from the
+  `[serve.static]` plugins from bunfig — specifiers must export the plugin as
+  default, malformed config fails the build), picks the server entry output
+  from the
   metafile and renames it to `releases/<id>/app.js` (`app.html`
   for an HTML entry), copying `public/` or `outputDirectory` to
   `releases/<id>/public` (`artifact: "bundle"`). `aot` runs the same script
   with `compile: { aot: true, runtime: false, assets }`, embeds `public/` plus
   files the compiler warns are read (retrying once) and writes
   `releases/<id>/app.aot` (`artifact: "app.aot"`). Bundle and AOT releases also
-  copy top-level runtime app folders (e.g. migrations folders, `templates/`,
-  `data/` seeds; excluding `src/`, `node_modules/`, build output, tests, docs,
-  hidden dirs and `public/`) into `releases/<id>` so cwd-relative app files
-  resolve at runtime. Manifest + release row →
+  copy top-level runtime app entries (directories and files: migrations
+  folders, `templates/`, config files, `data/` seeds; excluding `src/`,
+  `node_modules/`, build output, tests, docs, hidden entries, `public/` and
+  build metadata `package.json`/`bun.lock`/`bunfig.toml`/`tsconfig.json`) into
+  `releases/<id>` so cwd-relative app files resolve at runtime. Each release
+  stores `artifactKind` (`static`, `source`, `bundle`, `aot`) in `releases`
+  (column `releases.artifact_kind`, legacy rows migrated from their manifest)
+  and the manifest; runtime layout, supervisor command and static detection
+  branch on it, never on path suffixes. Manifest + release row →
   activate → health check → rollback → prune releases. Logs stored (last 2000)
   and streamed over SSE (`deployments/:id/logs/stream`, `Last-Event-ID`
   resume, ends on terminal). One active deploy per app-env; newer queued

@@ -243,6 +243,7 @@ describe("dashboard api client", () => {
         gitRef: "refs/heads/main",
         bunVersion: process.versions.bun,
         artifactPath: "/tmp/fake-app.aot",
+        artifactKind: "aot",
         artifactBytes: 123,
       });
       station.core.queue.enqueue({

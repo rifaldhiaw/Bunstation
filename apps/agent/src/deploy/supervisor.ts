@@ -40,9 +40,9 @@ export interface RunSpec {
   appRoot: string;
 }
 
-/** Runs a release with the shared Bun runtime; older releases are AOT files. */
+/** Runs a release with the shared Bun runtime; `aot` releases use their program file. */
 export function appCommand(spec: RunSpec): string[] {
-  if (spec.release.artifactPath.endsWith(".aot")) {
+  if (spec.release.artifactKind === "aot") {
     return [spec.bunPath, "--aot-program-file", spec.release.artifactPath];
   }
   // --smol trades some speed for a lower memory floor: prototypes on a small

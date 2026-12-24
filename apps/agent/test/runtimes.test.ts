@@ -242,6 +242,7 @@ describe("RuntimesService", () => {
       gitRef: "refs/heads/main",
       bunVersion: "1.6.0",
       artifactPath: "/tmp/app.aot",
+      artifactKind: "aot",
       artifactBytes: 1,
     });
     expect(() => harness.service.remove("1.7.0")).toThrow("build runtime");
@@ -301,6 +302,7 @@ describe("RuntimesService", () => {
       gitRef: "refs/heads/main",
       bunVersion: "1.5.0",
       artifactPath: "/tmp/a.aot",
+      artifactKind: "aot",
       artifactBytes: 1,
     });
     const releaseAhead = harness.releases.create({
@@ -309,6 +311,7 @@ describe("RuntimesService", () => {
       gitRef: "refs/heads/main",
       bunVersion: "1.6.0",
       artifactPath: "/tmp/b.aot",
+      artifactKind: "aot",
       artifactBytes: 1,
     });
     for (const [appId, releaseId] of [

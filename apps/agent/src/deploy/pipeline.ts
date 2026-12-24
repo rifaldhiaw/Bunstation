@@ -10,7 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import {
   formatBytes,
   type App,
@@ -21,6 +21,7 @@ import {
   type EnvironmentName,
   type EnvTemplate,
   type Release,
+  type ReleaseKind,
   type SnapshotInfo,
   type SnapshotRestoreResult,
 } from "@bunstation/shared";
@@ -345,6 +346,8 @@ export class DeployPipeline implements DeployRunner {
       const artifactBytes = directoryBytes(releaseDir);
       const bunVersion = buildRuntime.version;
       const createdAt = nowIso();
+      const releaseKind: ReleaseKind =
+        plan.kind === "static" ? "static" : app.artifactMode;
       writeFileSync(
         join(releaseDir, "manifest.json"),
         `${JSON.stringify(
@@ -367,6 +370,7 @@ export class DeployPipeline implements DeployRunner {
                     ? "bundle"
                     : "app.aot",
             artifactMode: plan.kind === "static" ? "source" : app.artifactMode,
+            artifactKind: releaseKind,
             artifactBytes,
             buildMs,
             createdAt,
@@ -383,6 +387,7 @@ export class DeployPipeline implements DeployRunner {
         gitRef: deployment.ref,
         bunVersion,
         artifactPath,
+        artifactKind: releaseKind,
         artifactBytes,
       });
       log(
@@ -913,17 +918,12 @@ export class DeployPipeline implements DeployRunner {
     overrides: { port?: number; slot?: ColorSlot } = {},
   ): RunSpec {
     const releaseDir = join(paths.releasesDir, release.id);
-    const bunfigPath = join(releaseDir, "app", "bunfig.toml");
     const dataDir = envDataDir(paths, environment.name);
-    // A bundled app.js serves its HTML assets relative to the bundle, so it
-    // runs from the release dir; source and AOT releases run from DATA_DIR.
-    const bundled =
-      !release.artifactPath.endsWith(".aot") &&
-      dirname(release.artifactPath) === releaseDir;
     // Source releases keep the build tree at releases/<id>/app; bundle and
     // AOT releases put their entry beside the release directory itself.
-    const sourceRelease = !bundled && !release.artifactPath.endsWith(".aot");
+    const sourceRelease = release.artifactKind === "source";
     const appRoot = sourceRelease ? join(releaseDir, "app") : releaseDir;
+    const bunfigPath = join(appRoot, "bunfig.toml");
     return {
       app,
       environment,
@@ -1451,13 +1451,7 @@ interface HealthOptions {
 }
 
 function staticRootOf(release: Release): string | null {
-  try {
-    return statSync(release.artifactPath).isDirectory()
-      ? release.artifactPath
-      : null;
-  } catch {
-    return null;
-  }
+  return release.artifactKind === "static" ? release.artifactPath : null;
 }
 
 async function checkStaticHealth(options: {
