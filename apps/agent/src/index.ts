@@ -185,6 +185,9 @@ const core = createCore(
 
 core.queue.recoverInterrupted();
 core.cloudflare.resume();
+// Reconcile tunnel, DNS and the dashboard Access app on start, so an upgrade
+// or a manual change in Cloudflare repairs itself without a dashboard visit.
+void core.cloudflare.trySync();
 const schedules = new Schedules(
   { apps: core.apps, snapshots: core.snapshots, backups: core.backups },
   {

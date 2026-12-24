@@ -93,6 +93,7 @@ interface CfAccessApp {
   id: string;
   name?: string;
   domain?: string;
+  destinations?: Array<{ type?: string; uri?: string }>;
 }
 
 interface CfAccessPolicy {
@@ -125,6 +126,7 @@ const SELECT_COLUMNS = `id, mode, account_id, zone_id, zone_name, tunnel_id,
 
 const DASHBOARD_ACCESS_NAME = "Bunstation dashboard";
 const DASHBOARD_ACCESS_SESSION = "24h";
+const LEGACY_DASHBOARD_LABEL = "dashboard";
 
 export class CloudflareService {
   private readonly fetchImpl: CloudflareFetch;
@@ -132,6 +134,7 @@ export class CloudflareService {
   private readonly deployPort: number;
   private readonly managementPort: number;
   private readonly cloudflared: Cloudflared;
+  private readonly log?: (line: string) => void;
 
   constructor(
     private readonly db: Database,
@@ -145,6 +148,7 @@ export class CloudflareService {
     ).replace(/\/+$/, "");
     this.deployPort = options.deployPort ?? 7778;
     this.managementPort = options.managementPort ?? 7777;
+    this.log = options.log;
     this.cloudflared =
       options.cloudflared ??
       new LocalCloudflared({
@@ -537,6 +541,7 @@ export class CloudflareService {
       await this.pushIngress(updated, apiToken);
       await this.reconcileDns(updated, apiToken);
       await this.ensureDashboardAccess(updated, apiToken);
+      await this.cleanupLegacyDashboardHostname(updated, apiToken);
     } catch (error) {
       this.db
         .query(
@@ -735,6 +740,7 @@ export class CloudflareService {
       row.zone_name,
       row.dashboard_subdomain,
     );
+    const previousPolicyId = row.dashboard_access_policy_id;
     if (row.dashboard_access_app_id !== null) {
       let existing: CfAccessApp | null;
       try {
@@ -745,26 +751,36 @@ export class CloudflareService {
       } catch (error) {
         throw accessSetupError(error);
       }
-      if (existing !== null && row.dashboard_access_policy_id !== null) {
-        if ((existing.domain ?? "").toLowerCase() !== hostname.toLowerCase()) {
-          await this.updateDashboardAccess(
-            row,
-            apiToken,
-            existing.id,
-            hostname,
-            row.dashboard_access_policy_id,
-          );
-        }
+      if (existing !== null) {
+        const existingHostname = accessAppHostname(existing);
+        const current =
+          previousPolicyId !== null &&
+          (existingHostname === "" ||
+            existingHostname === hostname.toLowerCase());
+        if (current) return;
+        // The app sits on another hostname (a rename, or the legacy
+        // `dashboard.<zone>` default) or lost its policy. Create the new app
+        // on the new hostname first, then drop the old one, using only the
+        // create and delete calls.
+        const created = await this.createDashboardAccess(
+          row,
+          apiToken,
+          hostname,
+        );
+        this.storeDashboardAccess(created, row);
+        await this.deleteAccessResources(
+          row,
+          apiToken,
+          existing.id,
+          previousPolicyId,
+        );
         return;
       }
-      if (existing !== null) {
-        // The app is there but its policy id is gone; replace both.
-        await this.deleteAccessResources(row, apiToken, existing.id, null);
-      } else if (row.dashboard_access_policy_id !== null) {
+      if (previousPolicyId !== null) {
         try {
           await this.cfFetchOrNull(
             apiToken,
-            `/accounts/${row.account_id}/access/policies/${row.dashboard_access_policy_id}`,
+            `/accounts/${row.account_id}/access/policies/${previousPolicyId}`,
             { method: "DELETE" },
           );
         } catch {
@@ -773,6 +789,13 @@ export class CloudflareService {
       }
     }
     const created = await this.createDashboardAccess(row, apiToken, hostname);
+    this.storeDashboardAccess(created, row);
+  }
+
+  private storeDashboardAccess(
+    created: { appId: string; policyId: string },
+    row: CloudflareRow,
+  ): void {
     this.db
       .query(
         `UPDATE cloudflare
@@ -785,24 +808,39 @@ export class CloudflareService {
     row.dashboard_access_policy_id = created.policyId;
   }
 
-  private async updateDashboardAccess(
+  /**
+   * Removes the CNAME left behind by the old `dashboard.<zone>` default once
+   * the dashboard hostname has moved elsewhere, unless an app, custom domain
+   * or the hooks hostname uses it.
+   */
+  private async cleanupLegacyDashboardHostname(
     row: CloudflareRow,
     apiToken: string,
-    appId: string,
-    hostname: string,
-    policyId: string,
   ): Promise<void> {
+    const legacy = `${LEGACY_DASHBOARD_LABEL}.${row.zone_name}`;
+    const current = dashboardHostnameFor(
+      row.zone_name,
+      row.dashboard_subdomain,
+    );
+    if (legacy === current || legacy === hooksHostnameFor(row.zone_name)) {
+      return;
+    }
+    if (
+      this.desiredHostnames(row.zone_name).some(
+        (entry) => entry.hostname === legacy,
+      )
+    ) {
+      return;
+    }
     try {
-      await this.cfFetch<CfAccessApp>(
+      await this.deleteCnameRecord(
         apiToken,
-        `/accounts/${row.account_id}/access/apps/${appId}`,
-        {
-          method: "PUT",
-          body: JSON.stringify(dashboardAccessAppBody(hostname, policyId)),
-        },
+        row.zone_id,
+        legacy,
+        `${row.tunnel_id}.cfargotunnel.com`,
       );
-    } catch (error) {
-      throw accessSetupError(error);
+    } catch {
+      // Hygiene only; the next sync tries again.
     }
   }
 
@@ -1285,6 +1323,9 @@ export class CloudflareService {
         }
         await this.pushIngress(row, apiToken);
         await this.reconcileDns(row, apiToken);
+        if (row.dashboard_access === 1) {
+          await this.cleanupLegacyDashboardHostname(row, apiToken);
+        }
       }
       const now = nowIso();
       this.db
@@ -1572,6 +1613,7 @@ export class CloudflareService {
   }
 
   private setSyncError(message: string): void {
+    this.log?.(`[cloudflare] ${message}`);
     this.db
       .query(
         "UPDATE cloudflare SET last_sync_error = ?, updated_at = ? WHERE id = 1",
@@ -1654,6 +1696,11 @@ export class CloudflareService {
 
 function disabledDashboardAccess(): CloudflareStatus["dashboardAccess"] {
   return { enabled: false, subdomain: null, hostname: null, url: null };
+}
+
+function accessAppHostname(app: CfAccessApp): string {
+  const raw = app.domain ?? app.destinations?.[0]?.uri ?? "";
+  return (raw.trim().toLowerCase().split("/")[0] ?? "").trim();
 }
 
 function dashboardAccessAppBody(hostname: string, policyId: string) {

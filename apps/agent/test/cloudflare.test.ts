@@ -1003,10 +1003,9 @@ describe("CloudflareService", () => {
       hostname: "panel.example.com",
     });
     expect(fake.accessApps).toHaveLength(1);
-    expect(fake.accessApps[0]).toMatchObject({
-      id: appId,
-      domain: "panel.example.com",
-    });
+    expect(fake.accessApps[0]).toMatchObject({ domain: "panel.example.com" });
+    expect(fake.accessApps[0]!.id).not.toBe(appId);
+    expect(fake.accessApps.some((app) => app.id === appId)).toBe(false);
     expect(fake.accessPolicies).toHaveLength(1);
     expect(
       fake.ingress.find((rule) => rule.hostname === "panel.example.com")
@@ -1094,6 +1093,111 @@ describe("CloudflareService", () => {
     });
     await service.trySync();
     expect(service.status().lastSyncError).toContain("and by dashboard access");
+  });
+
+  test("migrates a dashboard access app left on the legacy hostname", async () => {
+    const { apps, db, fake, service } = createHarness();
+    apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await service.connect({ apiToken: "good-token", zoneName: "example.com" });
+    fake.accessPolicies.push({
+      id: "policy-legacy",
+      name: "Bunstation dashboard",
+      decision: "allow",
+      include: [],
+    });
+    fake.accessApps.push({
+      id: "access-app-legacy",
+      name: "Bunstation dashboard",
+      domain: "dashboard.example.com",
+      policies: [{ id: "policy-legacy", precedence: 1 }],
+    });
+    fake.seedRecord({
+      type: "CNAME",
+      name: "dashboard.example.com",
+      content: "tunnel-1.cfargotunnel.com",
+      proxied: true,
+    });
+    db.query(
+      `UPDATE cloudflare
+       SET dashboard_access = 1, dashboard_access_app_id = 'access-app-legacy',
+           dashboard_access_policy_id = 'policy-legacy'
+       WHERE id = 1`,
+    ).run();
+
+    await service.trySync();
+    expect(service.status().lastSyncError).toBeNull();
+    expect(service.status().dashboardAccess).toEqual({
+      enabled: true,
+      subdomain: null,
+      hostname: "bunstation.example.com",
+      url: "https://bunstation.example.com",
+    });
+    expect(fake.accessApps).toHaveLength(1);
+    expect(fake.accessApps[0]).toMatchObject({
+      domain: "bunstation.example.com",
+    });
+    expect(fake.accessApps.some((app) => app.id === "access-app-legacy")).toBe(
+      false,
+    );
+    expect(fake.accessPolicies).toHaveLength(1);
+    expect(fake.accessPolicies[0]!.id).not.toBe("policy-legacy");
+    expect(
+      fake.ingress.find((rule) => rule.hostname === "bunstation.example.com")
+        ?.service,
+    ).toBe("http://127.0.0.1:7777");
+    expect(
+      fake.ingress.some((rule) => rule.hostname === "dashboard.example.com"),
+    ).toBe(false);
+    expect(fake.recordsFor("bunstation.example.com")).toHaveLength(1);
+    expect(fake.recordsFor("dashboard.example.com")).toHaveLength(0);
+
+    // The stale CNAME is kept when an app now runs on dashboard.<zone>.
+    const other = createHarness();
+    other.apps.create({
+      name: "dashboard",
+      repoUrl: "https://github.com/acme/dashboard",
+    });
+    await other.service.connect({
+      apiToken: "good-token",
+      zoneName: "example.com",
+    });
+    other.fake.accessPolicies.push({
+      id: "policy-legacy",
+      name: "Bunstation dashboard",
+      decision: "allow",
+      include: [],
+    });
+    other.fake.accessApps.push({
+      id: "access-app-legacy",
+      name: "Bunstation dashboard",
+      domain: "dashboard.example.com",
+      policies: [{ id: "policy-legacy", precedence: 1 }],
+    });
+    other.db
+      .query(
+        `UPDATE cloudflare
+         SET dashboard_access = 1,
+             dashboard_access_app_id = 'access-app-legacy',
+             dashboard_access_policy_id = 'policy-legacy'
+         WHERE id = 1`,
+      )
+      .run();
+    await other.service.trySync();
+    expect(other.service.status().lastSyncError).toBeNull();
+    expect(other.fake.recordsFor("dashboard.example.com")).toHaveLength(1);
+    expect(
+      other.fake.ingress.find(
+        (rule) => rule.hostname === "dashboard.example.com",
+      )?.service,
+    ).toBe("http://127.0.0.1:20001");
+    expect(
+      other.fake.ingress.find(
+        (rule) => rule.hostname === "bunstation.example.com",
+      )?.service,
+    ).toBe("http://127.0.0.1:7777");
   });
 
   test("shutdown leaves an injected cloudflared runner alone and stop stops it", async () => {

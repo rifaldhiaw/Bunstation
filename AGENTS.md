@@ -261,17 +261,23 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
   hostname like an app subdomain (null = default label, `@` = zone apex, one
   DNS label, `409 SUBDOMAIN_CONFLICT` against app hostnames, custom domains
   and `hooks`);
-  renaming while enabled routes the new hostname first, then moves the Access
-  app's domain and removes the old CNAME, rolling the label back on failure.
-  App subdomain changes reject the current dashboard hostname, `pushIngress`
-  fails with `SUBDOMAIN_CONFLICT` when a hostname is duplicated so the
-  dashboard is never silently shadowed, and `addCustomDomain` rejects the
-  dashboard hostname while access is on. The token needs Account → Access:
+  renaming while enabled routes the new hostname first, then replaces the
+  Access app (a new app on the new hostname created before the old app and
+  policy are deleted, so only create/delete calls are used) and removes the
+  old CNAME, rolling the label back on failure. An app left on the legacy
+  `dashboard.<zone>` hostname migrates to the current hostname on the next
+  sync, which drops that stale CNAME unless an app, custom domain or `hooks`
+  uses it; `index.ts` runs a cloudflare `trySync` at startup so upgrades and
+  drift repair themselves, and sync errors are logged through the service
+  `log` callback. App subdomain changes reject the current dashboard hostname,
+  `pushIngress` fails with `SUBDOMAIN_CONFLICT` when a hostname is duplicated
+  so the dashboard is never silently shadowed, and `addCustomDomain` rejects
+  the dashboard hostname while access is on. The token needs Account → Access:
   Apps and Policies: Edit, and Zero Trust must have been opened once on the
   account to accept the free plan — that is the documented manual step;
   failures return `400 CLOUDFLARE_ACCESS_SETUP` with the hint and roll back.
-  Sync verifies the Access app still exists and creates or updates it before
-  routing the hostname, so the dashboard is never exposed without its gate;
+  Sync verifies the Access app still exists and creates it before routing the
+  hostname, so the dashboard is never exposed without its gate;
   disabling removes the ingress entry, the CNAME and the Access resources, and
   disconnect deletes them too. The status carries
   `dashboardAccess { enabled, subdomain, hostname, url }`.
