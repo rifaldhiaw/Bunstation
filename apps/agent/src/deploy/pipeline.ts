@@ -39,11 +39,9 @@ import { errorMessage, HttpError } from "../lib/errors.ts";
 import { colorPort, FrontDoor } from "./frontdoor.ts";
 import { newId, nowIso } from "../lib/ids.ts";
 import { appPaths, envDataDir, type AppPaths } from "../lib/paths.ts";
-import {
-  detectEnvTemplate,
-  diagnoseDeploymentFailure,
-  missingTemplateKeys,
-} from "../lib/env-template.ts";
+import { detectEnvTemplate, missingTemplateKeys } from "../lib/env-template.ts";
+import { diagnoseDeploymentFailure } from "./failure-hints.ts";
+import { copyRuntimeAppFolders } from "./release-files.ts";
 import type { EnvTemplateService } from "../services/env-templates.ts";
 import type { ReleaseService } from "../services/releases.ts";
 import type { RuntimesService } from "../services/runtimes.ts";
@@ -77,23 +75,6 @@ export interface DeployPipelineOptions {
   runtimes?: RuntimesService;
   builder?: Builder;
 }
-
-// Bundle and AOT releases copy the app's runtime folders beside the entry so
-// cwd-relative lookups (migrations, templates, data seeds) keep working like a
-// source release. Source trees, dependencies and build output stay out.
-const NON_RUNTIME_DIRS = new Set([
-  "node_modules",
-  "src",
-  "dist",
-  "build",
-  "out",
-  "coverage",
-  "test",
-  "tests",
-  "__tests__",
-  "docs",
-  "public",
-]);
 
 export class DeployPipeline implements DeployRunner {
   private readonly healthTimeoutMs: number;
@@ -348,7 +329,12 @@ export class DeployPipeline implements DeployRunner {
             });
             log("copied public/ into the release");
           }
-          this.copyAppFiles(buildRoot, releaseDir, plan.outputDirectory, log);
+          copyRuntimeAppFolders({
+            buildRoot,
+            releaseDir,
+            outputDirectory: plan.outputDirectory,
+            log,
+          });
         } catch (error) {
           rmSync(releaseDir, { recursive: true, force: true });
           throw error;
@@ -1109,25 +1095,6 @@ export class DeployPipeline implements DeployRunner {
     );
     if (result.code !== 0) {
       throw new Error(`bun run build failed with exit code ${result.code}`);
-    }
-  }
-
-  private copyAppFiles(
-    buildRoot: string,
-    releaseDir: string,
-    outputDirectory: string | null,
-    log: (line: string) => void,
-  ): void {
-    const outputRoot =
-      outputDirectory === null ? null : resolve(buildRoot, outputDirectory);
-    for (const entry of readdirSync(buildRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      if (entry.name.startsWith(".")) continue;
-      if (NON_RUNTIME_DIRS.has(entry.name)) continue;
-      const source = join(buildRoot, entry.name);
-      if (outputRoot !== null && resolve(source) === outputRoot) continue;
-      cpSync(source, join(releaseDir, entry.name), { recursive: true });
-      log(`copied ${entry.name}/ into the release`);
     }
   }
 

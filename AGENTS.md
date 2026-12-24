@@ -16,8 +16,8 @@ All v1 items are built; there is no open tracker.
   `snapshots`, `backups`, `schedules`, `notifications`, `storage`,
   `system-health`, `updates`, `deploy-queue`). `deploy/` has
   the pipeline/runtime (`pipeline`, `builder`, `build-config`,
-  `artifact-script`, `frontdoor`, `static-files`, `source`, `supervisor`,
-  `systemd`).
+  `artifact-script`, `failure-hints`, `release-files`, `frontdoor`,
+  `static-files`, `source`, `supervisor`, `systemd`).
   `integrations/` has `cloudflare`, `cloudflared`, `github`.
 - `apps/agent/test/`: `bun:test` suites with fake fetch/run/scheduler/systemd;
   fixtures in `fixtures/`.
@@ -164,8 +164,10 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
 - **Env templates and deploy hints:** `lib/env-template.ts` parses
   `.env.example`/`.env.sample`/`.env.template` (dotenv keys, `export`,
   commented lines as optional, skips `RESERVED_ENV_KEYS`, placeholder
-  defaults; never reads `.env`), detects the template in a build root, computes
-  missing keys and diagnoses common failures. `EnvTemplateService`
+  defaults; never reads `.env`), detects the template in a build root and
+  computes missing keys. `deploy/failure-hints.ts` turns startup failures into
+  hints (`diagnoseDeploymentFailure`, mode-aware for source vs bundle/AOT).
+  `EnvTemplateService`
   (`services/env-templates.ts`) stores the latest template per app in
   `env_templates` (`GET /apps/:appId/env-template`), scans a repo through the
   GitHub API for the add-app dialog
