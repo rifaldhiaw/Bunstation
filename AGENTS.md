@@ -141,8 +141,10 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   with `compile: { aot: true, runtime: false, assets }`, embeds `public/` plus
   files the compiler warns are read (retrying once) and writes
   `releases/<id>/app.aot` (`artifact: "app.aot"`). Bundle and AOT releases also
-  copy a top-level `drizzle/` folder into `releases/<id>` so cwd-relative
-  migrations resolve at runtime. Manifest + release row →
+  copy top-level runtime app folders (e.g. migrations folders, `templates/`,
+  `data/` seeds; excluding `src/`, `node_modules/`, build output, tests, docs,
+  hidden dirs and `public/`) into `releases/<id>` so cwd-relative app files
+  resolve at runtime. Manifest + release row →
   activate → health check → rollback → prune releases. Logs stored (last 2000)
   and streamed over SSE (`deployments/:id/logs/stream`, `Last-Event-ID`
   resume, ends on terminal). One active deploy per app-env; newer queued
@@ -189,7 +191,7 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   `releases/<id>/app.js` with cwd at the release dir (its HTML manifest paths
   resolve from there); `aot` runs `releases/<id>/app.aot` with cwd its release
   dir. `RunSpec.workingDir` is always `appRoot` so relative app files
-  (`drizzle/`, `public/`, `data/app.db`) behave like local `bun <entry>`;
+  (migrations folders, `public/`, `data/app.db`) behave like local `bun <entry>`;
   `RunSpec.appRoot` (`releases/<id>/app` for source, `releases/<id>` for
   bundle/AOT) gets its `data/` path mapped to the environment's `DATA_DIR`
   (`BindPaths=<DATA_DIR>:<appRoot>/data` on systemd, a symlink in

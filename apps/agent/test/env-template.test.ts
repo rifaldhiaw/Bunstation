@@ -356,7 +356,16 @@ describe("env templates", () => {
         "error: Can't find meta/_journal.json file",
       ),
     ).toEqual([
-      "The migrations folder wasn't found. Resolve app files (drizzle/, public/) from import.meta.dir, and write runtime files to DATA_DIR.",
+      "The migrations folder wasn't found. Resolve runtime app files from import.meta.dir, and write runtime files to DATA_DIR.",
+    ]);
+    expect(
+      diagnoseDeploymentFailure(
+        [],
+        "error: Can't find meta/_journal.json file",
+        "bundle",
+      ),
+    ).toEqual([
+      "The migrations folder wasn't found. Bundle and AOT releases copy top-level app folders only: keep migrations folders at the app root, not under src/, and write runtime files to DATA_DIR.",
     ]);
   });
 });

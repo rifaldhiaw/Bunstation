@@ -78,6 +78,23 @@ export interface DeployPipelineOptions {
   builder?: Builder;
 }
 
+// Bundle and AOT releases copy the app's runtime folders beside the entry so
+// cwd-relative lookups (migrations, templates, data seeds) keep working like a
+// source release. Source trees, dependencies and build output stay out.
+const NON_RUNTIME_DIRS = new Set([
+  "node_modules",
+  "src",
+  "dist",
+  "build",
+  "out",
+  "coverage",
+  "test",
+  "tests",
+  "__tests__",
+  "docs",
+  "public",
+]);
+
 export class DeployPipeline implements DeployRunner {
   private readonly healthTimeoutMs: number;
   private readonly healthPollMs: number;
@@ -120,7 +137,9 @@ export class DeployPipeline implements DeployRunner {
       return await this.runDeployment(deployment, deployContext, state);
     } catch (error) {
       const failure = errorMessage(error);
-      const hints = diagnoseDeploymentFailure(recent, failure);
+      const artifactMode =
+        this.deps.apps.findById(deployment.appId)?.artifactMode ?? "source";
+      const hints = diagnoseDeploymentFailure(recent, failure, artifactMode);
       if (state.missingEnvKeys.length > 0) {
         hints.push(
           `Missing env vars from the template: ${state.missingEnvKeys.join(", ")}. Set them in Env vars.`,
@@ -329,12 +348,7 @@ export class DeployPipeline implements DeployRunner {
             });
             log("copied public/ into the release");
           }
-          if (isDirectory(join(buildRoot, "drizzle"))) {
-            cpSync(join(buildRoot, "drizzle"), join(releaseDir, "drizzle"), {
-              recursive: true,
-            });
-            log("copied drizzle/ into the release");
-          }
+          this.copyAppFiles(buildRoot, releaseDir, plan.outputDirectory, log);
         } catch (error) {
           rmSync(releaseDir, { recursive: true, force: true });
           throw error;
@@ -938,7 +952,7 @@ export class DeployPipeline implements DeployRunner {
       slot: overrides.slot,
       bunfigPath: existsSync(bunfigPath) ? bunfigPath : null,
       publicDir: serverPublicDir(releaseDir),
-      // Run from the app root so relative app files (imports, drizzle/,
+      // Run from the app root so relative app files (imports, migrations,
       // public/, data/app.db) behave like local `bun <entry>`; data/ maps to
       // DATA_DIR and the rest of the release tree stays read-only.
       workingDir: appRoot,
@@ -1095,6 +1109,25 @@ export class DeployPipeline implements DeployRunner {
     );
     if (result.code !== 0) {
       throw new Error(`bun run build failed with exit code ${result.code}`);
+    }
+  }
+
+  private copyAppFiles(
+    buildRoot: string,
+    releaseDir: string,
+    outputDirectory: string | null,
+    log: (line: string) => void,
+  ): void {
+    const outputRoot =
+      outputDirectory === null ? null : resolve(buildRoot, outputDirectory);
+    for (const entry of readdirSync(buildRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name.startsWith(".")) continue;
+      if (NON_RUNTIME_DIRS.has(entry.name)) continue;
+      const source = join(buildRoot, entry.name);
+      if (outputRoot !== null && resolve(source) === outputRoot) continue;
+      cpSync(source, join(releaseDir, entry.name), { recursive: true });
+      log(`copied ${entry.name}/ into the release`);
     }
   }
 

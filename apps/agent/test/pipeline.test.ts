@@ -46,7 +46,7 @@ const PACKAGED_SHA = "3".repeat(40);
 const NITRO_SHA = "4".repeat(40);
 const APP_DATA_SHA = "5".repeat(40);
 const MULTI_HTML_SHA = "6".repeat(40);
-const DRIZZLE_SHA = "7".repeat(40);
+const APP_FILES_SHA = "7".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -73,8 +73,8 @@ class ByShaSourceFetcher implements SourceFetcher {
                           ? join(FIXTURES, "app-data")
                           : input.sha === MULTI_HTML_SHA
                             ? join(FIXTURES, "multi-html")
-                            : input.sha === DRIZZLE_SHA
-                              ? join(FIXTURES, "drizzle")
+                            : input.sha === APP_FILES_SHA
+                              ? join(FIXTURES, "app-files")
                               : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
@@ -585,7 +585,7 @@ describe("DeployPipeline", () => {
     }
   });
 
-  test("copies drizzle/ into bundle and AOT releases for runtime migrations", async () => {
+  test("copies runtime app folders into bundle and AOT releases", async () => {
     const harness = createHarness(new ByShaSourceFetcher());
     try {
       const appId = harness.apps.findByName("hello")!.id;
@@ -596,7 +596,7 @@ describe("DeployPipeline", () => {
           appId,
           environment: "staging",
           ref: "refs/heads/main",
-          sha: DRIZZLE_SHA,
+          sha: APP_FILES_SHA,
           trigger: "dashboard",
         });
         expect(await harness.queue.processNext()).toBe(true);
@@ -616,13 +616,18 @@ describe("DeployPipeline", () => {
         expect(
           existsSync(join(releaseDir, "drizzle", "meta", "_journal.json")),
         ).toBe(true);
+        expect(existsSync(join(releaseDir, "templates", "greeting.txt"))).toBe(
+          true,
+        );
         const response = await fetch(`http://127.0.0.1:${environment.port}/`);
         expect(response.status).toBe(200);
         expect(await response.json()).toEqual({
           journal: { version: "7", dialect: "sqlite", entries: [] },
+          greeting: "hello templates",
         });
         const logs = harness.logs.list(deployment.id).join("\n");
         expect(logs).toContain("copied drizzle/ into the release");
+        expect(logs).toContain("copied templates/ into the release");
       }
     } finally {
       await disposeHarness(harness);

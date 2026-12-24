@@ -109,13 +109,13 @@ export const ARTIFACT_CHOICES: Record<ArtifactMode, ArtifactChoice> = {
   bundle: {
     value: "bundle",
     title: "Bundle",
-    note: "Builds one minified app.js; needs a build that survives bundling.",
+    note: "Builds one minified app.js; keep runtime folders (migrations, templates) at the app root, not under src/.",
     glyph: "bundle",
   },
   aot: {
     value: "aot",
     title: "AOT",
-    note: "Compiles a program file at build time; some packages need Source.",
+    note: "Compiles a program file at build time; keep runtime folders (migrations, templates) at the app root, not under src/; some packages need Source.",
     badge: "Experimental",
     glyph: "aot",
   },
@@ -309,7 +309,7 @@ export function fieldHint(
         ? "Deploy tokens and manual deploys default to this branch."
         : "GitHub pushes to this branch deploy to staging.";
     case "artifactMode":
-      return "Applies to Bun servers and Nitro. Static sites ignore it.";
+      return "Applies to Bun servers and Nitro. Static sites ignore it. Bundle and AOT copy top-level app folders only, not folders under src/.";
     case "deployMode":
       return "What queues staging deploys. Production still moves when you promote a staging release.";
   }
@@ -609,8 +609,8 @@ function artifactNote(mode: ArtifactMode): string {
     case "source":
       return "Artifact Source: the build tree runs with the shared Bun.";
     case "bundle":
-      return "Artifact Bundle: one app.js is built instead.";
+      return "Artifact Bundle: one app.js is built instead; top-level app folders are copied.";
     case "aot":
-      return "Artifact AOT: a program file is compiled instead (experimental).";
+      return "Artifact AOT: a program file is compiled instead (experimental); top-level app folders are copied.";
   }
 }

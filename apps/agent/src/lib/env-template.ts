@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   RESERVED_ENV_KEYS,
+  type ArtifactMode,
   type EnvTemplate,
   type EnvTemplateKey,
 } from "@bunstation/shared";
@@ -92,6 +93,7 @@ export function missingTemplateKeys(
 export function diagnoseDeploymentFailure(
   lines: string[],
   errorText: string,
+  artifactMode: ArtifactMode = "source",
 ): string[] {
   // Info lines that merely list template/env keys are not error evidence:
   // matching them made every BETTER_AUTH_* app get env hints on any failure.
@@ -115,7 +117,9 @@ export function diagnoseDeploymentFailure(
     )
   ) {
     hints.push(
-      "The migrations folder wasn't found. Resolve app files (drizzle/, public/) from import.meta.dir, and write runtime files to DATA_DIR.",
+      artifactMode === "source"
+        ? "The migrations folder wasn't found. Resolve runtime app files from import.meta.dir, and write runtime files to DATA_DIR."
+        : "The migrations folder wasn't found. Bundle and AOT releases copy top-level app folders only: keep migrations folders at the app root, not under src/, and write runtime files to DATA_DIR.",
     );
   }
   if (/default secret|missing secret|secret is required/i.test(text)) {
