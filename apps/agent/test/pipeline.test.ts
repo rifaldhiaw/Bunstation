@@ -45,6 +45,7 @@ const PLUGIN_SHA = "2".repeat(40);
 const PACKAGED_SHA = "3".repeat(40);
 const NITRO_SHA = "4".repeat(40);
 const APP_DATA_SHA = "5".repeat(40);
+const MULTI_HTML_SHA = "6".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -69,7 +70,9 @@ class ByShaSourceFetcher implements SourceFetcher {
                         ? join(FIXTURES, "nitro-site")
                         : input.sha === APP_DATA_SHA
                           ? join(FIXTURES, "app-data")
-                          : join(FIXTURES, "hello");
+                          : input.sha === MULTI_HTML_SHA
+                            ? join(FIXTURES, "multi-html")
+                            : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -531,6 +534,49 @@ describe("DeployPipeline", () => {
       const text = await css.text();
       expect(text).toContain("plugin-ran");
       expect(text).not.toContain("@plugin-marker");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("bundles HTML imports that share a basename under different directories", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      harness.apps.update(appId, {
+        artifactMode: "bundle",
+        entry: "src/server/index.ts",
+      });
+      const deployment = harness.queue.enqueue({
+        appId,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: MULTI_HTML_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live, live?.error ?? undefined).toMatchObject({
+        status: "live",
+        error: null,
+      });
+      const release = harness.releases.get(live!.releaseId!)!;
+      const releaseDir = join(
+        harness.dataDir,
+        "apps",
+        "hello",
+        "releases",
+        release.id,
+      );
+      expect(release.artifactPath).toBe(join(releaseDir, "app.js"));
+      const environment = harness.apps.findEnvironment(appId, "staging")!;
+      const base = `http://127.0.0.1:${environment.port}`;
+      const landing = await fetch(`${base}/`);
+      expect(landing.status).toBe(200);
+      expect(await landing.text()).toContain("landing-page");
+      const app = await fetch(`${base}/app`);
+      expect(app.status).toBe(200);
+      expect(await app.text()).toContain("app-page");
     } finally {
       await disposeHarness(harness);
     }

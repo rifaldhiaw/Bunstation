@@ -134,7 +134,7 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
 --production` (frozen when `bun.lock` exists) there, copies `outputDirectory`
   to `releases/<id>/public` when set; manifest `artifact: "entry"` and
   `artifactPath` is the entry file. `bundle` runs `artifact-script.ts` with
-  `Bun.build` (minify, `app-[name].[ext]`, `[serve.static]` plugins from
+  `Bun.build` (minify, `app-[name]-[hash].[ext]`, `[serve.static]` plugins from
   bunfig) and renames the entry output to `releases/<id>/app.js` (`app.html`
   for an HTML entry), copying `public/` or `outputDirectory` to
   `releases/<id>/public` (`artifact: "bundle"`). `aot` runs the same script

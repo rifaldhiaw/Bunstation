@@ -41,7 +41,7 @@ const result =
     : await Bun.build({
         entrypoints: [entry],
         outdir: releaseDir,
-        naming: "app-[name].[ext]",
+        naming: "app-[name]-[hash].[ext]",
         plugins: plugins,
         target: "bun",
         minify: true,
@@ -59,13 +59,24 @@ for (const log of result.logs) {
 if (!result.success) process.exit(1);
 
 if (mode !== "aot") {
-  const ext = parse(outfile).ext.slice(1);
-  const built = join(releaseDir, "app-" + parse(entry).name + "." + ext);
-  if (!existsSync(built)) {
-    console.error("bundle output was not written at " + built);
+  const ext = parse(outfile).ext;
+  const prefix = "app-" + parse(entry).name + "-";
+  const built = result.outputs.find((output) => {
+    const parsed = parse(output.path);
+    return (
+      output.kind === "entry-point" &&
+      parsed.ext === ext &&
+      parsed.name.startsWith(prefix)
+    );
+  });
+  if (built === undefined || !existsSync(built.path)) {
+    console.error(
+      "bundle output was not written at " +
+        join(releaseDir, prefix + "<hash>" + ext),
+    );
     process.exit(1);
   }
-  renameSync(built, outfile);
+  renameSync(built.path, outfile);
 }
 
 async function loadPlugins(bunfigPath, root) {
