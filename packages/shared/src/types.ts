@@ -40,6 +40,7 @@ export interface App {
   stagingBranch: string;
   artifactMode: ArtifactMode;
   deployMode: DeployMode;
+  startScript: boolean;
   createdAt: string;
 }
 
@@ -73,6 +74,7 @@ export interface Release {
   bunVersion: string;
   artifactPath: string;
   artifactKind: ReleaseKind;
+  startScript: boolean;
   artifactBytes: number;
   createdAt: string;
 }
@@ -207,6 +209,28 @@ export interface EnvTemplate {
 
 export interface EnvTemplateScanResult {
   template: EnvTemplate | null;
+  reason: string | null;
+}
+
+export interface RepoInspectSignals {
+  hasPackageJson: boolean;
+  vite: boolean;
+  nitro: boolean;
+  reactRouter: boolean;
+  startScript: boolean;
+  entry: string | null;
+}
+
+export interface RepoInspectResult {
+  repo: {
+    owner: string;
+    repo: string;
+    url: string;
+    defaultBranch: string;
+  } | null;
+  template: EnvTemplate | null;
+  templateReason: string | null;
+  signals: RepoInspectSignals | null;
   reason: string | null;
 }
 
@@ -363,6 +387,7 @@ export interface CreateAppInput {
   stagingBranch?: string;
   artifactMode?: ArtifactMode;
   deployMode?: DeployMode;
+  startScript?: boolean;
   env?: {
     staging?: EnvVar[];
     production?: EnvVar[];
@@ -377,6 +402,7 @@ export interface UpdateAppInput {
   stagingBranch?: string;
   artifactMode?: ArtifactMode;
   deployMode?: DeployMode;
+  startScript?: boolean;
 }
 
 export interface CreateDeployTokenInput {

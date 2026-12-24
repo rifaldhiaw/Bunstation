@@ -23,12 +23,20 @@ export function staticFileResponse(root: string, request: Request): Response {
   const candidate = normalize(join(base, pathname));
   if (candidate === base || candidate.startsWith(base + sep)) {
     if (isFile(candidate)) return new Response(Bun.file(candidate));
+    const nestedIndex = join(candidate, "index.html");
+    if (isFile(nestedIndex)) return new Response(Bun.file(nestedIndex));
   }
   const index = join(base, "index.html");
   if (hasExtension(pathname) || !existsSync(index)) {
     return new Response("Not Found", { status: 404 });
   }
-  return new Response(Bun.file(index), {
+  // React Router writes __spa-fallback.html when `/` was pre-rendered; use it
+  // for unmatched routes instead of replaying the pre-rendered `/` document.
+  const fallback =
+    pathname !== "/" && existsSync(join(base, "__spa-fallback.html"))
+      ? join(base, "__spa-fallback.html")
+      : index;
+  return new Response(Bun.file(fallback), {
     headers: { "content-type": "text/html; charset=utf-8" },
   });
 }

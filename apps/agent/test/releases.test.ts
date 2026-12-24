@@ -39,6 +39,7 @@ describe("ReleaseService.prune", () => {
       bunVersion: "1.5.0",
       artifactPath: `/tmp/release-${index}.aot`,
       artifactKind: "aot",
+      startScript: false,
       artifactBytes: 10,
     });
   }
@@ -167,6 +168,7 @@ describe("ReleaseService.prune", () => {
           bunVersion: "1.5.0",
           artifactPath: join(dir, "static", "public"),
           artifactKind: "static",
+          startScript: false,
           artifactBytes: 1,
         });
         expect(migrated.get(created.id)?.artifactKind).toBe("static");

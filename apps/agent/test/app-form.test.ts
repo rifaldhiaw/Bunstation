@@ -14,6 +14,7 @@ import {
   fieldPresets,
   isAdvancedDefault,
   planSummary,
+  shapeDraft,
   shapeFields,
   shapeFromApp,
   suggestAppName,
@@ -42,7 +43,7 @@ describe("app form", () => {
       advanced: ["rootDirectory", "healthPath", "stagingBranch"],
     });
     expect(shapeFields("bun")).toEqual({
-      primary: ["entry", "artifactMode"],
+      primary: ["entry"],
       advanced: [
         "rootDirectory",
         "outputDirectory",
@@ -50,8 +51,14 @@ describe("app form", () => {
         "stagingBranch",
       ],
     });
-    expect(shapeFields("nitro").primary).toEqual(["artifactMode"]);
-    expect(shapeFields("nitro").advanced).not.toContain("outputDirectory");
+    expect(shapeFields("nitro")).toEqual({
+      primary: [],
+      advanced: ["rootDirectory", "healthPath", "stagingBranch"],
+    });
+    expect(shapeFields("start")).toEqual({
+      primary: [],
+      advanced: ["rootDirectory", "healthPath", "stagingBranch"],
+    });
     expect(shapeFields("detect").advanced).toContain("entry");
     expect(fieldPresets("static")).toEqual([
       { label: "Vite · dist", field: "outputDirectory", value: "dist" },
@@ -63,18 +70,40 @@ describe("app form", () => {
     ]);
     expect(fieldPresets("bun")[0]?.value).toBe("src/server.ts");
     expect(fieldPresets("nitro")).toEqual([]);
-    expect(shapeFromApp({ entry: "src/index.ts", outputDirectory: null })).toBe(
-      "bun",
-    );
-    expect(shapeFromApp({ entry: null, outputDirectory: "dist" })).toBe(
-      "static",
-    );
-    expect(shapeFromApp({ entry: null, outputDirectory: null })).toBe("detect");
+    expect(
+      shapeFromApp({
+        entry: "src/index.ts",
+        outputDirectory: null,
+        startScript: false,
+      }),
+    ).toBe("bun");
+    expect(
+      shapeFromApp({
+        entry: null,
+        outputDirectory: "dist",
+        startScript: false,
+      }),
+    ).toBe("static");
+    expect(
+      shapeFromApp({
+        entry: null,
+        outputDirectory: null,
+        startScript: false,
+      }),
+    ).toBe("detect");
+    expect(
+      shapeFromApp({
+        entry: null,
+        outputDirectory: null,
+        startScript: true,
+      }),
+    ).toBe("start");
     expect(SHAPE_CHOICES.map((choice) => choice.title)).toEqual([
       "Static site",
       "Bun server",
       "Nitro",
-      "Detect it",
+      "Fullstack server",
+      "Decide after build",
     ]);
   });
 
@@ -165,6 +194,7 @@ describe("app form", () => {
       stagingBranch: "main",
       artifactMode: "source",
       deployMode: "push",
+      startScript: false,
     });
 
     expect(
@@ -172,7 +202,17 @@ describe("app form", () => {
         { ...base, entry: "src/index.ts", artifactMode: "bundle" },
         "bun",
       ),
-    ).toMatchObject({ entry: "src/index.ts", artifactMode: "bundle" });
+    ).toMatchObject({
+      entry: "src/index.ts",
+      artifactMode: "bundle",
+      startScript: false,
+    });
+    expect(buildCreateInput(base, "start")).toMatchObject({
+      entry: null,
+      outputDirectory: null,
+      artifactMode: "source",
+      startScript: true,
+    });
     expect(
       buildCreateInput({ ...base, deployMode: "ci" }, "detect"),
     ).toMatchObject({ deployMode: "ci" });
@@ -199,6 +239,7 @@ describe("app form", () => {
       stagingBranch: "main",
       artifactMode: "source",
       deployMode: "push",
+      startScript: false,
     });
     expect(
       buildUpdateInput({ ...base, deployMode: "ci" }, "static"),
@@ -215,6 +256,7 @@ describe("app form", () => {
       stagingBranch: "main",
       artifactMode: "aot",
       deployMode: "push",
+      startScript: false,
       createdAt: "2026-01-01T00:00:00.000Z",
     });
     expect(draft).toMatchObject({
@@ -233,8 +275,9 @@ describe("app form", () => {
       planSummary({ ...base, outputDirectory: "dist" }, "static"),
     ).toContain("no process to start");
     expect(planSummary(base, "nitro")).toContain(
-      "detect .output/server/index.mjs",
+      "run .output/server/index.mjs",
     );
+    expect(planSummary(base, "start")).toContain("bun --bun run start");
     expect(planSummary({ ...base, entry: "src/index.ts" }, "bun")).toContain(
       "run src/index.ts with the shared Bun runtime",
     );
@@ -261,8 +304,14 @@ describe("app form", () => {
     expect(advancedSummary("static", APP_FORM_DEFAULTS)).toBe(
       "Root: repo root · Health: / · Branch: main",
     );
+    expect(
+      advancedSummary("bun", { ...base, artifactMode: "bundle" }),
+    ).toContain("Artifact: Bundle");
+    expect(isAdvancedDefault("bun", { ...base, artifactMode: "bundle" })).toBe(
+      false,
+    );
     expect(fieldHint("artifactMode", "bun")).toContain(
-      "Static sites ignore it",
+      "Advanced for Bun server apps",
     );
     expect(fieldHint("stagingBranch", "bun")).toContain("GitHub pushes");
     expect(fieldHint("stagingBranch", "bun", "ci")).toContain("Deploy tokens");
@@ -274,8 +323,32 @@ describe("app form", () => {
       "static",
       "bun",
       "nitro",
+      "bun",
       "detect",
     ]);
+    expect(
+      shapeDraft(
+        {
+          ...base,
+          entry: "src/index.ts",
+          outputDirectory: "dist",
+          artifactMode: "bundle",
+        },
+        "bun",
+        "nitro",
+      ),
+    ).toMatchObject({
+      entry: "",
+      outputDirectory: "",
+      artifactMode: "source",
+    });
+    expect(
+      shapeDraft(
+        { ...base, entry: "src/index.ts", artifactMode: "bundle" },
+        "bun",
+        "static",
+      ),
+    ).toMatchObject({ entry: "", outputDirectory: "", artifactMode: "source" });
     expect(DEPLOY_MODE_CHOICE_LIST.map((choice) => choice.glyph)).toEqual([
       "push",
       "ci",

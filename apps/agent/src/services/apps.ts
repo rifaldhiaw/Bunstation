@@ -15,12 +15,12 @@ import {
 } from "@bunstation/shared";
 import { badRequest, conflict, HttpError, notFound } from "../lib/errors.ts";
 import { newId, nowIso } from "../lib/ids.ts";
-import { asRecord, getString } from "../lib/validation.ts";
+import { asRecord, getBoolean, getString } from "../lib/validation.ts";
 
 const APP_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 const APP_COLUMNS = `id, name, repo_url, root_directory, entry, output_directory,
-  health_path, staging_branch, artifact_mode, deploy_mode, created_at`;
+  health_path, staging_branch, artifact_mode, deploy_mode, start_script, created_at`;
 const ENVIRONMENT_COLUMNS = `id, app_id, name, port, subdomain, release_id,
   active_color, blue_release_id, green_release_id, created_at, updated_at`;
 
@@ -35,6 +35,7 @@ interface AppRow {
   staging_branch: string;
   artifact_mode: string;
   deploy_mode: string;
+  start_script: number;
   created_at: string;
 }
 
@@ -146,6 +147,7 @@ export class AppService {
       getString(record, "deployMode"),
       "push",
     );
+    const startScript = getBoolean(record, "startScript", false);
 
     const existing = this.db
       .query("SELECT id FROM apps WHERE name = ?")
@@ -168,6 +170,7 @@ export class AppService {
       stagingBranch,
       artifactMode,
       deployMode,
+      startScript,
       createdAt: now,
       environments: ENVIRONMENT_NAMES.map((environmentName, index) => ({
         id: newId(),
@@ -189,8 +192,9 @@ export class AppService {
         .query(
           `INSERT INTO apps
             (id, name, repo_url, root_directory, entry, output_directory,
-             health_path, staging_branch, artifact_mode, deploy_mode, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             health_path, staging_branch, artifact_mode, deploy_mode,
+             start_script, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           app.id,
@@ -203,6 +207,7 @@ export class AppService {
           app.stagingBranch,
           app.artifactMode,
           app.deployMode,
+          app.startScript ? 1 : 0,
           app.createdAt,
         );
       for (const environment of app.environments) {
@@ -277,13 +282,14 @@ export class AppService {
           existing.deployMode,
         )
       : existing.deployMode;
+    const startScript = getBoolean(record, "startScript", existing.startScript);
 
     this.db
       .query(
         `UPDATE apps
          SET root_directory = ?, entry = ?, output_directory = ?,
              health_path = ?, staging_branch = ?, artifact_mode = ?,
-             deploy_mode = ?
+             deploy_mode = ?, start_script = ?
          WHERE id = ?`,
       )
       .run(
@@ -294,6 +300,7 @@ export class AppService {
         stagingBranch,
         artifactMode,
         deployMode,
+        startScript ? 1 : 0,
         appId,
       );
     return this.get(appId);
@@ -513,6 +520,7 @@ function mapApp(row: AppRow): App {
       ? row.artifact_mode
       : "source",
     deployMode: isDeployMode(row.deploy_mode) ? row.deploy_mode : "push",
+    startScript: row.start_script === 1,
     createdAt: row.created_at,
   };
 }

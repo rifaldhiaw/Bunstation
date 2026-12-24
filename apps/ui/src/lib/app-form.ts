@@ -12,7 +12,7 @@ import type { ChoiceGlyphName } from "../components/icons.tsx";
 import { ApiError } from "./api.ts";
 import { errorMessage } from "./format.ts";
 
-export type AppShape = "static" | "bun" | "nitro" | "detect";
+export type AppShape = "static" | "bun" | "nitro" | "start" | "detect";
 
 export type PathField =
   | "rootDirectory"
@@ -79,13 +79,19 @@ export const SHAPE_CHOICES: readonly ShapeChoice[] = [
   {
     value: "nitro",
     title: "Nitro",
-    note: "A Nitro build; .output/server/index.mjs is run.",
+    note: "Runs a Nitro .output server, including Vite projects using the Nitro plugin.",
     glyph: "nitro",
   },
   {
+    value: "start",
+    title: "Fullstack server",
+    note: "Runs the package start script after the build (React Router SSR and similar frameworks).",
+    glyph: "bun",
+  },
+  {
     value: "detect",
-    title: "Detect it",
-    note: "Detect after build: Nitro, an output folder or a Bun entry.",
+    title: "Decide after build",
+    note: "Let the actual build output decide: Nitro .output, server build, static folder or Bun entry.",
     glyph: "detect",
   },
 ];
@@ -191,7 +197,7 @@ export function shapeFields(shape: AppShape): {
       };
     case "bun":
       return {
-        primary: ["entry", "artifactMode"],
+        primary: ["entry"],
         advanced: [
           "rootDirectory",
           "outputDirectory",
@@ -201,12 +207,17 @@ export function shapeFields(shape: AppShape): {
       };
     case "nitro":
       return {
-        primary: ["artifactMode"],
+        primary: [],
+        advanced: ["rootDirectory", "healthPath", "stagingBranch"],
+      };
+    case "start":
+      return {
+        primary: [],
         advanced: ["rootDirectory", "healthPath", "stagingBranch"],
       };
     default:
       return {
-        primary: ["artifactMode"],
+        primary: [],
         advanced: [
           "rootDirectory",
           "entry",
@@ -242,8 +253,9 @@ export function draftFromApp(app: App): AppFormDraft {
 }
 
 export function shapeFromApp(
-  app: Pick<App, "entry" | "outputDirectory">,
+  app: Pick<App, "entry" | "outputDirectory" | "startScript">,
 ): AppShape {
+  if (app.startScript) return "start";
   if (app.entry !== null) return "bun";
   if (app.outputDirectory !== null) return "static";
   return "detect";
@@ -309,7 +321,7 @@ export function fieldHint(
         ? "Deploy tokens and manual deploys default to this branch."
         : "GitHub pushes to this branch deploy to staging.";
     case "artifactMode":
-      return "Applies to Bun servers and Nitro. Static sites ignore it. Bundle and AOT copy top-level app folders only, not folders under src/.";
+      return "Advanced for Bun server apps. Nitro and fullstack start-script apps run from Source.";
     case "deployMode":
       return "What queues staging deploys. Production still moves when you promote a staging release.";
   }
@@ -415,8 +427,9 @@ export function buildCreateInput(
       : null,
     healthPath: normalizeHealthPath(draft.healthPath),
     stagingBranch: normalizeBranch(draft.stagingBranch),
-    artifactMode: shape === "static" ? "source" : draft.artifactMode,
+    artifactMode: shape === "bun" ? draft.artifactMode : "source",
     deployMode: draft.deployMode,
+    startScript: shape === "start",
   };
 }
 
@@ -435,23 +448,27 @@ export function buildUpdateInput(
       : null,
     healthPath: normalizeHealthPath(draft.healthPath),
     stagingBranch: normalizeBranch(draft.stagingBranch),
-    artifactMode: shape === "static" ? "source" : draft.artifactMode,
+    artifactMode: shape === "bun" ? draft.artifactMode : "source",
     deployMode: draft.deployMode,
+    startScript: shape === "start",
   };
 }
 
 export function advancedSummary(shape: AppShape, draft: AppFormDraft): string {
-  return shapeFields(shape)
-    .advanced.map(
-      (field) => `${shortLabel(field)}: ${fieldValue(field, draft)}`,
-    )
-    .join(" · ");
+  const parts = shapeFields(shape).advanced.map(
+    (field) => `${shortLabel(field)}: ${fieldValue(field, draft)}`,
+  );
+  if (shape === "bun") {
+    parts.push(`Artifact: ${ARTIFACT_CHOICES[draft.artifactMode].title}`);
+  }
+  return parts.join(" · ");
 }
 
 export function isAdvancedDefault(
   shape: AppShape,
   draft: AppFormDraft,
 ): boolean {
+  if (shape === "bun" && draft.artifactMode !== "source") return false;
   for (const field of shapeFields(shape).advanced) {
     if (field === "healthPath") {
       if (normalizeHealthPath(draft.healthPath) !== "/") return false;
@@ -464,8 +481,38 @@ export function isAdvancedDefault(
   return true;
 }
 
+/**
+ * Normalizes hidden shape fields so a shape change never submits a stale
+ * entry, output folder or artifact mode from the previous shape.
+ */
+export function shapeDraft(
+  draft: AppFormDraft,
+  previous: AppShape,
+  next: AppShape,
+): AppFormDraft {
+  if (next === "bun") {
+    return {
+      ...draft,
+      artifactMode: previous === "bun" ? draft.artifactMode : "source",
+    };
+  }
+  if (next === "static") {
+    return {
+      ...draft,
+      entry: "",
+      outputDirectory: previous === "static" ? draft.outputDirectory : "",
+      artifactMode: "source",
+    };
+  }
+  return { ...draft, entry: "", outputDirectory: "", artifactMode: "source" };
+}
+
 export function planSummary(draft: AppFormDraft, shape: AppShape): string {
-  return buildSummary(draft, shape, artifactNote(draft.artifactMode));
+  return buildSummary(
+    draft,
+    shape,
+    artifactNote(shape === "bun" ? draft.artifactMode : "source"),
+  );
 }
 
 function buildSummary(
@@ -482,7 +529,10 @@ function buildSummary(
       : `We'll copy ${output} into the release and serve it from the agent with an index.html fallback — no process to start.`;
   }
   if (shape === "nitro") {
-    return `We'll detect .output/server/index.mjs after bun run build and run it with the shared Bun runtime. ${artifact}`;
+    return "We'll run .output/server/index.mjs with the shared Bun runtime from Source (includes Vite+Nitro builds).";
+  }
+  if (shape === "start") {
+    return "After bun run build we'll run the package start script with bun --bun run start from Source.";
   }
   if (shape === "bun") {
     if (entry !== "") {
@@ -502,7 +552,7 @@ function buildSummary(
   if (output !== "") {
     return `After bun run build we'll use a Nitro .output or a Bun entry if there is one; otherwise ${output} is served from the agent as a static site. ${artifact}`;
   }
-  return `After bun run build we'll detect a Nitro .output, an output folder or a Bun entry and run or serve it. ${artifact}`;
+  return `After bun run build we'll detect a Nitro .output, a server build/start script, a static folder (dist or build/client), or a Bun entry. ${artifact}`;
 }
 
 export function appFormError(caught: unknown): {

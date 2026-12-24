@@ -99,6 +99,7 @@ function createRunSpec(
         bunVersion: "1.5.0",
         artifactPath: join(dir, "releases", "release-1", "app", "server.ts"),
         artifactKind: "source",
+        startScript: false,
         artifactBytes: 1234,
         createdAt: "2026-12-19T00:00:00.000Z",
       },
@@ -340,6 +341,32 @@ describe("SystemdSupervisor", () => {
     ).toContain(
       `ExecStart=/opt/bun/versions/1.5.0/bun --aot-program-file ${aotPath}`,
     );
+
+    await supervisor.start(
+      {
+        ...spec,
+        release: {
+          ...spec.release,
+          artifactPath: join(
+            dir,
+            "releases",
+            "release-1",
+            "app",
+            "package.json",
+          ),
+          artifactKind: "source",
+          startScript: true,
+        },
+        bunfigPath: null,
+      },
+      { log: () => {}, signal: new AbortController().signal },
+    );
+    expect(
+      readFileSync(
+        join(dir, "systemd", "bunstation-app-api-staging.service"),
+        "utf8",
+      ),
+    ).toContain("ExecStart=/opt/bun/versions/1.5.0/bun --smol --bun run start");
   });
 
   test("measures an app's memory from its unit cgroups", () => {

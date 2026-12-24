@@ -6,6 +6,7 @@ import type {
   EnvironmentName,
   EnvTemplate,
   EnvVar,
+  RepoInspectResult,
 } from "@bunstation/shared";
 import { parseGitHubRepoUrl } from "@bunstation/shared";
 import { api } from "../lib/api.ts";
@@ -15,8 +16,10 @@ import { ChoiceCards } from "../components/Choice.tsx";
 import {
   AppFormFields,
   DeployModeField,
+  FieldInput,
   focusAppField,
 } from "../components/AppFormFields.tsx";
+import { ChoiceGlyph } from "../components/icons.tsx";
 import {
   APP_FORM_DEFAULTS,
   DEPLOY_MODE_CHOICES,
@@ -24,6 +27,8 @@ import {
   appFormError,
   buildCreateInput,
   isAdvancedDefault,
+  planSummary,
+  shapeDraft,
   suggestAppName,
   validateAppForm,
   type AppField,
@@ -44,6 +49,83 @@ import {
 
 const ID_PREFIX = "new-app";
 const ENVIRONMENTS: readonly EnvironmentName[] = ["staging", "production"];
+type QuestionKind = "react-router" | "vite" | "unknown";
+
+interface InspectionState {
+  status: "idle" | "loading" | "ready" | "error";
+  result: RepoInspectResult | null;
+  error: string | null;
+  key: string | null;
+}
+
+const RR_OPTIONS = [
+  {
+    value: "spa",
+    title: "Static SPA",
+    note: "No runtime server; Bunstation serves build/client with an index.html fallback.",
+    glyph: "static" as const,
+  },
+  {
+    value: "server",
+    title: "Server-rendered",
+    note: "Runs the package start script after the build (React Router fullstack).",
+    glyph: "bun" as const,
+  },
+  {
+    value: "auto",
+    title: "Not sure — decide from build output",
+    note: "If build/server/index.js exists it runs the server; otherwise it serves build/client.",
+    glyph: "detect" as const,
+  },
+] as const;
+
+const VITE_OPTIONS = [
+  {
+    value: "static",
+    title: "Static files",
+    note: "Serves the build output folder (Vite default: dist).",
+    glyph: "static" as const,
+  },
+  {
+    value: "server",
+    title: "It runs a server",
+    note: "Runs a Bun entry from your app; add the entry under Advanced if it is not auto-detected.",
+    glyph: "bun" as const,
+  },
+  {
+    value: "auto",
+    title: "Not sure — decide from build output",
+    note: "Nitro .output or a Bun entry runs as a server; a static dist/ folder is served.",
+    glyph: "detect" as const,
+  },
+] as const;
+
+const UNKNOWN_OPTIONS = [
+  {
+    value: "static",
+    title: "Static files",
+    note: "A build output folder served by Bunstation with no process.",
+    glyph: "static" as const,
+  },
+  {
+    value: "bun",
+    title: "Server process",
+    note: "Runs a Bun entry after the build; entry can be auto-detected.",
+    glyph: "bun" as const,
+  },
+  {
+    value: "start",
+    title: "Fullstack start script",
+    note: "Runs package.json scripts.start with bun --bun run start.",
+    glyph: "bun" as const,
+  },
+  {
+    value: "detect",
+    title: "Decide from build output",
+    note: "Detect Nitro, a server build, a static folder or a Bun entry after the build.",
+    glyph: "detect" as const,
+  },
+] as const;
 
 interface NewAppDialogProps {
   open: boolean;
@@ -62,11 +144,21 @@ export function NewAppDialog({
   onClose,
   onCreated,
 }: NewAppDialogProps) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [draft, setDraft] = useState<AppFormDraft>(APP_FORM_DEFAULTS);
   const [shape, setShape] = useState<AppShape>("detect");
+  const [shapeEdited, setShapeEdited] = useState(false);
+  const [questionChoice, setQuestionChoice] = useState<string | null>(null);
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [rootOpen, setRootOpen] = useState(false);
   const [nameEdited, setNameEdited] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [inspection, setInspection] = useState<InspectionState>({
+    status: "idle",
+    result: null,
+    error: null,
+    key: null,
+  });
   const [errors, setErrors] = useState<Partial<Record<AppField, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,7 +167,6 @@ export function NewAppDialog({
     Record<EnvironmentName, EnvDraftRow[]>
   >({ staging: [], production: [] });
   const [template, setTemplate] = useState<EnvTemplate | null>(null);
-  const [scanning, setScanning] = useState(false);
   const [scanNote, setScanNote] = useState<string | null>(null);
   const [created, setCreated] = useState<AppWithEnvironments | null>(null);
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
@@ -92,22 +183,122 @@ export function NewAppDialog({
     if (wasOpen.current) return;
     wasOpen.current = true;
     setStep(1);
-    setDraft(APP_FORM_DEFAULTS);
+    setDraft({
+      ...APP_FORM_DEFAULTS,
+      deployMode: pushReady ? "push" : "ci",
+    });
     setShape("detect");
+    setShapeEdited(false);
+    setQuestionChoice(null);
+    setOverrideOpen(false);
+    setRootOpen(false);
     setNameEdited(false);
     setAdvancedOpen(false);
+    setInspection({ status: "idle", result: null, error: null, key: null });
     setErrors({});
     setFormError(null);
     setBusy(false);
     setEnvTab("staging");
     setEnvDrafts({ staging: [], production: [] });
     setTemplate(null);
-    setScanning(false);
     setScanNote(null);
     setCreated(null);
     setRevealedToken(null);
     setTokenNote(null);
+    // pushReady is read only when the dialog opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const repo = parseGitHubRepoUrl(draft.repoUrl.trim());
+    if (repo === null) {
+      setInspection({ status: "idle", result: null, error: null, key: null });
+      return;
+    }
+    const rootDirectory =
+      draft.rootDirectory.trim() === "" ? null : draft.rootDirectory.trim();
+    const key = `${repo.url}#${rootDirectory ?? ""}`;
+    const token = ++scanToken.current;
+    setInspection({ status: "loading", result: null, error: null, key });
+    setFormError(null);
+    const timer = setTimeout(() => {
+      void api
+        .inspectRepo(repo.url, rootDirectory)
+        .then((result) => {
+          if (scanToken.current !== token) return;
+          setInspection({
+            status: "ready",
+            result,
+            error: null,
+            key,
+          });
+          applyInspectionResult(result);
+        })
+        .catch((caught: unknown) => {
+          if (scanToken.current !== token) return;
+          setInspection({
+            status: "error",
+            result: null,
+            error: errorMessage(caught),
+            key,
+          });
+          setTemplate(null);
+          setScanNote(null);
+          setEnvDrafts({ staging: [], production: [] });
+        });
+    }, 500);
+    return () => clearTimeout(timer);
+    // Re-inspect only when the repo or its root directory changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, draft.repoUrl, draft.rootDirectory]);
+
+  function applyInspectionResult(result: RepoInspectResult): void {
+    setTemplate(result.template);
+    setScanNote(
+      result.templateReason !== null && !result.templateReason.startsWith("No ")
+        ? result.templateReason
+        : null,
+    );
+    if (result.template !== null) {
+      const found = result.template;
+      setEnvDrafts({
+        staging: rowsForTemplate(found, "staging"),
+        production: rowsForTemplate(found, "production"),
+      });
+    } else {
+      setEnvDrafts({ staging: [], production: [] });
+    }
+    if (shapeEdited) return;
+    const signals = result.signals;
+    if (signals === null) {
+      setShape("detect");
+      setQuestionChoice(null);
+      return;
+    }
+    if (signals.nitro) {
+      setShape("nitro");
+      setQuestionChoice(null);
+      return;
+    }
+    if (signals.reactRouter || signals.vite) {
+      setShape("detect");
+      setQuestionChoice(null);
+      return;
+    }
+    if (signals.entry !== null) {
+      setShape("bun");
+      setQuestionChoice(null);
+      setDraft((current) =>
+        current.entry.trim() === ""
+          ? { ...current, entry: signals.entry ?? "" }
+          : current,
+      );
+      return;
+    }
+    setShape("detect");
+    setQuestionChoice(null);
+  }
 
   function update<K extends keyof AppFormDraft>(
     field: K,
@@ -123,11 +314,24 @@ export function NewAppDialog({
             next.name = suggestion;
           }
         }
+        next.entry = "";
+        next.outputDirectory = "";
+        next.artifactMode = "source";
+      }
+      if (field === "rootDirectory") {
+        next.entry = "";
+        next.outputDirectory = "";
+        next.artifactMode = "source";
       }
       return next;
     });
     if (field === "name") {
       setNameEdited(typeof value === "string" && value.trim() !== "");
+    }
+    if (field === "repoUrl" || field === "rootDirectory") {
+      setShapeEdited(false);
+      setQuestionChoice(null);
+      setOverrideOpen(false);
     }
     setErrors((current) => {
       if (current[field as AppField] === undefined) return current;
@@ -139,15 +343,64 @@ export function NewAppDialog({
   }
 
   function changeShape(next: AppShape): void {
+    const nextDraft = shapeDraft(draft, shape, next);
     setShape(next);
+    setShapeEdited(true);
+    setOverrideOpen(false);
+    setDraft(nextDraft);
     setErrors({});
     setFormError(null);
-    setAdvancedOpen(!isAdvancedDefault(next, draft));
+    setAdvancedOpen(!isAdvancedDefault(next, nextDraft));
+  }
+
+  function answerQuestion(kind: QuestionKind, choice: string): void {
+    setQuestionChoice(choice);
+    setErrors({});
+    setFormError(null);
+    const nextShape: AppShape =
+      kind === "react-router"
+        ? choice === "spa"
+          ? "static"
+          : choice === "server"
+            ? "start"
+            : "detect"
+        : kind === "vite"
+          ? choice === "static"
+            ? "static"
+            : choice === "server"
+              ? "bun"
+              : "detect"
+          : choice === "static"
+            ? "static"
+            : choice === "bun"
+              ? "bun"
+              : choice === "start"
+                ? "start"
+                : "detect";
+    setShape(nextShape);
+    setDraft((current) => {
+      const next = shapeDraft(current, shape, nextShape);
+      if (kind === "react-router" && choice === "spa") {
+        return { ...next, outputDirectory: "build/client" };
+      }
+      if (kind === "vite" && choice === "static") {
+        return {
+          ...next,
+          outputDirectory:
+            next.outputDirectory.trim() === "" ? "dist" : next.outputDirectory,
+        };
+      }
+      return next;
+    });
   }
 
   function handleBack(): void {
     if (busy) return;
-    setStep(1);
+    if (step === 3) {
+      setStep(2);
+    } else if (step === 2) {
+      setStep(1);
+    }
     setErrors({});
     setFormError(null);
     setCreated(null);
@@ -188,43 +441,6 @@ export function NewAppDialog({
     return suggestedTemplateKeys(found).map((item) =>
       newEnvRow(item.key, templateDefaultValue(item, url)),
     );
-  }
-
-  async function scanTemplate(): Promise<void> {
-    const repo = parseGitHubRepoUrl(draft.repoUrl.trim());
-    if (repo === null) return;
-    const token = ++scanToken.current;
-    setScanning(true);
-    setTemplate(null);
-    setScanNote(null);
-    setEnvDrafts({ staging: [], production: [] });
-    try {
-      const rootDirectory =
-        draft.rootDirectory.trim() === "" ? null : draft.rootDirectory.trim();
-      const result = await api.scanEnvTemplate(repo.url, rootDirectory);
-      if (scanToken.current !== token) return;
-      if (result.template !== null) {
-        setTemplate(result.template);
-        setEnvDrafts({
-          staging: rowsForTemplate(result.template, "staging"),
-          production: rowsForTemplate(result.template, "production"),
-        });
-      } else if (result.reason !== null && !result.reason.startsWith("No ")) {
-        setScanNote(
-          result.reason === "Not found"
-            ? "Could not read the repo for .env.example (not found or private). You can add env vars later in App settings."
-            : result.reason,
-        );
-      }
-    } catch {
-      if (scanToken.current !== token) return;
-      setTemplate(null);
-      setScanNote(
-        "Could not inspect the repo for .env.example; you can add env vars later in App settings.",
-      );
-    } finally {
-      if (scanToken.current === token) setScanning(false);
-    }
   }
 
   function updateEnvRow(
@@ -277,11 +493,75 @@ export function NewAppDialog({
       .map((row) => ({ key: row.key.trim(), value: row.value }));
   }
 
+  function questionKind(): QuestionKind | null {
+    if (shapeEdited || inspection.status !== "ready") return null;
+    const signals = inspection.result?.signals ?? null;
+    if (signals === null) return "unknown";
+    if (signals.nitro) return null;
+    if (signals.reactRouter) return "react-router";
+    if (signals.vite) return "vite";
+    if (signals.entry !== null) return null;
+    return "unknown";
+  }
+
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
-    if (busy || step === 3) return;
+    if (busy || step === 4) return;
+
+    if (step === 1) {
+      const all = validateAppForm(draft, "detect", {
+        mode: "create",
+        takenNames,
+      });
+      const stepErrors: Partial<Record<AppField, string>> = {};
+      if (all.repoUrl !== undefined) stepErrors.repoUrl = all.repoUrl;
+      if (all.name !== undefined) stepErrors.name = all.name;
+      if (all.rootDirectory !== undefined) {
+        stepErrors.rootDirectory = all.rootDirectory;
+      }
+      if (Object.keys(stepErrors).length > 0) {
+        setErrors(stepErrors);
+        setFormError(null);
+        if (stepErrors.rootDirectory !== undefined) setRootOpen(true);
+        focusAppField(ID_PREFIX, stepErrors);
+        return;
+      }
+      setErrors({});
+      setStep(2);
+      setAdvancedOpen(!isAdvancedDefault(shape, draft));
+      return;
+    }
+
+    if (step === 2) {
+      const kind = questionKind();
+      if (kind !== null && questionChoice === null) {
+        setFormError("Choose how this app runs to continue.");
+        return;
+      }
+      const signals = inspection.result?.signals ?? null;
+      if (shape === "start" && signals !== null && !signals.startScript) {
+        setFormError(
+          "This app has no start script in package.json (scripts.start). Add one or choose another app type.",
+        );
+        return;
+      }
+      const stepErrors = validateAppForm(draft, shape, {
+        mode: "create",
+        takenNames,
+      });
+      if (Object.keys(stepErrors).length > 0) {
+        setErrors(stepErrors);
+        setFormError(null);
+        focusAppField(ID_PREFIX, stepErrors);
+        return;
+      }
+      setErrors({});
+      setFormError(null);
+      setStep(3);
+      return;
+    }
 
     const stepErrors = validateAppForm(draft, shape, {
       mode: "create",
@@ -291,13 +571,6 @@ export function NewAppDialog({
       setErrors(stepErrors);
       setFormError(null);
       focusAppField(ID_PREFIX, stepErrors);
-      return;
-    }
-    if (step === 1) {
-      setErrors({});
-      setStep(2);
-      setAdvancedOpen(!isAdvancedDefault(shape, draft));
-      void scanTemplate();
       return;
     }
 
@@ -317,7 +590,7 @@ export function NewAppDialog({
         return;
       }
       setCreated(app);
-      setStep(3);
+      setStep(4);
       await revealToken(app);
     } catch (caught) {
       const { field, message } = appFormError(caught);
@@ -346,6 +619,11 @@ export function NewAppDialog({
     created?.name ?? (trimmedName === "" ? "your app" : trimmedName);
   const suggested = template === null ? [] : suggestedTemplateKeys(template);
   const optional = template === null ? [] : optionalTemplateKeys(template);
+  const kind = step === 2 ? questionKind() : null;
+  const signals = inspection.result?.signals ?? null;
+  const startScriptMissing =
+    shape === "start" && signals !== null && !signals.startScript;
+  const shapeChoice = SHAPE_CHOICES.find((choice) => choice.value === shape);
 
   return (
     <Dialog
@@ -366,14 +644,18 @@ export function NewAppDialog({
               ? "Add an app"
               : step === 2
                 ? "How does it run?"
-                : "Deploy token"}
+                : step === 3
+                  ? "Deploy and environment"
+                  : "Deploy token"}
           </h2>
           <p className="dialog-note">
             {step === 1
-              ? "Paste the GitHub repo deploys build from, name the app, and pick what starts staging deploys."
+              ? "Paste the GitHub repo Bunstation builds from, name the app, and set a root folder if this is a monorepo."
               : step === 2
-                ? `Pick how ${appLabel} builds and runs. You can change these and the deploy trigger later in App settings.`
-                : `${appLabel} is created. This token lets your CI start staging deploys and is shown only once.`}
+                ? `We'll check the repo and choose a safe way to run ${appLabel}. You can change it if you know better.`
+                : step === 3
+                  ? `Last details for ${appLabel}: how staging deploys start and any env vars from .env.example.`
+                  : `${appLabel} is created. This token lets your CI start staging deploys and is shown only once.`}
           </p>
         </header>
 
@@ -391,6 +673,134 @@ export function NewAppDialog({
                 showShape={false}
                 disabled={busy}
               />
+              <details
+                className="disclosure"
+                open={rootOpen}
+                onToggle={(event) => setRootOpen(event.currentTarget.open)}
+              >
+                <summary className="disclosure__summary">
+                  <span className="disclosure__label">
+                    Building from a subfolder?
+                  </span>
+                  <span className="disclosure__detail">
+                    {draft.rootDirectory.trim() === ""
+                      ? "repo root"
+                      : draft.rootDirectory.trim()}
+                  </span>
+                </summary>
+                <div className="disclosure__body">
+                  <FieldInput
+                    idPrefix={ID_PREFIX}
+                    field="rootDirectory"
+                    shape={shape}
+                    value={draft.rootDirectory}
+                    error={shownErrors.rootDirectory}
+                    onChange={update}
+                    disabled={busy}
+                  />
+                </div>
+              </details>
+              <RepoInspectionNote inspection={inspection} />
+            </>
+          ) : step === 2 ? (
+            <>
+              {inspection.status === "loading" ? (
+                <p className="loading-note">Checking the repository...</p>
+              ) : (
+                <RepoInspectionNote inspection={inspection} />
+              )}
+              {inspection.status === "loading" ? null : kind !== null ? (
+                <section aria-labelledby="new-app-question-title">
+                  <h3 id="new-app-question-title" className="card-title">
+                    {kind === "react-router"
+                      ? "Does this React Router app render on a server at runtime?"
+                      : kind === "vite"
+                        ? "Does this Vite app only output static files, or does it run a server?"
+                        : "How should Bunstation run this app?"}
+                  </h3>
+                  <ChoiceCards
+                    legend="How it runs"
+                    name={`${ID_PREFIX}-question`}
+                    value={questionChoice ?? ""}
+                    options={
+                      kind === "react-router"
+                        ? RR_OPTIONS
+                        : kind === "vite"
+                          ? VITE_OPTIONS
+                          : UNKNOWN_OPTIONS
+                    }
+                    onChange={(choice) => answerQuestion(kind, choice)}
+                    disabled={busy}
+                  />
+                </section>
+              ) : (
+                <section
+                  className="card p-18 px-20 pb-20"
+                  aria-labelledby="new-app-plan-title"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-10">
+                    <div className="flex items-center gap-8">
+                      <ChoiceGlyph
+                        name={shapeChoice?.glyph ?? "detect"}
+                        width={18}
+                        height={18}
+                      />
+                      <div>
+                        <h3 id="new-app-plan-title" className="card-title">
+                          {shapeChoice?.title ?? "Plan"}
+                        </h3>
+                        <p className="section-note">
+                          {planSummary(draft, shape)}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--quiet btn--small"
+                      onClick={() => setOverrideOpen((open) => !open)}
+                      disabled={busy}
+                    >
+                      {overrideOpen ? "Keep this plan" : "Change app type"}
+                    </button>
+                  </div>
+                </section>
+              )}
+              {kind === null && overrideOpen ? (
+                <ChoiceCards
+                  legend="App type"
+                  name={`${ID_PREFIX}-shape`}
+                  value={shape}
+                  options={SHAPE_CHOICES}
+                  onChange={changeShape}
+                  disabled={busy}
+                />
+              ) : null}
+              {kind === null || questionChoice !== null ? (
+                <>
+                  <AppFormFields
+                    idPrefix={ID_PREFIX}
+                    draft={draft}
+                    shape={shape}
+                    errors={shownErrors}
+                    advancedOpen={advancedOpen}
+                    onAdvancedOpenChange={setAdvancedOpen}
+                    onChange={update}
+                    showIdentity={false}
+                    omitFields={["rootDirectory"]}
+                    showSummary={false}
+                    disabled={busy}
+                  />
+                  {startScriptMissing ? (
+                    <p className="form-error" role="alert">
+                      package.json has no scripts.start. Add a start script or
+                      choose another app type.
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </>
+          ) : step === 3 ? (
+            <>
               <DeployModeField
                 idPrefix={ID_PREFIX}
                 value={draft.deployMode}
@@ -398,29 +808,8 @@ export function NewAppDialog({
                 disabled={busy}
                 hint={deployHint(draft.deployMode, pushReady)}
               />
-            </>
-          ) : step === 2 ? (
-            <>
-              <ChoiceCards
-                legend="App type"
-                name={`${ID_PREFIX}-shape`}
-                value={shape}
-                options={SHAPE_CHOICES}
-                onChange={changeShape}
-                disabled={busy}
-              />
-              <AppFormFields
-                idPrefix={ID_PREFIX}
-                draft={draft}
-                shape={shape}
-                errors={shownErrors}
-                advancedOpen={advancedOpen}
-                onAdvancedOpenChange={setAdvancedOpen}
-                onChange={update}
-                showIdentity={false}
-                disabled={busy}
-              />
-              {scanning ? (
+              <p className="notice">{planSummary(draft, shape)}</p>
+              {inspection.status === "loading" ? (
                 <p className="loading-note">
                   Checking the repo for .env.example...
                 </p>
@@ -617,7 +1006,7 @@ export function NewAppDialog({
             </div>
           )}
 
-          {step !== 3 && formError !== null ? (
+          {step !== 4 && formError !== null ? (
             <p className="form-error" role="alert">
               {formError}
             </p>
@@ -625,7 +1014,7 @@ export function NewAppDialog({
         </div>
 
         <footer className="dialog-actions">
-          {step === 2 ? (
+          {step === 2 || step === 3 ? (
             <button
               type="button"
               className="btn btn--quiet"
@@ -635,7 +1024,7 @@ export function NewAppDialog({
               Back
             </button>
           ) : null}
-          {step === 3 ? (
+          {step === 4 ? (
             <button
               type="button"
               className="btn btn--primary"
@@ -657,15 +1046,66 @@ export function NewAppDialog({
               <button
                 type="submit"
                 className="btn btn--primary"
-                disabled={busy}
+                disabled={
+                  busy || (step === 2 && inspection.status === "loading")
+                }
               >
-                {busy ? "Creating app..." : step === 1 ? "Next" : "Create app"}
+                {busy ? "Creating app..." : step === 3 ? "Create app" : "Next"}
               </button>
             </>
           )}
         </footer>
       </form>
     </Dialog>
+  );
+}
+
+function RepoInspectionNote({ inspection }: { inspection: InspectionState }) {
+  if (inspection.status === "loading") {
+    return <p className="loading-note">Reading repository files...</p>;
+  }
+  if (inspection.status === "error") {
+    return (
+      <p className="notice">
+        Could not inspect this repo: {inspection.error ?? "unknown error"}. You
+        can still create the app; Bunstation will decide from the build output.
+      </p>
+    );
+  }
+  if (inspection.status !== "ready" || inspection.result === null) return null;
+  const result = inspection.result;
+  if (result.reason !== null) {
+    return (
+      <p className="notice">
+        Could not inspect this repo: {result.reason}. You can still create the
+        app; Bunstation will decide from the build output.
+      </p>
+    );
+  }
+  const signals = result.signals;
+  const summary =
+    signals === null
+      ? "Repository files could not be read; we'll decide from the build output."
+      : signals.nitro
+        ? "Nitro project detected — it will run as a Nitro server from Source."
+        : signals.reactRouter
+          ? "React Router framework detected — choose SPA or server-rendered next."
+          : signals.vite
+            ? "Vite project detected — choose static or server next."
+            : signals.entry !== null
+              ? `Server entry detected: ${signals.entry}`
+              : "No framework signal found — choose how this app runs next.";
+  return (
+    <p className="field__hint">
+      {result.repo !== null ? (
+        <span className="mono">
+          {result.repo.owner}/{result.repo.repo}
+        </span>
+      ) : null}
+      {result.repo !== null ? " · " : ""}
+      {summary}
+      {signals?.startScript ? " · package.json start script available." : ""}
+    </p>
   );
 }
 

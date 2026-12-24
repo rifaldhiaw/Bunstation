@@ -15,6 +15,7 @@ import type {
   EnvVar,
   GitHubStatus,
   NotificationStatus,
+  RepoInspectResult,
   RuntimeInfo,
   SnapshotDrillResult,
   SnapshotInfo,
@@ -126,6 +127,10 @@ export interface ManagementRoutes {
   "POST /apps/env-template/scan": {
     body: { repoUrl: string; rootDirectory?: string | null };
     response: EnvTemplateScanResult;
+  };
+  "POST /apps/inspect-repo": {
+    body: { repoUrl: string; rootDirectory?: string | null };
+    response: RepoInspectResult;
   };
   "PUT /apps/:appId/environments/:env/env": {
     params: { appId: string; env: EnvironmentName };

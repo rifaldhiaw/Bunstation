@@ -243,11 +243,24 @@ export class DeployPipeline implements DeployRunner {
       );
       checkAborted(context.signal);
 
-      const plan = resolveReleasePlan(buildRoot, app);
+      const plan = resolveReleasePlan(buildRoot, {
+        entry: app.entry,
+        outputDirectory: app.outputDirectory,
+        startScript: app.startScript,
+      });
+      const planStartScript = plan.kind === "server" && plan.startScript;
+      // Start-script servers run from the source tree; bundle/AOT only apply
+      // to single-entry server apps.
+      const artifactMode =
+        plan.kind === "static" || planStartScript ? "source" : app.artifactMode;
       log(
         plan.kind === "static"
           ? `static site: output directory ${plan.outputDirectory}`
-          : `entry: ${plan.entry} (run by the shared Bun runtime)`,
+          : plan.startScript
+            ? `runner: package.json start script (shared Bun runtime${
+                plan.entry === null ? "" : `, server build ${plan.entry}`
+              })`
+            : `entry: ${plan.entry} (run by the shared Bun runtime)`,
       );
 
       const releaseId = newId();
@@ -266,7 +279,7 @@ export class DeployPipeline implements DeployRunner {
         log(
           "static site: served by the agent from public/, no process to start",
         );
-      } else if (app.artifactMode === "source") {
+      } else if (artifactMode === "source") {
         const appDir = join(releaseDir, "app");
         this.builder.prepareReleaseDir(releaseDir, log);
         try {
@@ -291,29 +304,36 @@ export class DeployPipeline implements DeployRunner {
           throw error;
         }
         this.builder.finishReleaseDir(releaseDir, log);
-        artifactPath = join(appDir, plan.entry);
+        artifactPath = plan.startScript
+          ? join(appDir, "package.json")
+          : join(appDir, plan.entry ?? "");
       } else {
+        const entry = plan.entry;
+        if (entry === null) {
+          rmSync(releaseDir, { recursive: true, force: true });
+          throw new Error("Bundle and AOT releases need a server entry file");
+        }
         this.builder.prepareReleaseDir(releaseDir, log);
         try {
           artifactPath =
-            app.artifactMode === "aot"
+            artifactMode === "aot"
               ? join(releaseDir, "app.aot")
               : join(
                   releaseDir,
-                  plan.entry.endsWith(".html") ? "app.html" : "app.js",
+                  entry.endsWith(".html") ? "app.html" : "app.js",
                 );
           log(
-            app.artifactMode === "aot"
+            artifactMode === "aot"
               ? "compiling app.aot with Bun.build (AOT)"
               : "bundling app.js with Bun.build",
           );
           await this.buildArtifact({
-            mode: app.artifactMode,
+            mode: artifactMode,
             buildRoot,
             workspace,
             context,
             bunPath: buildRuntime.bunPath,
-            entry: plan.entry,
+            entry,
             releaseDir,
             outfile: artifactPath,
             outputDirectory: plan.outputDirectory,
@@ -322,7 +342,7 @@ export class DeployPipeline implements DeployRunner {
           if (plan.outputDirectory !== null) {
             this.copyOutput(buildRoot, releaseDir, plan.outputDirectory, log);
           } else if (
-            app.artifactMode === "bundle" &&
+            artifactMode === "bundle" &&
             isDirectory(join(buildRoot, "public"))
           ) {
             cpSync(join(buildRoot, "public"), join(releaseDir, "public"), {
@@ -347,7 +367,8 @@ export class DeployPipeline implements DeployRunner {
       const bunVersion = buildRuntime.version;
       const createdAt = nowIso();
       const releaseKind: ReleaseKind =
-        plan.kind === "static" ? "static" : app.artifactMode;
+        plan.kind === "static" ? "static" : artifactMode;
+      const releaseStartScript = planStartScript;
       writeFileSync(
         join(releaseDir, "manifest.json"),
         `${JSON.stringify(
@@ -360,16 +381,17 @@ export class DeployPipeline implements DeployRunner {
             sha: deployment.sha,
             bunVersion,
             entry: plan.kind === "static" ? null : plan.entry,
-            outputDirectory: app.outputDirectory,
+            startScript: releaseStartScript,
+            outputDirectory: plan.outputDirectory,
             artifact:
               plan.kind === "static"
                 ? "public"
-                : app.artifactMode === "source"
+                : artifactMode === "source"
                   ? "entry"
-                  : app.artifactMode === "bundle"
+                  : artifactMode === "bundle"
                     ? "bundle"
                     : "app.aot",
-            artifactMode: plan.kind === "static" ? "source" : app.artifactMode,
+            artifactMode,
             artifactKind: releaseKind,
             artifactBytes,
             buildMs,
@@ -388,6 +410,7 @@ export class DeployPipeline implements DeployRunner {
         bunVersion,
         artifactPath,
         artifactKind: releaseKind,
+        startScript: releaseStartScript,
         artifactBytes,
       });
       log(

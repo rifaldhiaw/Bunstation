@@ -48,6 +48,7 @@ const APP_DATA_SHA = "5".repeat(40);
 const MULTI_HTML_SHA = "6".repeat(40);
 const APP_FILES_SHA = "7".repeat(40);
 const PLUGIN_INVALID_SHA = "8".repeat(40);
+const SCRIPT_SERVER_SHA = "9".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -78,7 +79,9 @@ class ByShaSourceFetcher implements SourceFetcher {
                               ? join(FIXTURES, "app-files")
                               : input.sha === PLUGIN_INVALID_SHA
                                 ? join(FIXTURES, "plugin-invalid")
-                                : join(FIXTURES, "hello");
+                                : input.sha === SCRIPT_SERVER_SHA
+                                  ? join(FIXTURES, "script-server")
+                                  : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -673,6 +676,79 @@ describe("DeployPipeline", () => {
       expect(harness.logs.list(deployment.id).join("\n")).toContain(
         "expected a default export with setup",
       );
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("runs a server app through its package start script", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      harness.apps.update(appId, {
+        startScript: true,
+        artifactMode: "bundle",
+      });
+      const deployment = harness.queue.enqueue({
+        appId,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: SCRIPT_SERVER_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live, live?.error ?? undefined).toMatchObject({
+        status: "live",
+        error: null,
+      });
+      const release = harness.releases.get(live!.releaseId!)!;
+      expect(release).toMatchObject({
+        artifactKind: "source",
+        startScript: true,
+      });
+      expect(existsSync(release.artifactPath)).toBe(true);
+      const environment = harness.apps.findEnvironment(appId, "staging")!;
+      const response = await fetch(`http://127.0.0.1:${environment.port}/`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        runner: "start-script",
+        bun: true,
+        releaseId: release.id,
+      });
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("detects a plain Vite dist folder after build without an output setting", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const deployment = harness.queue.enqueue({
+        appId: harness.apps.findByName("hello")!.id,
+        environment: "staging",
+        ref: "refs/heads/main",
+        sha: STATIC_SHA,
+        trigger: "dashboard",
+      });
+      expect(await harness.queue.processNext()).toBe(true);
+      const live = harness.queue.getDeployment(deployment.id);
+      expect(live, live?.error ?? undefined).toMatchObject({
+        status: "live",
+        error: null,
+      });
+      const release = harness.releases.get(live!.releaseId!)!;
+      expect(release.artifactKind).toBe("static");
+      const environment = harness.apps.findEnvironment(
+        harness.apps.findByName("hello")!.id,
+        "staging",
+      )!;
+      const base = `http://127.0.0.1:${environment.port}`;
+      expect(await (await fetch(`${base}/`)).text()).toContain(
+        "static site fixture",
+      );
+      const fallback = await fetch(`${base}/tryout/hasil/1`);
+      expect(fallback.status).toBe(200);
     } finally {
       await disposeHarness(harness);
     }

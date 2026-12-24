@@ -15,6 +15,7 @@ const SCHEMA: string[] = [
     staging_branch TEXT NOT NULL,
     artifact_mode TEXT NOT NULL DEFAULT 'source',
     deploy_mode TEXT NOT NULL DEFAULT 'push',
+    start_script INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS releases (
@@ -25,6 +26,7 @@ const SCHEMA: string[] = [
     bun_version TEXT NOT NULL,
     artifact_path TEXT NOT NULL,
     artifact_kind TEXT NOT NULL DEFAULT 'source',
+    start_script INTEGER NOT NULL DEFAULT 0,
     artifact_bytes INTEGER NOT NULL,
     created_at TEXT NOT NULL
   )`,
@@ -181,6 +183,7 @@ export function openDatabase(path: string): Database {
   ensureColumn(db, "apps", "output_directory", "TEXT");
   ensureColumn(db, "apps", "artifact_mode", "TEXT NOT NULL DEFAULT 'source'");
   ensureColumn(db, "apps", "deploy_mode", "TEXT NOT NULL DEFAULT 'push'");
+  ensureColumn(db, "apps", "start_script", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(
     db,
     "environments",
@@ -191,6 +194,7 @@ export function openDatabase(path: string): Database {
   ensureColumn(db, "environments", "green_release_id", "TEXT");
   ensureColumn(db, "environments", "subdomain", "TEXT");
   ensureColumn(db, "releases", "artifact_kind", "TEXT");
+  ensureColumn(db, "releases", "start_script", "INTEGER NOT NULL DEFAULT 0");
   migrateReleaseKinds(db);
   migrateSnapshotReasons(db);
   ensureColumn(

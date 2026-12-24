@@ -98,6 +98,7 @@ describe("AppService", () => {
       stagingBranch: "develop",
       artifactMode: "bundle",
       deployMode: "ci",
+      startScript: false,
     });
     const partial = apps.update(app.id, { rootDirectory: null });
     expect(partial.rootDirectory).toBeNull();
@@ -105,6 +106,7 @@ describe("AppService", () => {
     expect(partial.artifactMode).toBe("bundle");
     expect(partial.deployMode).toBe("ci");
     expect(apps.update(app.id, { deployMode: "push" }).deployMode).toBe("push");
+    expect(apps.update(app.id, { startScript: true }).startScript).toBe(true);
     expectHttpError(() => apps.update("missing", {}), 404, "APP_NOT_FOUND");
     expectHttpError(
       () => apps.update(app.id, { outputDirectory: "/dist" }),
@@ -214,6 +216,7 @@ describe("AppService", () => {
         expect(migratedApps.findById("old-app")?.outputDirectory).toBeNull();
         expect(migratedApps.findById("old-app")?.artifactMode).toBe("source");
         expect(migratedApps.findById("old-app")?.deployMode).toBe("push");
+        expect(migratedApps.findById("old-app")?.startScript).toBe(false);
         expect(migratedApps.create(baseInput).name).toBe("api");
       } finally {
         migrated.close();

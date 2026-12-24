@@ -59,21 +59,40 @@ describe("resolveReleasePlan", () => {
     writeFileSync(join(root, "server.ts"), "console.log('hi');\n");
 
     expect(
-      resolveReleasePlan(root, { entry: null, outputDirectory: null }),
+      resolveReleasePlan(root, {
+        entry: null,
+        outputDirectory: null,
+        startScript: false,
+      }),
     ).toEqual({
       kind: "server",
       entry: ".output/server/index.mjs",
       outputDirectory: null,
+      startScript: false,
     });
     expect(
-      resolveReleasePlan(root, { entry: "server.ts", outputDirectory: "dist" }),
-    ).toEqual({ kind: "server", entry: "server.ts", outputDirectory: "dist" });
+      resolveReleasePlan(root, {
+        entry: "server.ts",
+        outputDirectory: "dist",
+        startScript: false,
+      }),
+    ).toEqual({
+      kind: "server",
+      entry: "server.ts",
+      outputDirectory: "dist",
+      startScript: false,
+    });
     expect(
-      resolveReleasePlan(root, { entry: null, outputDirectory: "dist" }),
+      resolveReleasePlan(root, {
+        entry: null,
+        outputDirectory: "dist",
+        startScript: false,
+      }),
     ).toEqual({
       kind: "server",
       entry: ".output/server/index.mjs",
       outputDirectory: "dist",
+      startScript: false,
     });
 
     const staticRoot = makeRoot();
@@ -82,13 +101,103 @@ describe("resolveReleasePlan", () => {
       resolveReleasePlan(staticRoot, {
         entry: null,
         outputDirectory: "dist",
+        startScript: false,
       }),
     ).toEqual({ kind: "static", outputDirectory: "dist" });
 
     const plain = makeRoot();
     writeFileSync(join(plain, "server.ts"), "console.log('hi');\n");
     expect(
-      resolveReleasePlan(plain, { entry: null, outputDirectory: null }),
-    ).toEqual({ kind: "server", entry: "server.ts", outputDirectory: null });
+      resolveReleasePlan(plain, {
+        entry: null,
+        outputDirectory: null,
+        startScript: false,
+      }),
+    ).toEqual({
+      kind: "server",
+      entry: "server.ts",
+      outputDirectory: null,
+      startScript: false,
+    });
+  });
+
+  test("runs a configured start script and requires scripts.start", () => {
+    const root = makeRoot();
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({
+        scripts: { start: "react-router-serve ./build/server/index.js" },
+      }),
+    );
+    expect(
+      resolveReleasePlan(root, {
+        entry: null,
+        outputDirectory: null,
+        startScript: true,
+      }),
+    ).toEqual({
+      kind: "server",
+      entry: null,
+      outputDirectory: null,
+      startScript: true,
+    });
+
+    const missing = makeRoot();
+    expect(() =>
+      resolveReleasePlan(missing, {
+        entry: null,
+        outputDirectory: null,
+        startScript: true,
+      }),
+    ).toThrow("no start script");
+  });
+
+  test("detects React Router server and static builds from real outputs", () => {
+    const server = makeRoot();
+    mkdirSync(join(server, "build", "server"), { recursive: true });
+    mkdirSync(join(server, "build", "client"), { recursive: true });
+    writeFileSync(join(server, "build", "server", "index.js"), "export {};\n");
+    writeFileSync(join(server, "build", "client", "index.html"), "<html>");
+    writeFileSync(
+      join(server, "package.json"),
+      JSON.stringify({
+        scripts: { start: "react-router-serve ./build/server/index.js" },
+      }),
+    );
+    expect(
+      resolveReleasePlan(server, {
+        entry: null,
+        outputDirectory: null,
+        startScript: false,
+      }),
+    ).toEqual({
+      kind: "server",
+      entry: "build/server/index.js",
+      outputDirectory: null,
+      startScript: true,
+    });
+
+    const spa = makeRoot();
+    mkdirSync(join(spa, "build", "client"), { recursive: true });
+    writeFileSync(join(spa, "build", "client", "index.html"), "<html>");
+    expect(
+      resolveReleasePlan(spa, {
+        entry: null,
+        outputDirectory: null,
+        startScript: false,
+      }),
+    ).toEqual({ kind: "static", outputDirectory: "build/client" });
+
+    const vite = makeRoot();
+    mkdirSync(join(vite, "dist"), { recursive: true });
+    writeFileSync(join(vite, "dist", "index.html"), "<html>");
+    writeFileSync(join(vite, "index.html"), "<html>");
+    expect(
+      resolveReleasePlan(vite, {
+        entry: null,
+        outputDirectory: null,
+        startScript: false,
+      }),
+    ).toEqual({ kind: "static", outputDirectory: "dist" });
   });
 });

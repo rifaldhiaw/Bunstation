@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { isRecord } from "../lib/validation.ts";
 
-const DEFAULT_ENTRIES = [
+const SERVER_ENTRIES = [
   "src/index.ts",
   "src/index.tsx",
   "src/server.ts",
@@ -11,36 +11,67 @@ const DEFAULT_ENTRIES = [
   "server.tsx",
   "index.ts",
   "index.tsx",
-  "src/index.html",
-  "index.html",
 ];
-
+const HTML_ENTRIES = ["src/index.html", "index.html"];
+const DEFAULT_ENTRIES = [...SERVER_ENTRIES, ...HTML_ENTRIES];
 const NITRO_ENTRIES = [".output/server/index.mjs", ".output/server/index.js"];
+const STATIC_OUTPUT_DIRS = ["build/client", "dist"];
+const REACT_ROUTER_SERVER_ENTRY = "build/server/index.js";
 
 export type ReleasePlan =
   | { kind: "static"; outputDirectory: string }
-  | { kind: "server"; entry: string; outputDirectory: string | null };
+  | {
+      kind: "server";
+      entry: string | null;
+      outputDirectory: string | null;
+      startScript: boolean;
+    };
 
 export function resolveReleasePlan(
   buildRoot: string,
-  app: { entry: string | null; outputDirectory: string | null },
+  app: {
+    entry: string | null;
+    outputDirectory: string | null;
+    startScript: boolean;
+  },
 ): ReleasePlan {
+  const root = resolve(buildRoot);
   if (app.entry !== null) {
     const entry = resolveEntry(buildRoot, app.entry, app.outputDirectory);
     if (entry === null) {
       throw new Error(`Entry '${app.entry}' was not found`);
     }
-    return { kind: "server", entry, outputDirectory: app.outputDirectory };
+    return {
+      kind: "server",
+      entry,
+      outputDirectory: app.outputDirectory,
+      startScript: false,
+    };
+  }
+
+  if (app.startScript) {
+    if (packageStartScript(root) === null) {
+      throw new Error(
+        "This app is set to run package.json scripts.start, but package.json has no start script.",
+      );
+    }
+    return {
+      kind: "server",
+      entry: null,
+      outputDirectory: null,
+      startScript: true,
+    };
   }
 
   // A Nitro build writes its server entry to .output/server and its client
   // assets to .output/public; run the server and let it serve its own output.
   for (const candidate of NITRO_ENTRIES) {
-    if (isFile(join(resolve(buildRoot), candidate))) {
+    if (isFile(join(root, candidate))) {
       return {
         kind: "server",
         entry: candidate,
         outputDirectory: app.outputDirectory,
+        startScript: false,
       };
     }
   }
@@ -52,9 +83,76 @@ export function resolveReleasePlan(
     return { kind: "static", outputDirectory: app.outputDirectory };
   }
 
-  const entry = resolveEntry(buildRoot, null, null);
-  if (entry === null) throw new Error("No entry point found");
-  return { kind: "server", entry, outputDirectory: null };
+  // React Router fullstack builds write build/server/index.js and rely on the
+  // package start script (react-router-serve) to listen.
+  if (
+    isFile(join(root, REACT_ROUTER_SERVER_ENTRY)) &&
+    packageStartScript(root) !== null
+  ) {
+    return {
+      kind: "server",
+      entry: REACT_ROUTER_SERVER_ENTRY,
+      outputDirectory: null,
+      startScript: true,
+    };
+  }
+
+  const fromPackage = entryFromPackageJson(root);
+  if (fromPackage !== null) {
+    return {
+      kind: "server",
+      entry: fromPackage,
+      outputDirectory: null,
+      startScript: false,
+    };
+  }
+
+  const serverEntry = firstFile(root, SERVER_ENTRIES);
+  if (serverEntry !== null) {
+    return {
+      kind: "server",
+      entry: serverEntry,
+      outputDirectory: null,
+      startScript: false,
+    };
+  }
+
+  // Framework static output is detected from the built files only after the
+  // build, so Vite and React Router SPA apps work with no output setting.
+  for (const dir of STATIC_OUTPUT_DIRS) {
+    if (isFile(join(root, dir, "index.html"))) {
+      return { kind: "static", outputDirectory: dir };
+    }
+  }
+
+  const htmlEntry = firstFile(root, HTML_ENTRIES);
+  if (htmlEntry !== null) {
+    return {
+      kind: "server",
+      entry: htmlEntry,
+      outputDirectory: null,
+      startScript: false,
+    };
+  }
+  throw new Error(
+    `No entry point found (no Nitro .output, server build, static dist/ or build/client/ folder, package.json bin/module/main, or ${DEFAULT_ENTRIES.join(", ")}). Set "entry" or "outputDirectory" on the app.`,
+  );
+}
+
+function firstFile(root: string, candidates: string[]): string | null {
+  for (const candidate of candidates) {
+    if (isFile(join(root, candidate))) return candidate;
+  }
+  return null;
+}
+
+function packageStartScript(root: string): string | null {
+  const parsed = readPackageJson(root);
+  if (parsed === null) return null;
+  const scripts = parsed.scripts;
+  if (!isRecord(scripts) || typeof scripts.start !== "string") return null;
+  const script = scripts.start.trim();
+  return script === "" ? null : script;
 }
 
 export function resolveEntry(
@@ -92,16 +190,8 @@ export function resolveEntry(
 }
 
 function entryFromPackageJson(root: string): string | null {
-  const packagePath = join(root, "package.json");
-  if (!isFile(packagePath)) return null;
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(packagePath, "utf8")) as unknown;
-  } catch {
-    return null;
-  }
-  if (!isRecord(parsed)) return null;
+  const parsed = readPackageJson(root);
+  if (parsed === null) return null;
 
   const candidates: string[] = [];
   if (typeof parsed.module === "string") candidates.push(parsed.module);
@@ -121,6 +211,18 @@ function entryFromPackageJson(root: string): string | null {
     }
   }
   return null;
+}
+
+function readPackageJson(root: string): Record<string, unknown> | null {
+  const packagePath = join(root, "package.json");
+  if (!isFile(packagePath)) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(packagePath, "utf8")) as unknown;
+  } catch {
+    return null;
+  }
+  return isRecord(parsed) ? parsed : null;
 }
 
 function inside(root: string, candidate: string): string | null {

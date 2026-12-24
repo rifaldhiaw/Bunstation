@@ -109,11 +109,11 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   GitHub push webhook (see GitHub below); `ci` apps get no webhook (any remote
   hook at the deploy URL is removed on sync, `POST /github` skips them) and
   deploy from CI with a deploy token. Production still moves only on promote.
-  The dashboard add-app dialog asks for the mode on step 1 after the repo URL
-  and name (defaulting to `push`; the hint notes when push has to wait for
-  GitHub or `hooks.<zone>`) and, for `ci`, creates a token right after the
-  app and reveals it once. `PUT /apps/:appId` re-syncs webhooks when the
-  mode changes.
+  The dashboard add-app dialog asks for the deploy mode in its Deploy and
+  environment step (defaulting to `ci` when GitHub or `hooks.<zone>` is not
+  ready; the hint notes when push has to wait for GitHub or `hooks.<zone>`) and,
+  for `ci`, creates a token right after the app and reveals it once.
+  `PUT /apps/:appId` re-syncs webhooks when the mode changes.
 - **Apps and ports:** each app gets `staging` and `production` environments;
   loopback ports `20000–29999` (configurable; span < 10000, `portEnd <= 45535`).
   Blue port = port + 10000, green = port + 20000. `apps.delete` cascades rows
@@ -124,13 +124,19 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   a token, codeload for public repos, or a local directory) → `bun install`
   (skipped without `package.json`, frozen when `bun.lock` exists) → `bun run
 build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
-  (`build-config.ts`): explicit `entry` → server; else
-  `.output/server/index.mjs|js` (Nitro) → server; else `outputDirectory` →
-  static site; else package/default entry → server. A static site's build
+  (`build-config.ts`): explicit `entry` → server; else explicit
+  `App.startScript` (requires package.json `scripts.start`) → source server
+  running `bun --bun run start`; else `.output/server/index.mjs|js` (Nitro,
+  including Vite+Nitro) → server; else `outputDirectory` → static site; else
+  React Router server build `build/server/index.js` with a start script →
+  server; else package `module`/`main`/`bin` or common server entry → server;
+  else built static `build/client/index.html` or `dist/index.html` → static
+  site; else common HTML entry → server. A static site's build
   output is copied to `releases/<id>/public` (`artifactPath` is that folder,
   manifest `artifact: "public"`, `artifactMode: "source"`) and the agent's
   `FrontDoor` serves it (`static-files.ts`, health-checked on a temporary
-  listener before switching, no child process or unit). A server release
+  listener before switching, no child process or unit; unmatched extensionless
+  routes use `__spa-fallback.html` when present, else `index.html`). A server release
   follows the app's `artifactMode` (default `source`): `source` moves the build
   tree to `releases/<id>/app`, drops dev deps and runs `bun install
 --production` (frozen when `bun.lock` exists) there, copies `outputDirectory`
@@ -151,10 +157,13 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   `node_modules/`, build output, tests, docs, hidden entries, `public/` and
   build metadata `package.json`/`bun.lock`/`bunfig.toml`/`tsconfig.json`) into
   `releases/<id>` so cwd-relative app files resolve at runtime. Each release
-  stores `artifactKind` (`static`, `source`, `bundle`, `aot`) in `releases`
-  (column `releases.artifact_kind`, legacy rows migrated from their manifest)
-  and the manifest; runtime layout, supervisor command and static detection
-  branch on it, never on path suffixes. Manifest + release row →
+  stores `artifactKind` (`static`, `source`, `bundle`, `aot`), `startScript`
+  (package `scripts.start` runner) and `artifactBytes` in `releases`
+  (columns `artifact_kind`/`start_script`, legacy rows migrated/defaulted) and
+  the manifest; start-script servers always use the source layout and
+  `bun --smol --bun run start` with cwd the release app root. Runtime layout,
+  supervisor command and static detection branch on the stored kind, never on
+  path suffixes. Manifest + release row →
   activate → health check → rollback → prune releases. Logs stored (last 2000)
   and streamed over SSE (`deployments/:id/logs/stream`, `Last-Event-ID`
   resume, ends on terminal). One active deploy per app-env; newer queued
@@ -182,7 +191,10 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   `env_templates` (`GET /apps/:appId/env-template`), scans a repo through the
   GitHub API for the add-app dialog
   (`POST /apps/env-template/scan`, fail-soft `{ template, reason }`; token from
-  the GitHub connection, no token for public repos) and records the template on
+  the GitHub connection, no token for public repos), inspects a repo for the
+  add-app dialog (`POST /apps/inspect-repo`, fail-soft signals from
+  package.json deps/scripts and config filenames plus the same env template;
+  no config-file parsing, no clone) and records the template on
   every deploy after source fetch. Deploys log `env template:` and
   `env check: missing … on <env>`; failures append `Hint:` lines to the error
   and deploy log (`diagnoseDeploymentFailure`, which ignores those info lines
@@ -194,7 +206,8 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   the build that folder is copied to `releases/<id>/public`, passed to the app
   as `PUBLIC_DIR`, and the release dir stays read-only to the app. Server apps
   run with the shared Bun runtime (`appCommand` in `supervisor.ts`:
-  `bun --smol [--config=<release>/app/bunfig.toml] <entry>`, legacy `.aot`
+  `bun --smol [--config=<release>/app/bunfig.toml] <entry>`, start-script
+  apps `bun --smol --bun run start`, legacy `.aot`
   releases with `--aot-program-file`; `--smol` keeps each app's memory floor
   low), as the unprivileged app user. `App.artifactMode` (`source` default,
   `bundle`, `aot`; validated in `AppService`, `INVALID_ARTIFACT_MODE`, column
@@ -202,7 +215,8 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   `source` runs from `releases/<id>/app` with cwd its app root; `bundle` runs
   `releases/<id>/app.js` with cwd at the release dir (its HTML manifest paths
   resolve from there); `aot` runs `releases/<id>/app.aot` with cwd its release
-  dir. `RunSpec.workingDir` is always `appRoot` so relative app files
+  dir. `App.startScript` (column `apps.start_script`, validated boolean)
+  selects the package `scripts.start` runner, always in the source layout. `RunSpec.workingDir` is always `appRoot` so relative app files
   (migrations folders, `public/`, `data/app.db`) behave like local `bun <entry>`;
   `RunSpec.appRoot` (`releases/<id>/app` for source, `releases/<id>` for
   bundle/AOT) gets its `data/` path mapped to the environment's `DATA_DIR`
@@ -212,15 +226,17 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   `DATA_DIR` first (`copyMissingData`, never overwriting existing files). The
   rest of the release tree stays read-only.
   `PUBLIC_DIR` is `releases/<id>/public` or `releases/<id>/app/.output/public`
-  when present. Without an explicit `entry`,
-  a build that writes `.output/server/index.mjs|js` (Nitro) runs that entry; an
-  `outputDirectory` otherwise is a static site served by the agent's front door
-  directly from `releases/<id>/public` (no process, `index.html` fallback for
-  paths without a file extension; staging and production both listen on the
-  environment port, and `restoreFrontDoors` rebinds them after an agent
-  restart). Entry detection without either: package.json
-  `module`/`main`/`bin`, then `src/index.ts|tsx`, `src/server.ts|tsx`,
-  `server.ts|tsx`, `index.ts|tsx`, `src/index.html`, `index.html`.
+  when present. Without an explicit `entry`, a build that writes
+  `.output/server/index.mjs|js` (Nitro) or `build/server/index.js` with a
+  start script runs as a server; an `outputDirectory` otherwise or a detected
+  `build/client/index.html`/`dist/index.html` is a static site served by the
+  agent's front door directly from `releases/<id>/public` (no process,
+  `__spa-fallback.html`/`index.html` fallback for paths without a file
+  extension; staging and production both listen on the environment port, and
+  `restoreFrontDoors` rebinds them after an agent restart). Server entry
+  detection: package.json `module`/`main`/`bin`, then `src/index.ts|tsx`,
+  `src/server.ts|tsx`, `server.ts|tsx`, `index.ts|tsx`, then HTML entries
+  `src/index.html`, `index.html`.
 - **Staging vs production:** each environment runs with its own `DATA_DIR`
   (`envDataDir` in `lib/paths.ts`: production `apps/<app>/data/production`,
   staging `apps/<app>/data/staging`). Staging restarts in place on its port. Production is
@@ -418,8 +434,12 @@ trigger, error, startedAt, finishedAt, sentAt }` with 5 s timeout; delivery
   in `apps/ui/src/App.tsx`/`apps/ui/src/components/TopBar.tsx`.
   `lib/app-form.ts` holds the app draft, shape, artifact and deploy-mode
   choices, validation, API error mapping and plan summary shared by
-  `setup/NewAppDialog.tsx` (a two-step dialog: name/repo/deploy trigger,
-  then app type; a CI app ends on a token step)
+  `setup/NewAppDialog.tsx` (three steps plus a CI token step: repo/name/root
+  with repo inspection; How it runs with a confirmed plan or one plain
+  question for ambiguous repos — React Router SPA vs server, Vite static vs
+  server, unknown — and a Change app type override; Deploy and environment
+  with push/CI readiness, env template and plan notice; artifact mode only
+  under Advanced for Bun servers, Nitro/Fullstack start-script lock Source)
   and `sections/AppSettingsSection.tsx`; `components/AppFormFields.tsx`,
   `Choice.tsx` and `Disclosure.tsx` render them. Follow
   `apps/ui/DESIGN.md` (paper/ink/tangerine, one bold env pair, quiet tables;

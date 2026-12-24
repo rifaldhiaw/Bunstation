@@ -17,6 +17,7 @@ import {
   buildUpdateInput,
   draftFromApp,
   isAdvancedDefault,
+  shapeDraft,
   shapeFromApp,
   validateAppForm,
   type AppField,
@@ -70,10 +71,12 @@ export function AppSettingsSection({
   }
 
   function changeShape(next: AppShape): void {
+    const nextDraft = shapeDraft(draft, shape, next);
     setShape(next);
+    setDraft(nextDraft);
     setErrors({});
     setFormError(null);
-    setAdvancedOpen(!isAdvancedDefault(next, draft));
+    setAdvancedOpen(!isAdvancedDefault(next, nextDraft));
   }
 
   async function handleSubmit(
@@ -143,12 +146,14 @@ export function AppSettingsSection({
         <SpecItem
           label="Entry"
           value={
-            app.entry ??
-            (app.outputDirectory !== null
-              ? "Served by Bunstation"
-              : "Detect after build")
+            app.startScript
+              ? "package.json start script"
+              : (app.entry ??
+                (app.outputDirectory !== null
+                  ? "Served by Bunstation"
+                  : "Detect after build"))
           }
-          mono={app.entry !== null}
+          mono={app.startScript || app.entry !== null}
         />
         <SpecItem
           label="Build output"

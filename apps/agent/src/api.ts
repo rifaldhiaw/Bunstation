@@ -95,6 +95,18 @@ export function buildManagementApi(
             : rootDirectory.trim(),
       });
     },
+    "POST /apps/inspect-repo": async ({ input }) => {
+      const record = asRecord(requireInput(input));
+      const repoUrl = getString(record, "repoUrl", { required: true })!.trim();
+      const rootDirectory = getString(record, "rootDirectory");
+      return core.envTemplates.inspectRepo({
+        repoUrl,
+        rootDirectory:
+          rootDirectory === null || rootDirectory.trim() === ""
+            ? null
+            : rootDirectory.trim(),
+      });
+    },
     "GET /apps/:appId": ({ params }) => ({
       app: core.apps.get(params.appId),
     }),

@@ -38,6 +38,7 @@ describe("LocalSupervisor", () => {
       stagingBranch: "main",
       artifactMode: "source",
       deployMode: "push",
+      startScript: false,
       createdAt,
     };
     const environment: Environment = {
@@ -61,6 +62,7 @@ describe("LocalSupervisor", () => {
       bunVersion: "1.5.0",
       artifactPath: script,
       artifactKind: "source",
+      startScript: false,
       artifactBytes: 1,
       createdAt,
     };

@@ -36,6 +36,19 @@ export function getString(
   return value;
 }
 
+export function getBoolean(
+  record: Record<string, unknown>,
+  key: string,
+  fallback: boolean,
+): boolean {
+  const value = record[key];
+  if (value === undefined || value === null) return fallback;
+  if (typeof value !== "boolean") {
+    throw badRequest(`${key} must be a boolean`);
+  }
+  return value;
+}
+
 export function parseEnvironment(value: string): EnvironmentName {
   if (!isEnvironmentName(value)) {
     throw badRequest(

@@ -11,6 +11,7 @@ export interface CreateReleaseInput {
   bunVersion: string;
   artifactPath: string;
   artifactKind: ReleaseKind;
+  startScript: boolean;
   artifactBytes: number;
 }
 
@@ -22,12 +23,13 @@ interface ReleaseRow {
   bun_version: string;
   artifact_path: string;
   artifact_kind: string | null;
+  start_script: number;
   artifact_bytes: number;
   created_at: string;
 }
 
 const SELECT_COLUMNS = `id, app_id, git_sha, git_ref, bun_version,
-  artifact_path, artifact_kind, artifact_bytes, created_at`;
+  artifact_path, artifact_kind, start_script, artifact_bytes, created_at`;
 
 export class ReleaseService {
   constructor(private readonly db: Database) {}
@@ -39,8 +41,9 @@ export class ReleaseService {
     this.db
       .query(
         `INSERT INTO releases
-          (id, app_id, git_sha, git_ref, bun_version, artifact_path, artifact_kind, artifact_bytes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, app_id, git_sha, git_ref, bun_version, artifact_path,
+           artifact_kind, start_script, artifact_bytes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -50,6 +53,7 @@ export class ReleaseService {
         input.bunVersion,
         input.artifactPath,
         input.artifactKind,
+        input.startScript ? 1 : 0,
         input.artifactBytes,
         createdAt,
       );
@@ -62,6 +66,7 @@ export class ReleaseService {
       bunVersion: input.bunVersion,
       artifactPath: input.artifactPath,
       artifactKind: input.artifactKind,
+      startScript: input.startScript,
       artifactBytes: input.artifactBytes,
       createdAt,
     };
@@ -169,6 +174,7 @@ function mapRelease(row: ReleaseRow): Release {
     artifactKind: isReleaseKind(row.artifact_kind)
       ? row.artifact_kind
       : inferReleaseKind(row.artifact_path),
+    startScript: row.start_script === 1,
     artifactBytes: row.artifact_bytes,
     createdAt: row.created_at,
   };

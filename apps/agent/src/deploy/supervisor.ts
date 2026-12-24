@@ -51,6 +51,11 @@ export function appCommand(spec: RunSpec): string[] {
   if (spec.bunfigPath !== null) {
     command.push(`--config=${spec.bunfigPath}`);
   }
+  if (spec.release.startScript) {
+    // --bun makes package scripts run with Bun even when a framework's start
+    // command invokes node or a node-shebang bin.
+    return [...command, "--bun", "run", "start"];
+  }
   command.push(spec.release.artifactPath);
   return command;
 }

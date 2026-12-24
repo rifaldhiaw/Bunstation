@@ -159,4 +159,31 @@ describe("FrontDoor", () => {
     await door.close("app-3", "production");
     expect(door.staticRootFor("app-3", "production")).toBeNull();
   });
+
+  test("uses __spa-fallback.html for unmatched static routes when present", async () => {
+    const root = staticDir({
+      "index.html": "<!doctype html><title>home</title>",
+      "__spa-fallback.html": "<!doctype html><title>spa fallback</title>",
+      "blog/post/index.html": "<!doctype html><title>pre-rendered post</title>",
+    });
+    const door = new FrontDoor({ log: () => {} });
+    doors.push(door);
+    door.routeStatic({
+      appId: "app-4",
+      appName: "site",
+      environment: "production",
+      port: 27107,
+      root,
+    });
+    expect(await (await fetch("http://127.0.0.1:27107/")).text()).toContain(
+      "home",
+    );
+    expect(
+      await (await fetch("http://127.0.0.1:27107/blog/post")).text(),
+    ).toContain("pre-rendered post");
+    expect(
+      await (await fetch("http://127.0.0.1:27107/other/route")).text(),
+    ).toContain("spa fallback");
+    await door.close("app-4", "production");
+  });
 });

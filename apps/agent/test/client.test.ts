@@ -47,6 +47,23 @@ beforeAll(async () => {
           if (url.pathname === "/repos/acme/template-app") {
             return Response.json({ default_branch: "main" });
           }
+          if (url.pathname === "/repos/acme/template-app/contents") {
+            return Response.json([
+              { name: "package.json", type: "file" },
+              { name: ".env.example", type: "file" },
+            ]);
+          }
+          if (url.pathname.endsWith("/contents/package.json")) {
+            const pkg = JSON.stringify({
+              devDependencies: { vite: "^8.0.0" },
+              scripts: { build: "vite build" },
+            });
+            return Response.json({
+              encoding: "base64",
+              size: pkg.length,
+              content: Buffer.from(pkg).toString("base64"),
+            });
+          }
           if (url.pathname.endsWith("/contents/.env.example")) {
             const content = "TEMPLATE_KEY=1\n";
             return Response.json({
@@ -244,6 +261,7 @@ describe("dashboard api client", () => {
         bunVersion: process.versions.bun,
         artifactPath: "/tmp/fake-app.aot",
         artifactKind: "aot",
+        startScript: false,
         artifactBytes: 123,
       });
       station.core.queue.enqueue({
@@ -348,6 +366,17 @@ describe("dashboard api client", () => {
 
   test("scans env templates and creates apps with env vars", async () => {
     await withUiFetch(async () => {
+      const inspection = await api.inspectRepo(
+        "https://github.com/acme/template-app",
+      );
+      expect(inspection.repo?.defaultBranch).toBe("main");
+      expect(inspection.signals).toMatchObject({
+        vite: true,
+        nitro: false,
+        reactRouter: false,
+        hasPackageJson: true,
+      });
+      expect(inspection.template?.file).toBe(".env.example");
       const scan = await api.scanEnvTemplate(
         "https://github.com/acme/template-app",
       );

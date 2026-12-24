@@ -299,6 +299,11 @@ export const api = {
       body: { repoUrl, rootDirectory },
     }),
 
+  inspectRepo: (repoUrl: string, rootDirectory: string | null = null) =>
+    request("POST /apps/inspect-repo", {
+      body: { repoUrl, rootDirectory },
+    }),
+
   saveEnv: (appId: string, environment: EnvironmentName, vars: EnvVar[]) =>
     request("PUT /apps/:appId/environments/:env/env", {
       params: { appId, env: environment },

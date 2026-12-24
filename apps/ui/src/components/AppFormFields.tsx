@@ -29,6 +29,8 @@ interface AppFormFieldsProps {
   ) => void;
   showIdentity?: boolean;
   showShape?: boolean;
+  omitFields?: readonly AppField[];
+  showSummary?: boolean;
   disabled?: boolean;
 }
 
@@ -42,13 +44,20 @@ export function AppFormFields({
   onChange,
   showIdentity = true,
   showShape = true,
+  omitFields = [],
+  showSummary = true,
   disabled = false,
 }: AppFormFieldsProps) {
   const fields = shapeFields(shape);
+  const omitted = new Set<AppField>(omitFields);
   const primaryInputs = fields.primary.filter(
-    (field): field is PathField => field !== "artifactMode",
+    (field): field is PathField =>
+      field !== "artifactMode" && !omitted.has(field),
   );
-  const showArtifact = fields.primary.includes("artifactMode");
+  const showArtifact = shape === "bun";
+  const advancedFields = fields.advanced.filter(
+    (field): field is PathField => !omitted.has(field),
+  );
   const presets = fieldPresets(shape);
   const repo = parseGitHubRepoUrl(draft.repoUrl);
   const normalizedRepo =
@@ -124,18 +133,6 @@ export function AppFormFields({
             </div>
           ) : null}
 
-          {showArtifact ? (
-            <ChoicePills
-              legend={fieldLabel("artifactMode")}
-              name={`${idPrefix}-artifactMode`}
-              value={draft.artifactMode}
-              options={ARTIFACT_CHOICE_LIST}
-              onChange={(mode) => onChange("artifactMode", mode)}
-              hint={fieldHint("artifactMode", shape)}
-              disabled={disabled}
-            />
-          ) : null}
-
           {fields.advanced.length > 0 ? (
             <Disclosure
               summary="Advanced settings"
@@ -144,7 +141,7 @@ export function AppFormFields({
               onOpenChange={onAdvancedOpenChange}
             >
               <div className="grid grid-cols-2 gap-14 lt-640:grid-cols-1">
-                {fields.advanced.map((field) => (
+                {advancedFields.map((field) => (
                   <FieldInput
                     key={field}
                     idPrefix={idPrefix}
@@ -158,10 +155,23 @@ export function AppFormFields({
                   />
                 ))}
               </div>
+              {showArtifact ? (
+                <ChoicePills
+                  legend={fieldLabel("artifactMode")}
+                  name={`${idPrefix}-artifactMode`}
+                  value={draft.artifactMode}
+                  options={ARTIFACT_CHOICE_LIST}
+                  onChange={(mode) => onChange("artifactMode", mode)}
+                  hint={fieldHint("artifactMode", shape)}
+                  disabled={disabled}
+                />
+              ) : null}
             </Disclosure>
           ) : null}
 
-          <p className="notice">{planSummary(draft, shape)}</p>
+          {showSummary ? (
+            <p className="notice">{planSummary(draft, shape)}</p>
+          ) : null}
         </>
       ) : null}
     </div>
@@ -197,7 +207,7 @@ export function DeployModeField({
   );
 }
 
-function FieldInput({
+export function FieldInput({
   idPrefix,
   field,
   shape,

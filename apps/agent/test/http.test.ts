@@ -62,6 +62,12 @@ beforeAll(async () => {
           if (url.pathname === "/repos/acme/api") {
             return Response.json({ default_branch: "main" });
           }
+          if (url.pathname === "/repos/acme/api/contents") {
+            return Response.json([
+              { name: ".env.example", type: "file" },
+              { name: "README.md", type: "file" },
+            ]);
+          }
           if (url.pathname.endsWith("/contents/.env.example")) {
             const content = "EXAMPLE_KEY=1\n";
             return Response.json({
@@ -352,6 +358,24 @@ describe("management API", () => {
       "INVALID_JSON",
     );
     expectError(await send(managementBase, "/api/v1/nope"), 404, "NOT_FOUND");
+  });
+
+  test("inspects a repository for app creation", async () => {
+    const inspected = await send<{
+      repo: { owner: string; repo: string; defaultBranch: string } | null;
+      template: { file: string } | null;
+      signals: { vite: boolean; nitro: boolean } | null;
+      reason: string | null;
+    }>(managementBase, "/api/v1/apps/inspect-repo", "POST", {
+      repoUrl: "https://github.com/acme/api",
+    });
+    expect(inspected.status).toBe(200);
+    expect(inspected.body).toMatchObject({
+      repo: { owner: "acme", repo: "api", defaultBranch: "main" },
+      template: { file: ".env.example" },
+      signals: { vite: false, nitro: false },
+      reason: null,
+    });
   });
 
   test("creates, updates, lists and deletes apps", async () => {
@@ -710,6 +734,7 @@ describe("management API", () => {
         bunVersion: process.versions.bun,
         artifactPath: `/tmp/${sha}.aot`,
         artifactKind: "aot",
+        startScript: false,
         artifactBytes: 100,
       });
     const first = createRelease(SHA_A);
