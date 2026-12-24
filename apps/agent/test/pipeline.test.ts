@@ -46,6 +46,7 @@ const PACKAGED_SHA = "3".repeat(40);
 const NITRO_SHA = "4".repeat(40);
 const APP_DATA_SHA = "5".repeat(40);
 const MULTI_HTML_SHA = "6".repeat(40);
+const DRIZZLE_SHA = "7".repeat(40);
 
 class ByShaSourceFetcher implements SourceFetcher {
   async fetch(input: SourceFetchInput): Promise<string> {
@@ -72,7 +73,9 @@ class ByShaSourceFetcher implements SourceFetcher {
                           ? join(FIXTURES, "app-data")
                           : input.sha === MULTI_HTML_SHA
                             ? join(FIXTURES, "multi-html")
-                            : join(FIXTURES, "hello");
+                            : input.sha === DRIZZLE_SHA
+                              ? join(FIXTURES, "drizzle")
+                              : join(FIXTURES, "hello");
     return new DirectorySourceFetcher(dir).fetch(input);
   }
 }
@@ -577,6 +580,50 @@ describe("DeployPipeline", () => {
       const app = await fetch(`${base}/app`);
       expect(app.status).toBe(200);
       expect(await app.text()).toContain("app-page");
+    } finally {
+      await disposeHarness(harness);
+    }
+  });
+
+  test("copies drizzle/ into bundle and AOT releases for runtime migrations", async () => {
+    const harness = createHarness(new ByShaSourceFetcher());
+    try {
+      const appId = harness.apps.findByName("hello")!.id;
+      const environment = harness.apps.findEnvironment(appId, "staging")!;
+      for (const mode of ["bundle", "aot"] as const) {
+        harness.apps.update(appId, { artifactMode: mode });
+        const deployment = harness.queue.enqueue({
+          appId,
+          environment: "staging",
+          ref: "refs/heads/main",
+          sha: DRIZZLE_SHA,
+          trigger: "dashboard",
+        });
+        expect(await harness.queue.processNext()).toBe(true);
+        const live = harness.queue.getDeployment(deployment.id);
+        expect(live, live?.error ?? undefined).toMatchObject({
+          status: "live",
+          error: null,
+        });
+        const release = harness.releases.get(live!.releaseId!)!;
+        const releaseDir = join(
+          harness.dataDir,
+          "apps",
+          "hello",
+          "releases",
+          release.id,
+        );
+        expect(
+          existsSync(join(releaseDir, "drizzle", "meta", "_journal.json")),
+        ).toBe(true);
+        const response = await fetch(`http://127.0.0.1:${environment.port}/`);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({
+          journal: { version: "7", dialect: "sqlite", entries: [] },
+        });
+        const logs = harness.logs.list(deployment.id).join("\n");
+        expect(logs).toContain("copied drizzle/ into the release");
+      }
     } finally {
       await disposeHarness(harness);
     }

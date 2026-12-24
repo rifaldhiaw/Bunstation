@@ -329,6 +329,12 @@ export class DeployPipeline implements DeployRunner {
             });
             log("copied public/ into the release");
           }
+          if (isDirectory(join(buildRoot, "drizzle"))) {
+            cpSync(join(buildRoot, "drizzle"), join(releaseDir, "drizzle"), {
+              recursive: true,
+            });
+            log("copied drizzle/ into the release");
+          }
         } catch (error) {
           rmSync(releaseDir, { recursive: true, force: true });
           throw error;

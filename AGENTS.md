@@ -140,7 +140,9 @@ build` (when `package.json` has `scripts.build`) → `resolveReleasePlan`
   `releases/<id>/public` (`artifact: "bundle"`). `aot` runs the same script
   with `compile: { aot: true, runtime: false, assets }`, embeds `public/` plus
   files the compiler warns are read (retrying once) and writes
-  `releases/<id>/app.aot` (`artifact: "app.aot"`). Manifest + release row →
+  `releases/<id>/app.aot` (`artifact: "app.aot"`). Bundle and AOT releases also
+  copy a top-level `drizzle/` folder into `releases/<id>` so cwd-relative
+  migrations resolve at runtime. Manifest + release row →
   activate → health check → rollback → prune releases. Logs stored (last 2000)
   and streamed over SSE (`deployments/:id/logs/stream`, `Last-Event-ID`
   resume, ends on terminal). One active deploy per app-env; newer queued
