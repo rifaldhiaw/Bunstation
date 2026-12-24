@@ -78,8 +78,9 @@ or token table scrolls. There is no need to scroll to the bottom of the
 page to reach env vars or tokens.
 
 - **Overview** is the daily screen: the two environment cards and their
-  actions, the staging deploy form when open, the Versions table with
-  promote and rollback, and the Deploys table with an expanding log.
+  actions, the staging deploy form when open, the Versions table with each
+  release's build mode (Static, Source, Bundle, AOT) and promote and rollback,
+  and the Deploys table with an expanding log.
   Each environment card links to its running logs.
 - **Logs** is the running app's stdout and stderr, streamed live while
   the tab is open. A Staging/Production switch picks the environment, the

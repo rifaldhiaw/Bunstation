@@ -1,5 +1,16 @@
-import type { VersionInfo } from "@bunstation/shared";
+import type { ReleaseKind, VersionInfo } from "@bunstation/shared";
+import { ChoiceGlyph, type ChoiceGlyphName } from "../components/icons.tsx";
 import { formatTime, shortSha } from "../lib/format.ts";
+
+const RELEASE_MODES: Record<
+  ReleaseKind,
+  { title: string; glyph: ChoiceGlyphName }
+> = {
+  static: { title: "Static", glyph: "static" },
+  source: { title: "Source", glyph: "source" },
+  bundle: { title: "Bundle", glyph: "bundle" },
+  aot: { title: "AOT", glyph: "aot" },
+};
 
 interface VersionsSectionProps {
   versions: VersionInfo[] | null;
@@ -32,6 +43,7 @@ export function VersionsSection({ versions, onAction }: VersionsSectionProps) {
             <thead>
               <tr>
                 <th scope="col">Version</th>
+                <th scope="col">Mode</th>
                 <th scope="col">Built</th>
                 <th scope="col">Staging</th>
                 <th scope="col">Production</th>
@@ -79,6 +91,16 @@ export function VersionsSection({ versions, onAction }: VersionsSectionProps) {
                         <span className="mono text-ink-2">
                           {version.gitRef}
                         </span>
+                      </span>
+                    </td>
+                    <td>
+                      <span className="status-inline text-115 text-ink-2">
+                        <ChoiceGlyph
+                          name={RELEASE_MODES[version.artifactKind].glyph}
+                          width={13}
+                          height={13}
+                        />
+                        <span>{RELEASE_MODES[version.artifactKind].title}</span>
                       </span>
                     </td>
                     <td className="nowrap">{formatTime(version.createdAt)}</td>
