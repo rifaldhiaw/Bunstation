@@ -405,7 +405,7 @@
                 Only SSH is open to the internet. The dashboard stays on
                 <code>127.0.0.1:7777</code>; open it through an SSH tunnel, or
                 turn on dashboard access in the Cloudflare view to reach
-                <code>dashboard.&lt;zone&gt;</code> behind Cloudflare Access.
+                <code>bunstation.&lt;zone&gt;</code> behind Cloudflare Access.
               </li>
               <li>
                 Each app runs as its own user, <code>app-&lt;name&gt;</code>,
@@ -557,7 +557,7 @@ open http://127.0.0.1:7777/</code></pre>
               </p>
               <p>
                 Want it from any browser? Turn on dashboard access later in the
-                Cloudflare view: <code>dashboard.&lt;zone&gt;</code> behind
+                Cloudflare view: <code>bunstation.&lt;zone&gt;</code> behind
                 Cloudflare Access, your Cloudflare account members only.
               </p>
             </div>
@@ -782,8 +782,8 @@ open http://127.0.0.1:7777/</code></pre>
                     <li>
                       SSH first: open the dashboard over an SSH tunnel, or
                       behind Cloudflare Access at
-                      <code>dashboard.&lt;zone&gt;</code> when you turn that on,
-                      call the deploy API at
+                      <code>bunstation.&lt;zone&gt;</code> when you turn that
+                      on, call the deploy API at
                       <code>hooks.&lt;zone&gt;/api/v1/deploy</code>, and upgrade
                       the agent by re-running the installer from your machine.
                     </li>

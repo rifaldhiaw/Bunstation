@@ -96,9 +96,9 @@ export class AppService {
         "APP_NAME_RESERVED",
       );
     }
-    if (name === "dashboard") {
+    if (name === "bunstation") {
       throw badRequest(
-        "The app name 'dashboard' is reserved for the dashboard hostname.",
+        "The app name 'bunstation' is reserved for the dashboard hostname.",
         "APP_NAME_RESERVED",
       );
     }

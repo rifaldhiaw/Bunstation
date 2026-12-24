@@ -344,8 +344,8 @@ export function validateAppForm(
         "Use 1–40 lowercase letters, digits or dashes, starting and ending with a letter or digit.";
     } else if (name === "hooks") {
       errors.name = "hooks is reserved for the deploy API hostname.";
-    } else if (name === "dashboard") {
-      errors.name = "dashboard is reserved for the dashboard hostname.";
+    } else if (name === "bunstation") {
+      errors.name = "bunstation is reserved for the dashboard hostname.";
     } else if (check.takenNames?.has(name) === true) {
       errors.name = `An app named '${name}' already exists.`;
     }

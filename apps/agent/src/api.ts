@@ -407,6 +407,11 @@ export function buildManagementApi(
     "PUT /cloudflare/dashboard-access": async ({ input }) => ({
       cloudflare: await core.cloudflare.setDashboardAccess(requireInput(input)),
     }),
+    "PUT /cloudflare/dashboard-access/subdomain": async ({ input }) => ({
+      cloudflare: await core.cloudflare.setDashboardSubdomain(
+        requireInput(input),
+      ),
+    }),
     "DELETE /cloudflare": async () => ({
       cloudflare: await core.cloudflare.disconnect(),
     }),

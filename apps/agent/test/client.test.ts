@@ -297,6 +297,11 @@ describe("dashboard api client", () => {
       expect(
         await expectApiError(() => api.setCloudflareDashboardAccess(true)),
       ).toMatchObject({ status: 409, code: "CLOUDFLARE_API_MODE_REQUIRED" });
+      expect(
+        await expectApiError(() =>
+          api.setCloudflareDashboardSubdomain("studio"),
+        ),
+      ).toMatchObject({ status: 409, code: "CLOUDFLARE_API_MODE_REQUIRED" });
       await api.syncCloudflare();
       expect((await api.disconnectCloudflare()).cloudflare.connected).toBe(
         false,

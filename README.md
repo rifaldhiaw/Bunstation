@@ -20,7 +20,7 @@ runtime, no Docker, SQLite by default.
   reuses a staging-live release without rebuilding; rollback picks an older
   prod-live release.
 - **Dashboard:** React 19 app embedded in the agent at `127.0.0.1:7777` (SSH
-  tunnel), or at `dashboard.<zone>` behind Cloudflare Access when you turn it
+  tunnel), or at `bunstation.<zone>` behind Cloudflare Access when you turn it
   on in the Cloudflare view. Deploys, live logs, env vars, deploy tokens,
   SQLite snapshots (restore, drill, S3-compatible upload), custom domains,
   Cloudflare/GitHub connections, Bun runtime installs/rebuilds, VPS health,
@@ -65,7 +65,7 @@ It installs Bun 1.5.0 at `/opt/bun/versions/1.5.0/bun`, cloudflared,
 Later edits go in `/etc/bunstation/agent.env` then
 `systemctl restart bunstation`; apps and the tunnel keep running. Never expose
 port `7777` directly — reach the dashboard through the SSH tunnel, or turn on
-dashboard access in the Cloudflare view (Cloudflare Access on `dashboard.<zone>`).
+dashboard access in the Cloudflare view (Cloudflare Access on `bunstation.<zone>`).
 
 On systemd, the dashboard's Apps screen offers an **Upgrade** button that
 downloads and verifies `SHA256SUMS`, keeps a `.prev` copy and rolls back
@@ -105,9 +105,11 @@ Dashboard access is optional and off by default: the dashboard stays on your
 SSH tunnel until you turn it on in the Cloudflare view. It needs the Zone and
 API token connection, one extra Account permission (`Access: Apps and Policies:
 Edit`), and Cloudflare Zero Trust opened once on the account to accept the free
-plan (the one manual step). Bunstation then routes `dashboard.<zone>` to
+plan (the one manual step). Bunstation then routes `bunstation.<zone>` to
 `127.0.0.1:7777` behind a Cloudflare Access application that only lets members
-of your Cloudflare account sign in (24 hour sessions).
+of your Cloudflare account sign in (24 hour sessions). The hostname is editable
+in the Cloudflare view like an app subdomain: any free label, or `@` for the
+zone root.
 
 ## Development
 

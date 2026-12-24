@@ -226,6 +226,20 @@ class FakeCloudflare {
         if (index < 0) return this.error(404, "Access application not found");
         return this.respond(this.accessApps[index]);
       }
+      if (method === "PUT") {
+        if (this.accessError) {
+          return this.error(this.accessError.status, this.accessError.message);
+        }
+        if (index < 0) return this.error(404, "Access application not found");
+        const app = this.accessApps[index]!;
+        app.name = String(body.name ?? app.name);
+        app.domain = String(body.domain ?? app.domain);
+        app.policies = (body.policies ?? app.policies) as Array<{
+          id: string;
+          precedence: number;
+        }>;
+        return this.respond(app);
+      }
       if (method === "DELETE") {
         if (index < 0) return this.error(404, "Access application not found");
         this.accessApps.splice(index, 1);
@@ -765,19 +779,21 @@ describe("CloudflareService", () => {
     await service.connect({ apiToken: "good-token", zoneName: "example.com" });
     expect(service.status().dashboardAccess).toEqual({
       enabled: false,
-      hostname: "dashboard.example.com",
-      url: "https://dashboard.example.com",
+      subdomain: null,
+      hostname: "bunstation.example.com",
+      url: "https://bunstation.example.com",
     });
     expect(
-      fake.ingress.some((rule) => rule.hostname === "dashboard.example.com"),
+      fake.ingress.some((rule) => rule.hostname === "bunstation.example.com"),
     ).toBe(false);
-    expect(fake.recordsFor("dashboard.example.com")).toHaveLength(0);
+    expect(fake.recordsFor("bunstation.example.com")).toHaveLength(0);
 
     const enabled = await service.setDashboardAccess({ enabled: true });
     expect(enabled.dashboardAccess).toEqual({
       enabled: true,
-      hostname: "dashboard.example.com",
-      url: "https://dashboard.example.com",
+      subdomain: null,
+      hostname: "bunstation.example.com",
+      url: "https://bunstation.example.com",
     });
     expect(fake.accessPolicies).toHaveLength(1);
     expect(fake.accessPolicies[0]).toMatchObject({
@@ -788,14 +804,14 @@ describe("CloudflareService", () => {
     expect(fake.accessApps).toHaveLength(1);
     expect(fake.accessApps[0]).toMatchObject({
       name: "Bunstation dashboard",
-      domain: "dashboard.example.com",
+      domain: "bunstation.example.com",
       policies: [{ id: fake.accessPolicies[0]!.id, precedence: 1 }],
     });
     expect(
-      fake.ingress.find((rule) => rule.hostname === "dashboard.example.com")
+      fake.ingress.find((rule) => rule.hostname === "bunstation.example.com")
         ?.service,
     ).toBe("http://127.0.0.1:7777");
-    expect(fake.recordsFor("dashboard.example.com")).toEqual([
+    expect(fake.recordsFor("bunstation.example.com")).toEqual([
       expect.objectContaining({
         type: "CNAME",
         content: "tunnel-1.cfargotunnel.com",
@@ -813,14 +829,14 @@ describe("CloudflareService", () => {
     expect(service.status().lastSyncError).toBeNull();
     expect(fake.accessApps).toHaveLength(1);
     expect(fake.accessPolicies).toHaveLength(1);
-    expect(fake.accessApps[0]!.domain).toBe("dashboard.example.com");
+    expect(fake.accessApps[0]!.domain).toBe("bunstation.example.com");
 
     const disabled = await service.setDashboardAccess({ enabled: false });
     expect(disabled.dashboardAccess).toMatchObject({ enabled: false });
     expect(
-      fake.ingress.some((rule) => rule.hostname === "dashboard.example.com"),
+      fake.ingress.some((rule) => rule.hostname === "bunstation.example.com"),
     ).toBe(false);
-    expect(fake.recordsFor("dashboard.example.com")).toHaveLength(0);
+    expect(fake.recordsFor("bunstation.example.com")).toHaveLength(0);
     expect(fake.accessApps).toHaveLength(0);
     expect(fake.accessPolicies).toHaveLength(0);
     expect(service.status().lastSyncError).toBeNull();
@@ -854,9 +870,9 @@ describe("CloudflareService", () => {
     const status = service.status();
     expect(status.dashboardAccess.enabled).toBe(false);
     expect(
-      fake.ingress.some((rule) => rule.hostname === "dashboard.example.com"),
+      fake.ingress.some((rule) => rule.hostname === "bunstation.example.com"),
     ).toBe(false);
-    expect(fake.recordsFor("dashboard.example.com")).toHaveLength(0);
+    expect(fake.recordsFor("bunstation.example.com")).toHaveLength(0);
     expect(fake.accessApps).toHaveLength(0);
     expect(fake.accessPolicies).toHaveLength(0);
     expect(status.hostnames.map((item) => item.hostname)).toEqual([
@@ -891,6 +907,7 @@ describe("CloudflareService", () => {
     ).rejects.toMatchObject({ status: 400 });
     expect(harness.service.status().dashboardAccess).toEqual({
       enabled: false,
+      subdomain: null,
       hostname: null,
       url: null,
     });
@@ -902,12 +919,12 @@ describe("CloudflareService", () => {
     });
     await service.connect({ apiToken: "good-token", zoneName: "example.com" });
     await expect(
-      service.setSubdomain(api.id, "production", { subdomain: "dashboard" }),
+      service.setSubdomain(api.id, "production", { subdomain: "bunstation" }),
     ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
     expect(() =>
       apps.create({
-        name: "dashboard",
-        repoUrl: "https://github.com/acme/dashboard",
+        name: "bunstation",
+        repoUrl: "https://github.com/acme/bunstation",
       }),
     ).toThrow("reserved");
 
@@ -915,7 +932,7 @@ describe("CloudflareService", () => {
     await expect(
       service.addCustomDomain(api.id, {
         environment: "staging",
-        hostname: "dashboard.example.com",
+        hostname: "bunstation.example.com",
       }),
     ).rejects.toMatchObject({ code: "CUSTOM_DOMAIN_EXISTS", status: 409 });
 
@@ -930,13 +947,153 @@ describe("CloudflareService", () => {
     });
     await other.service.addCustomDomain(otherApp.id, {
       environment: "staging",
-      hostname: "dashboard.example.com",
+      hostname: "bunstation.example.com",
     });
     await expect(
       other.service.setDashboardAccess({ enabled: true }),
     ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
     expect(other.fake.accessApps).toHaveLength(0);
     expect(other.service.status().dashboardAccess.enabled).toBe(false);
+  });
+
+  test("edits the dashboard hostname like an app subdomain", async () => {
+    const { apps, fake, service } = createHarness();
+    const api = apps.create({
+      name: "api",
+      repoUrl: "https://github.com/acme/api",
+    });
+    await service.connect({ apiToken: "good-token", zoneName: "example.com" });
+
+    const planned = await service.setDashboardSubdomain({
+      subdomain: " Studio ",
+    });
+    expect(planned.dashboardAccess).toEqual({
+      enabled: false,
+      subdomain: "studio",
+      hostname: "studio.example.com",
+      url: "https://studio.example.com",
+    });
+    expect(
+      fake.ingress.some((rule) => rule.hostname === "studio.example.com"),
+    ).toBe(false);
+    expect(fake.accessApps).toHaveLength(0);
+
+    const enabled = await service.setDashboardAccess({ enabled: true });
+    expect(enabled.dashboardAccess).toMatchObject({
+      enabled: true,
+      subdomain: "studio",
+      hostname: "studio.example.com",
+    });
+    expect(fake.accessApps[0]).toMatchObject({ domain: "studio.example.com" });
+    expect(
+      fake.ingress.find((rule) => rule.hostname === "studio.example.com")
+        ?.service,
+    ).toBe("http://127.0.0.1:7777");
+    expect(fake.recordsFor("studio.example.com")).toHaveLength(1);
+    const appId = fake.accessApps[0]!.id;
+
+    await expect(
+      service.setSubdomain(api.id, "production", { subdomain: "studio" }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+
+    const renamed = await service.setDashboardSubdomain({ subdomain: "panel" });
+    expect(renamed.dashboardAccess).toMatchObject({
+      enabled: true,
+      subdomain: "panel",
+      hostname: "panel.example.com",
+    });
+    expect(fake.accessApps).toHaveLength(1);
+    expect(fake.accessApps[0]).toMatchObject({
+      id: appId,
+      domain: "panel.example.com",
+    });
+    expect(fake.accessPolicies).toHaveLength(1);
+    expect(
+      fake.ingress.find((rule) => rule.hostname === "panel.example.com")
+        ?.service,
+    ).toBe("http://127.0.0.1:7777");
+    expect(
+      fake.ingress.some((rule) => rule.hostname === "studio.example.com"),
+    ).toBe(false);
+    expect(fake.recordsFor("panel.example.com")).toHaveLength(1);
+    expect(fake.recordsFor("studio.example.com")).toHaveLength(0);
+    expect(service.status().lastSyncError).toBeNull();
+
+    const apex = await service.setDashboardSubdomain({ subdomain: "@" });
+    expect(apex.dashboardAccess).toMatchObject({
+      subdomain: "@",
+      hostname: "example.com",
+      url: "https://example.com",
+    });
+    expect(
+      fake.ingress.find((rule) => rule.hostname === "example.com")?.service,
+    ).toBe("http://127.0.0.1:7777");
+    expect(fake.recordsFor("panel.example.com")).toHaveLength(0);
+
+    const reset = await service.setDashboardSubdomain({ subdomain: null });
+    expect(reset.dashboardAccess).toEqual({
+      enabled: true,
+      subdomain: null,
+      hostname: "bunstation.example.com",
+      url: "https://bunstation.example.com",
+    });
+    expect(fake.accessApps[0]).toMatchObject({
+      domain: "bunstation.example.com",
+    });
+    expect(fake.recordsFor("bunstation.example.com")).toHaveLength(1);
+
+    await expect(
+      service.setDashboardSubdomain({ subdomain: "hooks" }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+    await expect(
+      service.setDashboardSubdomain({ subdomain: "api" }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+    await expect(
+      service.setDashboardSubdomain({ subdomain: "Bad Label" }),
+    ).rejects.toMatchObject({ code: "INVALID_SUBDOMAIN", status: 400 });
+    await expect(
+      service.setDashboardSubdomain({ subdomain: 7 }),
+    ).rejects.toMatchObject({ code: "INVALID_SUBDOMAIN", status: 400 });
+    await service.addCustomDomain(api.id, {
+      environment: "staging",
+      hostname: "shop.example.com",
+    });
+    await expect(
+      service.setDashboardSubdomain({ subdomain: "shop" }),
+    ).rejects.toMatchObject({ code: "SUBDOMAIN_CONFLICT", status: 409 });
+    expect(service.status().dashboardAccess.hostname).toBe(
+      "bunstation.example.com",
+    );
+
+    fake.accessError = { status: 403, message: "Unauthorized" };
+    await expect(
+      service.setDashboardSubdomain({ subdomain: "panel" }),
+    ).rejects.toMatchObject({ code: "CLOUDFLARE_ACCESS_SETUP", status: 400 });
+    expect(service.status().dashboardAccess).toMatchObject({
+      enabled: true,
+      subdomain: null,
+      hostname: "bunstation.example.com",
+    });
+    fake.accessError = null;
+    await service.trySync();
+    expect(
+      fake.ingress.find((rule) => rule.hostname === "bunstation.example.com")
+        ?.service,
+    ).toBe("http://127.0.0.1:7777");
+    expect(fake.accessApps[0]).toMatchObject({
+      domain: "bunstation.example.com",
+    });
+    expect(service.status().lastSyncError).toBeNull();
+
+    // A later app that takes the dashboard label fails the sync loudly
+    // instead of silently shadowing the dashboard hostname.
+    await service.setDashboardSubdomain({ subdomain: "studio" });
+    apps.create({
+      name: "studio",
+      repoUrl: "https://github.com/acme/studio",
+    });
+    await service.trySync();
+    expect(service.status().lastSyncError).toContain("and by dashboard access");
   });
 
   test("shutdown leaves an injected cloudflared runner alone and stop stops it", async () => {

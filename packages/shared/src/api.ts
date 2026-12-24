@@ -242,6 +242,10 @@ export interface ManagementRoutes {
     body: { enabled: boolean };
     response: { cloudflare: CloudflareStatus };
   };
+  "PUT /cloudflare/dashboard-access/subdomain": {
+    body: { subdomain: string | null };
+    response: { cloudflare: CloudflareStatus };
+  };
   "DELETE /cloudflare": {
     response: { cloudflare: CloudflareStatus };
   };

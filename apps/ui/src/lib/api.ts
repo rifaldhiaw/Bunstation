@@ -354,6 +354,11 @@ export const api = {
   setCloudflareDashboardAccess: (enabled: boolean) =>
     request("PUT /cloudflare/dashboard-access", { body: { enabled } }),
 
+  setCloudflareDashboardSubdomain: (subdomain: string | null) =>
+    request("PUT /cloudflare/dashboard-access/subdomain", {
+      body: { subdomain },
+    }),
+
   disconnectCloudflare: () => request("DELETE /cloudflare", {}),
 
   customDomains: (appId: string) =>

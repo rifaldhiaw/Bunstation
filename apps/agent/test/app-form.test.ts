@@ -100,10 +100,10 @@ describe("app form", () => {
       }).name,
     ).toBe("hooks is reserved for the deploy API hostname.");
     expect(
-      validateAppForm({ ...base, name: "dashboard" }, "detect", {
+      validateAppForm({ ...base, name: "bunstation" }, "detect", {
         mode: "create",
       }).name,
-    ).toBe("dashboard is reserved for the dashboard hostname.");
+    ).toBe("bunstation is reserved for the dashboard hostname.");
     expect(
       validateAppForm({ ...base, name: "API" }, "detect", { mode: "create" })
         .name,

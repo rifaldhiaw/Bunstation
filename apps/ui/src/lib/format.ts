@@ -9,6 +9,8 @@ import {
 
 export {
   APEX_SUBDOMAIN,
+  DASHBOARD_LABEL,
+  dashboardHostnameFor as dashboardHostname,
   errorMessage,
   formatBytes,
   hooksHostnameFor as hooksHostname,

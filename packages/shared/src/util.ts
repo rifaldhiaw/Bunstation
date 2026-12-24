@@ -51,8 +51,15 @@ export function hooksHostnameFor(zoneName: string): string {
   return `hooks.${zoneName}`;
 }
 
-export function dashboardHostnameFor(zoneName: string): string {
-  return `dashboard.${zoneName}`;
+/** Default label for the dashboard hostname; reserved for it. */
+export const DASHBOARD_LABEL = "bunstation";
+
+export function dashboardHostnameFor(
+  zoneName: string,
+  subdomain: string | null = null,
+): string {
+  if (subdomain === APEX_SUBDOMAIN) return zoneName;
+  return `${subdomain ?? DASHBOARD_LABEL}.${zoneName}`;
 }
 
 export function parseGitHubRepoUrl(

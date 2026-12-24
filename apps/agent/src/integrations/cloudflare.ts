@@ -56,6 +56,7 @@ interface CloudflareRow {
   dashboard_access: number;
   dashboard_access_app_id: string | null;
   dashboard_access_policy_id: string | null;
+  dashboard_subdomain: string | null;
   created_at: string;
   updated_at: string;
   last_sync_at: string | null;
@@ -119,8 +120,8 @@ const CUSTOM_DOMAIN_COLUMNS = `id, app_id, environment, hostname, zone_id,
 
 const SELECT_COLUMNS = `id, mode, account_id, zone_id, zone_name, tunnel_id,
   tunnel_name, tunnel_token_encrypted, api_token_encrypted, dashboard_access,
-  dashboard_access_app_id, dashboard_access_policy_id, created_at,
-  updated_at, last_sync_at, last_sync_error`;
+  dashboard_access_app_id, dashboard_access_policy_id, dashboard_subdomain,
+  created_at, updated_at, last_sync_at, last_sync_error`;
 
 const DASHBOARD_ACCESS_NAME = "Bunstation dashboard";
 const DASHBOARD_ACCESS_SESSION = "24h";
@@ -190,7 +191,10 @@ export class CloudflareService {
       };
     }
 
-    const dashboardHostname = dashboardHostnameFor(row.zone_name);
+    const dashboardHostname = dashboardHostnameFor(
+      row.zone_name,
+      row.dashboard_subdomain,
+    );
     return {
       connected: true,
       mode: "api",
@@ -206,6 +210,7 @@ export class CloudflareService {
       ),
       dashboardAccess: {
         enabled: row.dashboard_access === 1,
+        subdomain: row.dashboard_subdomain,
         hostname: dashboardHostname,
         url: `https://${dashboardHostname}`,
       },
@@ -474,21 +479,7 @@ export class CloudflareService {
         "INVALID_DASHBOARD_ACCESS",
       );
     }
-    const row = this.getRow();
-    if (!row) {
-      throw new HttpError(
-        409,
-        "CLOUDFLARE_NOT_CONNECTED",
-        "Connect Cloudflare first.",
-      );
-    }
-    if (row.mode === "token") {
-      throw new HttpError(
-        409,
-        "CLOUDFLARE_API_MODE_REQUIRED",
-        "Dashboard access needs the Cloudflare API connection; reconnect Cloudflare with a zone and API token.",
-      );
-    }
+    const row = this.requireApiRow();
     const apiToken = this.secrets.decrypt(row.api_token_encrypted);
     if (enabled) {
       await this.enableDashboardAccess(row, apiToken);
@@ -496,6 +487,121 @@ export class CloudflareService {
       await this.disableDashboardAccess(row, apiToken);
     }
     return this.status();
+  }
+
+  async setDashboardSubdomain(input: unknown): Promise<CloudflareStatus> {
+    const record = asRecord(input);
+    const raw = record.subdomain;
+    if (raw !== undefined && raw !== null && typeof raw !== "string") {
+      throw badRequest(
+        "subdomain must be a string or null",
+        "INVALID_SUBDOMAIN",
+      );
+    }
+    const subdomain = normalizeSubdomain(raw ?? null);
+    if (
+      subdomain !== null &&
+      subdomain !== APEX_SUBDOMAIN &&
+      !SUBDOMAIN_RE.test(subdomain)
+    ) {
+      throw badRequest(
+        "subdomain must be one DNS label like studio, or @ for the zone root",
+        "INVALID_SUBDOMAIN",
+      );
+    }
+    const row = this.requireApiRow();
+    if (subdomain === "hooks") {
+      throw conflict(
+        "'hooks' is reserved for the deploy API hostname.",
+        "SUBDOMAIN_CONFLICT",
+      );
+    }
+    const hostname = dashboardHostnameFor(row.zone_name, subdomain);
+    this.assertDashboardHostnameFree(row, hostname);
+    if (row.dashboard_subdomain === subdomain) return this.status();
+
+    const previous = row.dashboard_subdomain;
+    const previousHostname = dashboardHostnameFor(row.zone_name, previous);
+    const apiToken = this.secrets.decrypt(row.api_token_encrypted);
+    this.db
+      .query(
+        "UPDATE cloudflare SET dashboard_subdomain = ?, updated_at = ? WHERE id = 1",
+      )
+      .run(subdomain, nowIso());
+    const updated = this.requireRow();
+    if (updated.dashboard_access !== 1) return this.status();
+
+    try {
+      // Route the new hostname first, then move the Access app onto it, so
+      // the known hostname is gated the whole way through.
+      await this.pushIngress(updated, apiToken);
+      await this.reconcileDns(updated, apiToken);
+      await this.ensureDashboardAccess(updated, apiToken);
+    } catch (error) {
+      this.db
+        .query(
+          "UPDATE cloudflare SET dashboard_subdomain = ?, updated_at = ? WHERE id = 1",
+        )
+        .run(previous, nowIso());
+      await this.trySync();
+      try {
+        await this.deleteCnameRecord(
+          apiToken,
+          updated.zone_id,
+          hostname,
+          `${updated.tunnel_id}.cfargotunnel.com`,
+        );
+      } catch {
+        // The rollback already restored the previous hostname.
+      }
+      throw error;
+    }
+    let cleanupError: string | null = null;
+    if (previousHostname !== hostname) {
+      try {
+        await this.deleteCnameRecord(
+          apiToken,
+          row.zone_id,
+          previousHostname,
+          `${row.tunnel_id}.cfargotunnel.com`,
+        );
+      } catch (error) {
+        cleanupError = errorMessage(error);
+      }
+    }
+    const now = nowIso();
+    this.db
+      .query(
+        `UPDATE cloudflare
+         SET last_sync_at = ?, last_sync_error = ?, updated_at = ?
+         WHERE id = 1`,
+      )
+      .run(now, cleanupError, now);
+    return this.status();
+  }
+
+  private assertDashboardHostnameFree(
+    row: CloudflareRow,
+    hostname: string,
+  ): void {
+    const collision = this.desiredHostnames(row.zone_name).find(
+      (entry) => entry.zoneId === undefined && entry.hostname === hostname,
+    );
+    if (collision) {
+      throw conflict(
+        `'${hostname}' is already used by ${collision.appName} (${collision.environment}). Pick another subdomain or change that app's hostname in its Settings.`,
+        "SUBDOMAIN_CONFLICT",
+      );
+    }
+    const custom = this.db
+      .query("SELECT id FROM custom_domains WHERE hostname = ?")
+      .get(hostname) as { id: string } | null;
+    if (custom) {
+      throw conflict(
+        `'${hostname}' is already added as a custom domain. Pick another subdomain.`,
+        "SUBDOMAIN_CONFLICT",
+      );
+    }
   }
 
   private async enableDashboardAccess(
@@ -506,13 +612,16 @@ export class CloudflareService {
       await this.syncRow(row);
       return;
     }
-    const hostname = dashboardHostnameFor(row.zone_name);
+    const hostname = dashboardHostnameFor(
+      row.zone_name,
+      row.dashboard_subdomain,
+    );
     const collision = this.desiredHostnames(row.zone_name).find(
       (entry) => entry.zoneId === undefined && entry.hostname === hostname,
     );
     if (collision) {
       throw conflict(
-        `'${hostname}' is already used by ${collision.appName} (${collision.environment}). Change that app's subdomain in its Settings, then try again.`,
+        `'${hostname}' is already used by ${collision.appName} (${collision.environment}). Change that app's subdomain or the dashboard hostname, then try again.`,
         "SUBDOMAIN_CONFLICT",
       );
     }
@@ -521,7 +630,7 @@ export class CloudflareService {
       .get(hostname) as { id: string } | null;
     if (custom) {
       throw conflict(
-        `'${hostname}' is already added as a custom domain. Remove that custom domain, then try again.`,
+        `'${hostname}' is already added as a custom domain. Remove that custom domain or change the dashboard hostname, then try again.`,
         "SUBDOMAIN_CONFLICT",
       );
     }
@@ -553,7 +662,10 @@ export class CloudflareService {
     apiToken: string,
   ): Promise<void> {
     if (row.dashboard_access !== 1) return;
-    const hostname = dashboardHostnameFor(row.zone_name);
+    const hostname = dashboardHostnameFor(
+      row.zone_name,
+      row.dashboard_subdomain,
+    );
     const appId = row.dashboard_access_app_id;
     const policyId = row.dashboard_access_policy_id;
     this.clearDashboardAccess();
@@ -603,17 +715,52 @@ export class CloudflareService {
     return row;
   }
 
+  private requireApiRow(): CloudflareRow {
+    const row = this.requireRow();
+    if (row.mode === "token") {
+      throw new HttpError(
+        409,
+        "CLOUDFLARE_API_MODE_REQUIRED",
+        "Dashboard access needs the Cloudflare API connection; reconnect Cloudflare with a zone and API token.",
+      );
+    }
+    return row;
+  }
+
   private async ensureDashboardAccess(
     row: CloudflareRow,
     apiToken: string,
   ): Promise<void> {
+    const hostname = dashboardHostnameFor(
+      row.zone_name,
+      row.dashboard_subdomain,
+    );
     if (row.dashboard_access_app_id !== null) {
-      const existing = await this.cfFetchOrNull<CfAccessApp>(
-        apiToken,
-        `/accounts/${row.account_id}/access/apps/${row.dashboard_access_app_id}`,
-      );
-      if (existing !== null) return;
-      if (row.dashboard_access_policy_id !== null) {
+      let existing: CfAccessApp | null;
+      try {
+        existing = await this.cfFetchOrNull<CfAccessApp>(
+          apiToken,
+          `/accounts/${row.account_id}/access/apps/${row.dashboard_access_app_id}`,
+        );
+      } catch (error) {
+        throw accessSetupError(error);
+      }
+      if (existing !== null && row.dashboard_access_policy_id !== null) {
+        if ((existing.domain ?? "").toLowerCase() !== hostname.toLowerCase()) {
+          await this.updateDashboardAccess(
+            row,
+            apiToken,
+            existing.id,
+            hostname,
+            row.dashboard_access_policy_id,
+          );
+        }
+        return;
+      }
+      if (existing !== null) {
+        // The app is there but its policy id is gone; replace both.
+        await this.deleteAccessResources(row, apiToken, existing.id, null);
+      } else if (row.dashboard_access_policy_id !== null) {
         try {
           await this.cfFetchOrNull(
             apiToken,
@@ -625,11 +772,7 @@ export class CloudflareService {
         }
       }
     }
-    const created = await this.createDashboardAccess(
-      row,
-      apiToken,
-      dashboardHostnameFor(row.zone_name),
-    );
+    const created = await this.createDashboardAccess(row, apiToken, hostname);
     this.db
       .query(
         `UPDATE cloudflare
@@ -640,6 +783,27 @@ export class CloudflareService {
       .run(created.appId, created.policyId, nowIso());
     row.dashboard_access_app_id = created.appId;
     row.dashboard_access_policy_id = created.policyId;
+  }
+
+  private async updateDashboardAccess(
+    row: CloudflareRow,
+    apiToken: string,
+    appId: string,
+    hostname: string,
+    policyId: string,
+  ): Promise<void> {
+    try {
+      await this.cfFetch<CfAccessApp>(
+        apiToken,
+        `/accounts/${row.account_id}/access/apps/${appId}`,
+        {
+          method: "PUT",
+          body: JSON.stringify(dashboardAccessAppBody(hostname, policyId)),
+        },
+      );
+    } catch (error) {
+      throw accessSetupError(error);
+    }
   }
 
   private async createDashboardAccess(
@@ -673,13 +837,7 @@ export class CloudflareService {
         `/accounts/${row.account_id}/access/apps`,
         {
           method: "POST",
-          body: JSON.stringify({
-            name: DASHBOARD_ACCESS_NAME,
-            domain: hostname,
-            type: "self_hosted",
-            session_duration: DASHBOARD_ACCESS_SESSION,
-            policies: [{ id: policy.id, precedence: 1 }],
-          }),
+          body: JSON.stringify(dashboardAccessAppBody(hostname, policy.id)),
         },
       );
       if (typeof app?.id !== "string" || app.id === "") {
@@ -852,9 +1010,9 @@ export class CloudflareService {
         "SUBDOMAIN_CONFLICT",
       );
     }
-    if (label === "dashboard") {
+    if (label === "bunstation") {
       throw conflict(
-        "'dashboard' is reserved for the dashboard hostname.",
+        "'bunstation' is reserved for the dashboard hostname.",
         "SUBDOMAIN_CONFLICT",
       );
     }
@@ -894,6 +1052,17 @@ export class CloudflareService {
       if (custom) {
         throw conflict(
           `'${hostname}' is already added as a custom domain.`,
+          "SUBDOMAIN_CONFLICT",
+        );
+      }
+      if (
+        cloudflareRow !== null &&
+        cloudflareRow.dashboard_access === 1 &&
+        hostname ===
+          dashboardHostnameFor(zoneName, cloudflareRow.dashboard_subdomain)
+      ) {
+        throw conflict(
+          `'${hostname}' is the dashboard hostname. Pick another subdomain.`,
           "SUBDOMAIN_CONFLICT",
         );
       }
@@ -1012,7 +1181,7 @@ export class CloudflareService {
     }
     if (
       row.dashboard_access === 1 &&
-      hostname === dashboardHostnameFor(row.zone_name)
+      hostname === dashboardHostnameFor(row.zone_name, row.dashboard_subdomain)
     ) {
       throw conflict(
         `'${hostname}' is reserved for the dashboard hostname.`,
@@ -1136,16 +1305,31 @@ export class CloudflareService {
     apiToken: string,
   ): Promise<void> {
     const entries = this.desiredHostnames(row.zone_name);
+    const dashboardHostname =
+      row.dashboard_access === 1
+        ? dashboardHostnameFor(row.zone_name, row.dashboard_subdomain)
+        : null;
+    if (dashboardHostname !== null) {
+      const clash = entries.find(
+        (entry) => entry.hostname === dashboardHostname,
+      );
+      if (clash) {
+        throw conflict(
+          `'${dashboardHostname}' is used by ${clash.appName} (${clash.environment}) and by dashboard access. Change one of those hostnames.`,
+          "SUBDOMAIN_CONFLICT",
+        );
+      }
+    }
     const ingress = [
       ...entries.map((entry) => ({
         hostname: entry.hostname,
         service: `http://${entry.target}`,
         originRequest: {},
       })),
-      ...(row.dashboard_access === 1
+      ...(dashboardHostname !== null
         ? [
             {
-              hostname: dashboardHostnameFor(row.zone_name),
+              hostname: dashboardHostname,
               service: `http://127.0.0.1:${this.managementPort}`,
               originRequest: {},
             },
@@ -1193,7 +1377,7 @@ export class CloudflareService {
             this.ensureDnsRecord(
               apiToken,
               row.zone_id,
-              dashboardHostnameFor(row.zone_name),
+              dashboardHostnameFor(row.zone_name, row.dashboard_subdomain),
               tunnelHost,
             ),
           ]
@@ -1469,7 +1653,17 @@ export class CloudflareService {
 }
 
 function disabledDashboardAccess(): CloudflareStatus["dashboardAccess"] {
-  return { enabled: false, hostname: null, url: null };
+  return { enabled: false, subdomain: null, hostname: null, url: null };
+}
+
+function dashboardAccessAppBody(hostname: string, policyId: string) {
+  return {
+    name: DASHBOARD_ACCESS_NAME,
+    domain: hostname,
+    type: "self_hosted",
+    session_duration: DASHBOARD_ACCESS_SESSION,
+    policies: [{ id: policyId, precedence: 1 }],
+  };
 }
 
 function accessSetupError(error: unknown): HttpError {

@@ -209,6 +209,8 @@ export interface EnvTemplateScanResult {
 
 export interface CloudflareDashboardAccess {
   enabled: boolean;
+  /** Saved hostname label; null means the default `bunstation`. */
+  subdomain: string | null;
   hostname: string | null;
   url: string | null;
 }

@@ -69,9 +69,9 @@ processes in `pipeline.test.ts`); keep them offline and deterministic.
   not autoload `.env`: config comes from process env (`BUNSTATION_*`). Deployed
   apps run with the shared Bun runtime; static sites are served by the agent.
 - **HTTP:** management API + dashboard on `127.0.0.1:7777` (SSH tunnel, or
-  `dashboard.<zone>` behind Cloudflare Access when enabled); deploy API +
+  `bunstation.<zone>` behind Cloudflare Access when enabled); deploy API +
   GitHub webhook on `127.0.0.1:7778`. Only `hooks.<zone>` and, with dashboard
-  access on, the Access-gated `dashboard.<zone>` are public (`/github`,
+  access on, the Access-gated `bunstation.<zone>` are public (`/github`,
   `/api/v1/deploy*`).
 - **API:** plain REST on `/api/v1` through one small `Router` (`lib/http.ts`)
   and route tables in `api.ts` (`buildManagementApi`, `buildDeployApi`), typed
@@ -116,8 +116,8 @@ definition)` (never only edit CREATE TABLE: existing DBs keep old schema).
   loopback ports `20000–29999` (configurable; span < 10000, `portEnd <= 45535`).
   Blue port = port + 10000, green = port + 20000. `apps.delete` cascades rows
   and removes `apps/<app>/` (releases, snapshots, data, env); uploaded S3
-  snapshot copies stay. App names `hooks` and `dashboard` are reserved, and so
-  are those subdomain labels.
+  snapshot copies stay. App names `hooks` and `bunstation` (the default
+  dashboard label) are reserved, and so are those subdomain labels.
 - **Deploy pipeline:** source fetch (GitHub archive: the zipball REST API with
   a token, codeload for public repos, or a local directory) → `bun install`
   (skipped without `package.json`, frozen when `bun.lock` exists) → `bun run
@@ -253,17 +253,28 @@ CPUQuota=50% -- setpriv --reuid ... --regid ... --init-groups
   GitHub tokens are encrypted with `SecretBox`; cloudflared runs locally or via
   `SystemdCloudflared`. Dashboard access is optional and off by default:
   `PUT /cloudflare/dashboard-access` `{ enabled }` (API mode only) routes
-  `dashboard.<zone>` to the management port through the same tunnel and gates
-  it with a self-hosted Cloudflare Access application `Bunstation dashboard`
-  plus a reusable allow policy for `cloudflare_account_member` (24h sessions).
-  The token needs Account → Access: Apps and Policies: Edit, and Zero Trust must
-  have been opened once on the account to accept the free plan — that is the
-  documented manual step; failures return `400 CLOUDFLARE_ACCESS_SETUP` with
-  the hint and roll the enable back. Sync verifies the Access app still exists
-  and recreates app + policy before routing the hostname, so the dashboard is
-  never exposed without its gate; disabling removes the ingress entry, the
-  CNAME and the Access resources, and disconnect deletes them too. The status
-  carries `dashboardAccess { enabled, hostname, url }`.
+  `bunstation.<zone>` (the default label) to the management port through the
+  same tunnel and gates it with a self-hosted Cloudflare Access application
+  `Bunstation dashboard` plus a reusable allow policy for
+  `cloudflare_account_member` (24h sessions).
+  `PUT /cloudflare/dashboard-access/subdomain` `{ subdomain }` edits that
+  hostname like an app subdomain (null = default label, `@` = zone apex, one
+  DNS label, `409 SUBDOMAIN_CONFLICT` against app hostnames, custom domains
+  and `hooks`);
+  renaming while enabled routes the new hostname first, then moves the Access
+  app's domain and removes the old CNAME, rolling the label back on failure.
+  App subdomain changes reject the current dashboard hostname, `pushIngress`
+  fails with `SUBDOMAIN_CONFLICT` when a hostname is duplicated so the
+  dashboard is never silently shadowed, and `addCustomDomain` rejects the
+  dashboard hostname while access is on. The token needs Account → Access:
+  Apps and Policies: Edit, and Zero Trust must have been opened once on the
+  account to accept the free plan — that is the documented manual step;
+  failures return `400 CLOUDFLARE_ACCESS_SETUP` with the hint and roll back.
+  Sync verifies the Access app still exists and creates or updates it before
+  routing the hostname, so the dashboard is never exposed without its gate;
+  disabling removes the ingress entry, the CNAME and the Access resources, and
+  disconnect deletes them too. The status carries
+  `dashboardAccess { enabled, subdomain, hostname, url }`.
 - **GitHub:** encrypted token; one webhook per app with `deployMode: "push"` at
   `https://hooks.<zone>/github` via API (adopt existing, update on sync/zone
   change, delete on app delete/disconnect/switch to `ci`). `POST /github`

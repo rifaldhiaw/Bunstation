@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import type { CloudflareStatus } from "@bunstation/shared";
 import { ApiError, api } from "../lib/api.ts";
 import { ErrorBanner } from "../components/Banner.tsx";
@@ -6,6 +7,9 @@ import { CloudflareConnectForm } from "../setup/CloudflareConnectForm.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { Dialog } from "../components/Dialog.tsx";
 import {
+  APEX_SUBDOMAIN,
+  DASHBOARD_LABEL,
+  dashboardHostname,
   environmentTitle,
   errorMessage,
   formatTime,
@@ -24,6 +28,11 @@ interface DashboardError {
   enabling: boolean;
 }
 
+function normalizeHostnameDraft(value: string): string | null {
+  const trimmed = value.trim().toLowerCase();
+  return trimmed === "" ? null : trimmed;
+}
+
 export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
   const action = useAsyncAction<"sync" | "disconnect">();
   const { busy } = action;
@@ -34,6 +43,16 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
     null,
   );
   const [disableDashboardOpen, setDisableDashboardOpen] = useState(false);
+  const [hostnameEditing, setHostnameEditing] = useState(false);
+  const [hostnameDraft, setHostnameDraft] = useState("");
+  const [hostnameBusy, setHostnameBusy] = useState(false);
+  const [hostnameError, setHostnameError] = useState<string | null>(null);
+  const [hostnameSaved, setHostnameSaved] = useState<string | null>(null);
+  const hostnameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (hostnameEditing) hostnameInputRef.current?.focus();
+  }, [hostnameEditing]);
 
   async function handleSync(): Promise<void> {
     await action.run("sync", async () => {
@@ -48,6 +67,9 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
       onStatus(result.cloudflare);
       setDisconnectOpen(false);
       setDashboardError(null);
+      setHostnameEditing(false);
+      setHostnameError(null);
+      setHostnameSaved(null);
     });
   }
 
@@ -55,6 +77,7 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
     if (dashboardBusy) return;
     setDashboardBusy(true);
     setDashboardError(null);
+    setHostnameSaved(null);
     try {
       const result = await api.setCloudflareDashboardAccess(enabled);
       onStatus(result.cloudflare);
@@ -67,6 +90,47 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
       });
     } finally {
       setDashboardBusy(false);
+    }
+  }
+
+  function openHostnameEdit(): void {
+    setHostnameDraft(status?.dashboardAccess.subdomain ?? "");
+    setHostnameError(null);
+    setHostnameSaved(null);
+    setDashboardError(null);
+    setHostnameEditing(true);
+  }
+
+  function cancelHostnameEdit(): void {
+    if (hostnameBusy) return;
+    setHostnameEditing(false);
+    setHostnameError(null);
+  }
+
+  async function handleHostnameSave(
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> {
+    event.preventDefault();
+    if (hostnameBusy) return;
+    setHostnameBusy(true);
+    setHostnameError(null);
+    setHostnameSaved(null);
+    try {
+      const result = await api.setCloudflareDashboardSubdomain(
+        normalizeHostnameDraft(hostnameDraft),
+      );
+      onStatus(result.cloudflare);
+      setHostnameEditing(false);
+      const hostname = result.cloudflare.dashboardAccess.hostname;
+      setHostnameSaved(
+        hostname !== null
+          ? `Dashboard hostname saved: ${hostname}.`
+          : "Dashboard hostname saved.",
+      );
+    } catch (caught) {
+      setHostnameError(errorMessage(caught));
+    } finally {
+      setHostnameBusy(false);
     }
   }
 
@@ -387,7 +451,75 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
           )
         ) : null}
 
-        {status.mode === "api" ? (
+        {status.mode === "api" && hostnameSaved !== null && !hostnameEditing ? (
+          <p className="env-saved" role="status">
+            {hostnameSaved}
+          </p>
+        ) : null}
+
+        {status.mode === "api" &&
+        hostnameEditing &&
+        status.zoneName !== null ? (
+          <form
+            className="card p-18 px-20 pb-20"
+            onSubmit={(event) => void handleHostnameSave(event)}
+          >
+            <label className="field">
+              <span className="field__label">Dashboard hostname</span>
+              <input
+                ref={hostnameInputRef}
+                className="field__input mono"
+                value={hostnameDraft}
+                onChange={(event) => {
+                  setHostnameDraft(event.target.value);
+                  setHostnameError(null);
+                }}
+                placeholder={DASHBOARD_LABEL}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <span className="field__hint">
+                Leave empty for <span className="mono">{DASHBOARD_LABEL}</span>,
+                or use <span className="mono">{APEX_SUBDOMAIN}</span> for the
+                zone root. The dashboard is served at{" "}
+                <span className="mono">
+                  {dashboardHostname(
+                    status.zoneName,
+                    normalizeHostnameDraft(hostnameDraft),
+                  )}
+                </span>
+                {status.dashboardAccess.enabled
+                  ? "; saving moves the Access application and drops the old hostname."
+                  : "."}
+              </span>
+            </label>
+
+            {hostnameError !== null ? (
+              <p className="form-error" role="alert">
+                {hostnameError}
+              </p>
+            ) : null}
+
+            <div className="actions mt-16">
+              <button
+                type="submit"
+                className="btn btn--primary"
+                disabled={hostnameBusy}
+              >
+                {hostnameBusy ? "Saving..." : "Save hostname"}
+              </button>
+              <button
+                type="button"
+                className="btn btn--quiet"
+                onClick={cancelHostnameEdit}
+                disabled={hostnameBusy}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : status.mode === "api" ? (
           status.dashboardAccess.enabled &&
           status.dashboardAccess.url !== null ? (
             <div className="list-card">
@@ -428,17 +560,27 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
                   <span className="mono">Bunstation dashboard</span>: account
                   members only, 24 hour sessions.
                 </p>
-                <button
-                  type="button"
-                  className="btn btn--quiet btn--danger-text btn--small"
-                  onClick={() => {
-                    setDashboardError(null);
-                    setDisableDashboardOpen(true);
-                  }}
-                  disabled={dashboardBusy}
-                >
-                  Turn off
-                </button>
+                <div className="flex flex-wrap items-center gap-10">
+                  <button
+                    type="button"
+                    className="btn btn--quiet btn--small"
+                    onClick={openHostnameEdit}
+                    disabled={dashboardBusy}
+                  >
+                    Edit hostname
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--quiet btn--danger-text btn--small"
+                    onClick={() => {
+                      setDashboardError(null);
+                      setDisableDashboardOpen(true);
+                    }}
+                    disabled={dashboardBusy}
+                  >
+                    Turn off
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
@@ -453,16 +595,26 @@ export function CloudflareView({ status, onStatus }: CloudflareViewProps) {
                       {status.dashboardAccess.hostname}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn--primary btn--small"
-                    onClick={() => void handleDashboardAccess(true)}
-                    disabled={dashboardBusy}
-                  >
-                    {dashboardBusy
-                      ? "Turning on..."
-                      : "Enable dashboard access"}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-10">
+                    <button
+                      type="button"
+                      className="btn btn--quiet btn--small"
+                      onClick={openHostnameEdit}
+                      disabled={dashboardBusy}
+                    >
+                      Edit hostname
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--primary btn--small"
+                      onClick={() => void handleDashboardAccess(true)}
+                      disabled={dashboardBusy}
+                    >
+                      {dashboardBusy
+                        ? "Turning on..."
+                        : "Enable dashboard access"}
+                    </button>
+                  </div>
                 </div>
               </div>
               {dashboardError?.code === "CLOUDFLARE_ACCESS_SETUP" ? null : (

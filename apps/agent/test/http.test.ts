@@ -1116,6 +1116,25 @@ describe("Agent backups, runtimes and domains API", () => {
       "METHOD_NOT_ALLOWED",
     );
     expectError(
+      await send(
+        managementBase,
+        "/api/v1/cloudflare/dashboard-access/subdomain",
+        "PUT",
+        { subdomain: "studio" },
+      ),
+      409,
+      "CLOUDFLARE_NOT_CONNECTED",
+    );
+    expectError(
+      await send(
+        managementBase,
+        "/api/v1/cloudflare/dashboard-access/subdomain",
+        "GET",
+      ),
+      405,
+      "METHOD_NOT_ALLOWED",
+    );
+    expectError(
       await send(managementBase, "/api/v1/domains/missing", "DELETE"),
       404,
       "CUSTOM_DOMAIN_NOT_FOUND",
